@@ -1,4 +1,11 @@
-## pt.610 — 2026-12-05
+## pt.611 — 2026-12-04
+- Seen-by list + Remind on Important messages too (every chat kind); reminders now once per hour (was 30 minutes)
+- Automatic nudge chosen by the sender: after 1 / 2 / 4 / 8 hours, once or up to 3 times an hour apart, only to those who have not seen it; can be set or stopped later from the seen-by list
+- Channel notices can repeat every day or every week (same UAE clock time); only the writer sees, changes or stops them
+- Saved wordings for channel posters: my own · shared by the channel's posters · company list kept by HR / admins — two taps into the message box
+- Tests: t611 (82/82), ui611_chat (29/29); t608 / t609 / t610 / _t610_independent / ui610_chat re-run green
+
+## pt.610 — 2026-12-04
 - 'Trust this computer' secret moved from page storage into an HttpOnly cookie (`nishka_pc_trust_<id>`, Path=/api/portal-login); old stored secrets are swapped once and deleted
 - Pin and alert everyone: the person pinning can ring every member (bell + phone alert, never WhatsApp)
 - 'Seen by x of y' on @all messages for everyone in the chat, with a Remind button (sender / chat leads, once per 30 min, only those who have not seen it)

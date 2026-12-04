@@ -11,6 +11,8 @@ import { Msg, Share, Person, uploadChatFile } from '../../services/chat';
 import { SharePicker } from './SharePicker';
 import { MentionList, useMentions } from './Mentions';
 import { ScheduleSheet } from './Scheduled';
+import { TemplatesSheet } from './Templates';
+import { NudgePicker, NO_NUDGE } from './NudgePicker';
 
 const DOC_TYPES = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel', 'text/plain', 'text/csv'];
@@ -24,6 +26,8 @@ export function Composer({ roomId, replyTo, onClearReply, onSent, onError, membe
   const [menu, setMenu] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [later, setLater] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [nudge, setNudge] = useState(NO_NUDGE);
   const [recSecs, setRecSecs] = useState<number | null>(null);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const timer = useRef<any>(null);
@@ -32,10 +36,11 @@ export function Composer({ roomId, replyTo, onClearReply, onSent, onError, membe
 
   const post = async (extra: { file_ids?: string[]; share?: Share }, withText = true) => {
     const r = await api.post(`/chat/rooms/${roomId}/messages`, { text: withText ? text.trim() : '', reply_to: replyTo?.message_id || null, important,
-      mention_ids: withText ? mention.ids() : [], mention_all: withText && mention.all(), ...extra });
+      mention_ids: withText ? mention.ids() : [], mention_all: withText && mention.all(),
+      auto_remind_hours: important || (withText && mention.all()) ? nudge.hours : 0, auto_remind_times: nudge.times, ...extra });
     onSent(r.data.message);
     if (withText) { setText(''); mention.clear(); }
-    setImportant(false); onClearReply();
+    setImportant(false); setNudge(NO_NUDGE); onClearReply();
   };
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setMenu(false);
@@ -110,11 +115,15 @@ export function Composer({ roomId, replyTo, onClearReply, onSent, onError, membe
         </View>
       )}
       <MentionList found={mention.found} onPick={mention.pick} />
+      {(important || mention.all()) && <View style={s.nudge}><NudgePicker value={nudge} onChange={setNudge} /></View>}
       <View style={s.bar}>
         <TouchableOpacity onPress={() => setMenu((m) => !m)} testID="chat-attach-btn"><Ionicons name={menu ? 'close-circle' : 'add-circle-outline'} size={26} color={Colors.primary} /></TouchableOpacity>
         <TouchableOpacity onPress={() => setImportant((v) => !v)} style={[s.imp, important && s.impOn]} testID="chat-important-toggle">
           <Text style={[s.impTxt, important && { color: '#fff' }]}>!</Text>
         </TouchableOpacity>
+        {canSchedule && (
+          <TouchableOpacity onPress={() => setSaved(true)} style={s.tpl} testID="chat-templates-btn"><Ionicons name="bookmarks-outline" size={21} color={Colors.primary} /></TouchableOpacity>
+        )}
         <TextInput style={s.input} value={text} onChangeText={setText} placeholder={important ? 'Important message…' : members?.length ? 'Message — type @ to mention' : 'Message'} placeholderTextColor={Colors.textSecondary}
           multiline maxLength={4000} testID="chat-input" />
         {canSchedule && !busy && !!text.trim() && (
@@ -126,8 +135,10 @@ export function Composer({ roomId, replyTo, onClearReply, onSent, onError, membe
           <TouchableOpacity style={s.send} onPress={startRec} testID="chat-mic"><Ionicons name="mic" size={19} color="#fff" /></TouchableOpacity>
         )}
       </View>
-      <ScheduleSheet visible={later} roomId={roomId} canAll={!!canAll} draft={{ text: text.trim(), important }} onClose={() => setLater(false)}
-        onSaved={() => { setLater(false); setText(''); mention.clear(); setImportant(false); onScheduled?.(); }} />
+      <ScheduleSheet visible={later} roomId={roomId} canAll={!!canAll} draft={{ text: text.trim(), important, nudge }} onClose={() => setLater(false)}
+        onSaved={() => { setLater(false); setText(''); mention.clear(); setImportant(false); setNudge(NO_NUDGE); onScheduled?.(); }} />
+      {canSchedule && <TemplatesSheet visible={saved} roomId={roomId} current={{ text: text.trim(), important }} onClose={() => setSaved(false)}
+        onPick={(t) => { setSaved(false); setText(t.text); setImportant(t.important); }} />}
       <SharePicker visible={sharing} onClose={() => setSharing(false)} onPick={(sh) => { setSharing(false); run('share', () => post({ share: sh })); }} />
     </View>
   );
@@ -139,6 +150,8 @@ const s = StyleSheet.create({
   input: { flex: 1, maxHeight: 120, minHeight: 40, borderRadius: 20, backgroundColor: Colors.whisperWhite, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, fontSize: 14.5, color: Colors.textPrimary },
   send: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' },
   later: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: Colors.primary, alignItems: 'center', justifyContent: 'center' },
+  tpl: { width: 26, height: 40, alignItems: 'center', justifyContent: 'center' },
+  nudge: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 2, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: Colors.border },
   imp: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: '#F59E0B', alignItems: 'center', justifyContent: 'center', marginBottom: 7 },
   impOn: { backgroundColor: '#F59E0B' },
   impTxt: { fontWeight: '900', color: '#B45309', fontSize: 14 },

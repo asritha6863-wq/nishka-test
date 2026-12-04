@@ -118,7 +118,7 @@ export default function ChatRoom() {
             {room?.can_post && !act?.deleted && <Item icon="arrow-undo-outline" label="Reply" onPress={() => { setReply(act); setAct(null); }} id="reply" />}
             {room?.can_pin && !act?.deleted && <Item icon="pin-outline" label={isPin ? 'Unpin' : 'Pin to the top'} onPress={() => pin(act?.message_id, !isPin)} id="pin" />}
             {room?.can_pin && !act?.deleted && !isPin && <Item icon="notifications-outline" label="Pin and alert everyone" onPress={() => pin(act?.message_id, true, true)} id="pin-alert" />}
-            {act?.mention_all && !act?.deleted && room?.mode === 'member' ? <Item icon="eye-outline" label="Seen by" onPress={() => showSeen(act)} id="seen" />
+            {(act?.mention_all || act?.important) && !act?.deleted && room?.mode === 'member' ? <Item icon="eye-outline" label="Seen by" onPress={() => showSeen(act)} id="seen" />
               : act?.sender_id === me && <Item icon="information-circle-outline" label="Message info" onPress={() => showSeen(act)} id="info" />}
             {act?.sender_id === me && !act?.deleted && <Item icon="trash-outline" label="Delete for everyone" danger onPress={() => act && remove(act)} id="delete" />}
           </View>

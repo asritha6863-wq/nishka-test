@@ -26,7 +26,9 @@ from routes.message_log import can_open as hr_admin
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 ROOMS, MSGS, READS, FILES, REVIEWS, SCHED = "chat_rooms", "chat_messages", "chat_reads", "chat_files", "chat_reviews", "chat_scheduled"
-REMIND_EVERY = timedelta(minutes=30)   # pt.610 — one reminder per @all message per half hour
+REMIND_EVERY = timedelta(hours=1)   # pt.611 — one reminder per @all / Important message per hour (owner's choice; was 30 minutes)
+NUDGE_GAP = timedelta(hours=1)      # pt.611 — automatic nudges that repeat go an hour apart
+REPEATS = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}   # pt.611 — UAE has no summer time, so a fixed step keeps the clock time
 SETTING_KEY = "team_chat"
 DEFAULTS = {"group_creators": "anyone", "access": "management_all"}
 CREATORS = {"anyone": "Anyone", "managers": "Managers, HR and admins", "hr_admin": "Only HR and admins"}
@@ -189,11 +191,14 @@ async def tick() -> None:
         await db[REVIEWS].create_index([("room_id", 1), ("by", 1), ("until", -1)])
         await db[SCHED].create_index("schedule_id", unique=True)
         await db[SCHED].create_index([("status", 1), ("send_at", 1)])
+        await db[MSGS].create_index("auto_remind.next_at", sparse=True)
+        await db["chat_templates"].create_index("template_id", unique=True)
         _indexed["done"] = True
-    try:
-        await send_due_notices()   # pt.610 — channel notices written earlier go out at their time
-    except Exception as e:  # noqa: BLE001
-        logger.error("[chat] scheduled notices failed: %s", e)
+    for job in (send_due_notices, send_auto_nudges):   # pt.610 notices written earlier · pt.611 the sender's automatic nudges
+        try:
+            await job()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[chat] %s failed: %s", job.__name__, e)
     await sync_auto_groups()
 
 
@@ -442,12 +447,17 @@ async def _mark_read(room_id: str, eid: str) -> None:
     await db.notifications.update_many({"recipient_employee_id": eid, "reference_type": "chat", "reference_id": room_id, "is_read": False}, {"$set": {"is_read": True}})
 
 
+def _tracked(m: dict) -> bool:
+    """pt.611 — @all and Important messages show who has seen them and can be reminded."""
+    return bool(m.get("mention_all") or m.get("important")) and not m.get("deleted") and not m.get("system")
+
+
 def _view(m: dict, me: str, reads: list, total: int) -> dict:
     m = _clean(m)
     if m.get("sender_id") == me and not m.get("system"):
         n = sum(1 for r in reads if r.get("employee_id") != me and (r.get("last_read_at") or "") >= m["created_at"])
         m["read_count"], m["read_total"] = n, total
-    if m.get("mention_all") and not m.get("deleted"):   # pt.610 — everyone in the chat sees how many have seen an @all message
+    if _tracked(m):   # pt.610 / pt.611 — everyone in the chat sees how many have seen an @all or Important message
         m["seen_count"] = sum(1 for r in reads if r.get("employee_id") != m["sender_id"] and (r.get("last_read_at") or "") >= m["created_at"])
         m["seen_total"] = total
     return m
@@ -487,6 +497,8 @@ class MessageIn(BaseModel):
     important: bool = False
     mention_ids: List[str] = Field(default_factory=list, max_length=50)
     mention_all: bool = False
+    auto_remind_hours: int = Field(default=0, ge=0, le=24)   # pt.611 — 0 = no automatic nudge
+    auto_remind_times: int = Field(default=1, ge=1, le=3)    # once, or up to 3 times an hour apart
 
 
 def _preview(m: dict) -> str:
@@ -554,13 +566,21 @@ async def _mentions(room: dict, sender_id: str, text: str, ids: List[str]) -> li
     return [{"employee_id": i, "name": names[i]["name"]} for i in ids if (names.get(i) or {}).get("name") and "@" + names[i]["name"].lower() in low]
 
 
-async def _post_message(room: dict, a: dict, text: str, *, important: bool = False, mention_all: bool = False, mention_ids=(), files=(), share=None, reply=None, message_id: str = "") -> tuple:
+def _nudge(hours: int, times: int) -> dict:
+    """pt.611 — the sender's automatic nudge: first after `hours`, then (if chosen) twice more an hour apart, only to those who have not seen it."""
+    return {"hours": int(hours), "times": 3 if int(times) > 1 else 1, "sent": 0, "next_at": _stamp(_now() + timedelta(hours=int(hours)))}
+
+
+async def _post_message(room: dict, a: dict, text: str, *, important: bool = False, mention_all: bool = False, mention_ids=(), files=(), share=None, reply=None, message_id: str = "",
+                        nudge_hours: int = 0, nudge_times: int = 1) -> tuple:
     """Stores the message, moves the chat to the top and rings the members → (message, people told)."""
     now, rid = _iso(), room["room_id"]
     msg = {"message_id": message_id or str(uuid.uuid4()), "room_id": rid, "sender_id": a["employee_id"], "sender_name": a.get("name") or a["employee_id"], "text": text,
            "reply_to": reply, "attachments": [{k: f.get(k) for k in ("file_id", "kind", "name", "mime", "size")} for f in files],
            "share": share, "important": bool(important), "mentions": await _mentions(room, a["employee_id"], text, list(mention_ids)),
            "mention_all": bool(mention_all and _is_lead(room, a) and re.search(r"(^|\s)@all\b", text, re.I)), "created_at": now}
+    if nudge_hours and _tracked(msg):
+        msg["auto_remind"] = _nudge(nudge_hours, nudge_times)
     await db[MSGS].insert_one(dict(msg))
     await db[ROOMS].update_one({"room_id": rid}, {"$set": {"last_message_at": now, "last_message": {"text": _preview(msg), "sender_name": msg["sender_name"], "at": now, "important": msg["important"]}}})
     await _mark_read(rid, a["employee_id"])
@@ -585,9 +605,9 @@ async def send(room_id: str, body: MessageIn, request: Request):
         if r:
             reply = {"message_id": r["message_id"], "sender_name": r.get("sender_name") or "", "text": _preview(r)}
     msg, told = await _post_message(room, a, text, important=body.important, mention_all=body.mention_all, mention_ids=body.mention_ids, files=files,
-                                    share=body.share.model_dump() if body.share else None, reply=reply)
+                                    share=body.share.model_dump() if body.share else None, reply=reply, nudge_hours=body.auto_remind_hours, nudge_times=body.auto_remind_times)
     total = max(len(room["members"]) - 1, 0)
-    return {"message": {**_clean(msg), "read_count": 0, "read_total": total, **({"seen_count": 0, "seen_total": total} if msg["mention_all"] else {})}, "told": told}
+    return {"message": {**_clean(msg), "read_count": 0, "read_total": total, **({"seen_count": 0, "seen_total": total} if _tracked(msg) else {})}, "told": told}
 
 
 @router.post("/messages/{message_id}/delete")   # soft delete (POST — preview Safety Mode blocks DELETE)
@@ -596,7 +616,7 @@ async def delete_message(message_id: str, request: Request):
     m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
     if not m or m.get("sender_id") != a["employee_id"]:
         raise HTTPException(status_code=403, detail="You can delete only your own messages")
-    await db[MSGS].update_one({"message_id": message_id}, {"$set": {"deleted": True, "text": "", "attachments": [], "share": None, "mentions": [], "mention_all": False, "deleted_at": _iso()}})
+    await db[MSGS].update_one({"message_id": message_id}, {"$set": {"deleted": True, "text": "", "attachments": [], "share": None, "mentions": [], "mention_all": False, "auto_remind": None, "deleted_at": _iso()}})
     await db[ROOMS].update_one({"room_id": m["room_id"], "pinned.message_id": message_id}, {"$set": {"pinned": None}})
     await db[FILES].update_many({"file_id": {"$in": [f["file_id"] for f in m.get("attachments") or []]}}, {"$set": {"deleted": True}})
     return {"ok": True}
@@ -647,38 +667,97 @@ async def message_info(message_id: str, request: Request):
     rows = [{"employee_id": i, "name": (names.get(i) or {}).get("name") or i, "read_at": reads.get(i) if (reads.get(i) or "") >= m["created_at"] else None}
             for i in room.get("members") or [] if i != m.get("sender_id")]
     again = (datetime.fromisoformat(m["reminded_at"]) + REMIND_EVERY).isoformat() if m.get("reminded_at") else None
+    mine = mode == "member" and m.get("sender_id") == a["employee_id"] and _tracked(m)
+    ar = m.get("auto_remind") or {}
     return {"read": sorted([r for r in rows if r["read_at"]], key=lambda r: r["read_at"]), "not_read": [r for r in rows if not r["read_at"]],
-            "mention_all": bool(m.get("mention_all")), "can_remind": _may_remind(room, m, a, mode), "reminded_at": m.get("reminded_at"),
-            "remind_again_at": again if again and again > _iso() else None}
+            "mention_all": bool(m.get("mention_all")), "important": bool(m.get("important")), "tracked": _tracked(m),
+            "can_remind": _may_remind(room, m, a, mode), "reminded_at": m.get("reminded_at"), "remind_again_at": again if again and again > _iso() else None,
+            "can_nudge": mine, "auto_remind": {k: ar.get(k) for k in ("hours", "times", "sent", "next_at")} if mine and ar.get("next_at") and ar.get("sent", 0) < ar.get("times", 1) else None}
 
 
 def _may_remind(room: dict, m: dict, a: dict, mode: str) -> bool:
-    """pt.610 — the sender of an @all message, or anyone who may use @all in that chat."""
-    return mode == "member" and bool(m.get("mention_all")) and not m.get("deleted") and (m.get("sender_id") == a["employee_id"] or _is_lead(room, a))
+    """pt.610 / pt.611 — the sender of an @all or Important message, or anyone who may use @all in that chat."""
+    return mode == "member" and _tracked(m) and (m.get("sender_id") == a["employee_id"] or _is_lead(room, a))
+
+
+def _not_reminded(now: datetime) -> list:
+    return [{"reminded_at": {"$exists": False}}, {"reminded_at": None}, {"reminded_at": {"$lte": (now - REMIND_EVERY).isoformat()}}]
+
+
+async def _unseen(room: dict, m: dict, skip: tuple) -> list:
+    reads = {r["employee_id"]: r.get("last_read_at") or "" async for r in db[READS].find({"room_id": room["room_id"]}, {"_id": 0})}
+    return [i for i in room.get("members") or [] if i not in skip and reads.get(i, "") < m["created_at"]]
+
+
+async def _ring_unseen(room: dict, m: dict, ids: list) -> int:
+    """Bell + phone alert (muted or not, never WhatsApp) for the people who have not seen the message."""
+    first, body = (m.get("sender_name") or "").split(" ")[0].title(), _preview(m) or "Please read this message"
+    if m.get("mention_all"):
+        return await _ring(ids, room["room_id"], "chat_mention", f"⏰ Reminder · {first} mentioned everyone in {room.get('name') or 'a chat'}", body)
+    where = f" in {room['name']}" if room["kind"] != "dm" and room.get("name") else ""
+    return await _ring(ids, room["room_id"], "chat_reminder", f"⏰ Reminder · ❗ Important from {first}{where}", body)
 
 
 @router.post("/messages/{message_id}/remind")
 async def remind_unseen(message_id: str, request: Request):
-    """pt.610 — rings only the people who have not seen an @all message yet (bell + phone alert, muted or not)."""
+    """pt.610 / pt.611 — rings only the people who have not seen an @all or Important message yet; one reminder per message per hour."""
     a = _me(request)
     m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
     if not m:
         raise HTTPException(status_code=404, detail="Message not found")
     room, mode = await room_access(a, m["room_id"])
     if not _may_remind(room, m, a, mode):
-        raise HTTPException(status_code=403, detail="Only the sender of an @all message or the chat's leaders can send a reminder")
-    reads = {r["employee_id"]: r.get("last_read_at") or "" async for r in db[READS].find({"room_id": room["room_id"]}, {"_id": 0})}
-    ids = [i for i in room.get("members") or [] if i not in (m["sender_id"], a["employee_id"]) and reads.get(i, "") < m["created_at"]]
+        raise HTTPException(status_code=403, detail="Only the sender of an @all or Important message or the chat's leaders can send a reminder")
+    ids = await _unseen(room, m, (m["sender_id"], a["employee_id"]))
     if not ids:
         return {"ok": True, "reminded": 0}
     now = _now()
-    got = await db[MSGS].update_one({"message_id": message_id, "$or": [{"reminded_at": {"$exists": False}}, {"reminded_at": {"$lte": (now - REMIND_EVERY).isoformat()}}]},
-                                    {"$set": {"reminded_at": now.isoformat(), "reminded_by": a["employee_id"]}, "$inc": {"reminders": 1}})
+    got = await db[MSGS].update_one({"message_id": message_id, "$or": _not_reminded(now)}, {"$set": {"reminded_at": now.isoformat(), "reminded_by": a["employee_id"]}, "$inc": {"reminders": 1}})
     if not got.modified_count:
-        raise HTTPException(status_code=429, detail="A reminder went out a short while ago — you can send the next one after 30 minutes")
-    first = (m.get("sender_name") or "").split(" ")[0].title()
-    title = f"⏰ Reminder · {first} mentioned everyone in {room.get('name') or 'a chat'}"
-    return {"ok": True, "reminded": await _ring(ids, room["room_id"], "chat_mention", title, _preview(m) or "Please read this message"), "reminded_at": now.isoformat()}
+        raise HTTPException(status_code=429, detail="A reminder went out a short while ago — you can send the next one after one hour")
+    return {"ok": True, "reminded": await _ring_unseen(room, m, ids), "reminded_at": now.isoformat()}
+
+
+class NudgeIn(BaseModel):
+    hours: int = Field(default=0, ge=0, le=24)   # 0 = stop the automatic nudge
+    times: int = Field(default=1, ge=1, le=3)
+
+
+@router.post("/messages/{message_id}/nudge")
+async def set_nudge(message_id: str, body: NudgeIn, request: Request):
+    """pt.611 — the sender switches the automatic nudge of an @all / Important message on, changes it or stops it."""
+    a = _me(request)
+    m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
+    if not m:
+        raise HTTPException(status_code=404, detail="Message not found")
+    _, mode = await room_access(a, m["room_id"])
+    if mode != "member" or m.get("sender_id") != a["employee_id"] or not _tracked(m):
+        raise HTTPException(status_code=403, detail="Only the sender of an @all or Important message can set its automatic nudge")
+    ar = _nudge(body.hours, body.times) if body.hours else None
+    await db[MSGS].update_one({"message_id": message_id}, {"$set": {"auto_remind": ar}})
+    return {"ok": True, "auto_remind": ar}
+
+
+async def send_auto_nudges() -> int:
+    """pt.611 — every due automatic nudge, each exactly once (atomic claim): rings whoever has still not seen the message; stops when all have
+    seen it or the chosen number went out. Waits out the one-hour gap after a reminder somebody sent by hand."""
+    rung = 0
+    while True:
+        now = _now()
+        m = await db[MSGS].find_one_and_update(
+            {"auto_remind.next_at": {"$lte": _stamp(now)}, "deleted": {"$ne": True}, "$expr": {"$lt": ["$auto_remind.sent", "$auto_remind.times"]}, "$or": _not_reminded(now)},
+            {"$set": {"auto_remind.next_at": _stamp(now + NUDGE_GAP), "reminded_at": now.isoformat(), "reminded_by": "auto"}, "$inc": {"auto_remind.sent": 1}},
+            projection={"_id": 0}, return_document=ReturnDocument.AFTER)
+        if not m:
+            return rung
+        room = await db[ROOMS].find_one({"room_id": m["room_id"]}, {"_id": 0})
+        ids = await _unseen(room, m, (m["sender_id"],)) if room and not room.get("archived") else []
+        if not ids:   # everyone has seen it — nothing went out
+            await db[MSGS].update_one({"message_id": m["message_id"]}, {"$set": {"auto_remind.next_at": None, "reminded_at": None}, "$inc": {"auto_remind.sent": -1}})
+            continue
+        last = m["auto_remind"]["sent"] >= m["auto_remind"]["times"]
+        await db[MSGS].update_one({"message_id": m["message_id"]}, {"$inc": {"reminders": 1}, **({"$set": {"auto_remind.next_at": None}} if last else {})})
+        rung += await _ring_unseen(room, m, ids)
 
 
 # ───────────────────────── pt.610 — channel notices written now, sent at a chosen time ─────────────────────────
@@ -687,6 +766,9 @@ class NoticeIn(BaseModel):
     send_at: str   # any ISO time with its offset (the app sends UAE time, +04:00)
     important: bool = False
     mention_all: bool = False
+    repeat: str = ""   # pt.611 — "" once · daily · weekly (the same UAE clock time, weekly on the weekday of send_at)
+    auto_remind_hours: int = Field(default=0, ge=0, le=24)
+    auto_remind_times: int = Field(default=1, ge=1, le=3)
 
 
 def _stamp(dt: datetime) -> str:
@@ -708,14 +790,17 @@ def _send_time(raw: str) -> str:
 
 
 def _notice(d: dict) -> dict:
-    return {k: d.get(k) for k in ("schedule_id", "room_id", "text", "send_at", "important", "mention_all", "created_at")}
+    return {k: d.get(k) for k in ("schedule_id", "room_id", "text", "send_at", "important", "mention_all", "created_at", "repeat", "runs", "auto_remind_hours", "auto_remind_times")}
 
 
 def _notice_fields(body: NoticeIn) -> dict:
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Write the notice")
-    return {"text": text, "send_at": _send_time(body.send_at), "important": bool(body.important), "mention_all": bool(body.mention_all)}
+    if body.repeat not in ("", *REPEATS):
+        raise HTTPException(status_code=400, detail="Choose: does not repeat, every day or every week")
+    return {"text": text, "send_at": _send_time(body.send_at), "important": bool(body.important), "mention_all": bool(body.mention_all), "repeat": body.repeat,
+            "auto_remind_hours": body.auto_remind_hours, "auto_remind_times": 3 if body.auto_remind_times > 1 else 1}
 
 
 @router.post("/rooms/{room_id}/scheduled")
@@ -772,13 +857,16 @@ async def send_due_notices() -> int:
         if not job:
             return sent
         sid, rid, by = job["schedule_id"], job["room_id"], job["by"]
-        done = {"status": "sent", "sent_at": _iso(), "message_id": f"notice-{sid}"}
+        step = REPEATS.get(job.get("repeat") or "")   # pt.611 — a repeating notice: one message per occurrence, then it waits for the next
+        mid = f"notice-{sid}" + (f"-{re.sub(r'[^0-9T]', '', job['send_at'][:16])}" if step else "")
+        done = {"status": "sent", "sent_at": _iso(), "message_id": mid}
         try:
             room = await db[ROOMS].find_one({"room_id": rid}, {"_id": 0})
             user = await db.users.find_one({"employee_id": by}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1})
             if not room or room.get("archived") or not user or user.get("is_active") is False or not can_post(room, by):
                 raise ValueError("you are no longer a poster of this channel")
-            await _post_message(room, user, job["text"], important=job.get("important"), mention_all=job.get("mention_all"), message_id=done["message_id"])
+            await _post_message(room, user, job["text"], important=job.get("important"), mention_all=job.get("mention_all"), message_id=mid,
+                                nudge_hours=job.get("auto_remind_hours") or 0, nudge_times=job.get("auto_remind_times") or 1)
             sent += 1
         except DuplicateKeyError:   # it went out just before a restart
             pass
@@ -786,7 +874,12 @@ async def send_due_notices() -> int:
             done = {"status": "failed", "failed_at": _iso(), "error": str(e)[:200]}
             logger.warning("[chat] scheduled notice %s not sent: %s", sid, e)
             await _ring([by], rid, "chat_notice_failed", "Your scheduled notice was not sent", f"{str(e)[:120]} — “{job['text'][:80]}”")
-        await db[SCHED].update_one({"schedule_id": sid}, {"$set": done})
+        if step and done["status"] == "sent":   # skip the times missed while the server was away — never a burst of old notices
+            nxt = datetime.fromisoformat(job["send_at"]) + step
+            while nxt <= now:
+                nxt += step
+            done = {"status": "waiting", "send_at": _stamp(nxt), "last_sent_at": done["sent_at"], "last_message_id": mid}
+        await db[SCHED].update_one({"schedule_id": sid}, {"$set": done, **({"$inc": {"runs": 1}} if step else {})})
 
 
 # ───────────────────────── files (photos, documents, voice notes) ─────────────────────────

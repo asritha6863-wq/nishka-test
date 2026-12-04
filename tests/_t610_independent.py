@@ -194,12 +194,12 @@ def reminder_cooldown_fields():
         ra = datetime.fromisoformat(info["reminded_at"].replace("Z", "+00:00"))
         rn = datetime.fromisoformat(info["remind_again_at"].replace("Z", "+00:00"))
         gap = (rn - ra).total_seconds()
-        ok("ind-cd: /info shows reminded_at & remind_again_at ≈ +30 minutes apart", 29 * 60 <= gap <= 31 * 60, gap)
+        ok("ind-cd: /info shows reminded_at & remind_again_at ≈ +1 hour apart (pt.611)", 59 * 60 <= gap <= 61 * 60, gap)
     except Exception as e:  # noqa: BLE001
         ok("ind-cd: /info reminded_at / remind_again_at parse", False, (info, repr(e)))
     r2 = post(f"/chat/messages/{m['message_id']}/remind", "9011")
     ok("ind-cd: a second reminder <30min returns 429 with a friendly 30-minute message",
-       r2.status_code == 429 and "30 minutes" in (r2.json().get("detail") or ""), r2.text[:200])
+       r2.status_code == 429 and "one hour" in (r2.json().get("detail") or ""), r2.text[:200])
     t.SENT.append((m["message_id"], "9011"))
 
 

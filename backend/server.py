@@ -79,6 +79,8 @@ from routes import store_head_hold as _store_head_hold  # pt.605 — store heads
 app.include_router(_store_head_hold.router)
 from routes import team_chat as _team_chat  # pt.606 — Nishka Chat
 app.include_router(_team_chat.router)
+from routes import chat_templates as _chat_templates  # pt.611 — saved wordings for channel notices
+app.include_router(_chat_templates.router)
 app.include_router(audit.router)
 app.include_router(users.router)
 app.include_router(branches.router)

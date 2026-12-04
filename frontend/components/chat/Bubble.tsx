@@ -71,7 +71,7 @@ export function Bubble({ m, mine, me, showName, channel, onLongPress, onSeen }: 
             {!!m.text && <MentionText text={m.text} mentions={m.mentions} all={m.mention_all} me={me} mine={mine} style={[s.text, { color: tc }]} />}
           </>
         )}
-        {m.mention_all && !m.deleted && m.seen_total != null && (
+        {(m.mention_all || m.important) && !m.deleted && m.seen_total != null && (   // pt.611 — Important messages too
           <TouchableOpacity style={[s.seen, mine && { backgroundColor: 'rgba(255,255,255,0.18)' }]} onPress={() => onSeen?.(m)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} testID={`chat-seen-${m.message_id}`}>
             <Ionicons name="eye-outline" size={13} color={mine ? '#fff' : Colors.primary} />
             <Text style={[s.seenTxt, mine && { color: '#fff' }]}>Seen by {m.seen_count || 0} of {m.seen_total}</Text>
