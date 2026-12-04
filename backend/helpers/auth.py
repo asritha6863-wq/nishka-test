@@ -141,6 +141,16 @@ def still_on_dob_default(password_hash: str, date_of_birth) -> bool:
         return False
 
 
+def still_on_default_password(password_hash: str, date_of_birth) -> bool:
+    """True when the stored hash is still the account's default: the DOB (DDMMYYYY) or, with no DOB on file, the fallback."""
+    if not password_hash:
+        return False
+    try:
+        return verify_password(default_password_from_dob(date_of_birth), password_hash)
+    except Exception:
+        return False
+
+
 def is_weak_new_password(new_password: str, date_of_birth):
     """Reject disallowed new passwords. Returns a human-readable reason string
     when the password is not allowed, or None when it is acceptable. Blocks the

@@ -296,12 +296,23 @@ async def assign_employee_salary(data: EmployeeSalaryAssign, request: Request):
 
 # ============ ADVANCES / LOANS ============
 
+async def _advances_need(request: Request, action: str) -> dict:
+    """Advances / loans: the 'Employee Salaries' right, or the admin portal's Advances page (same people the menu shows it to)."""
+    try:
+        return await _salary_need(request, action)
+    except HTTPException:
+        from helpers.session_auth import require_admin
+        return await require_admin(request, "advances")
+
+
 @router.get("/advances")
 async def list_advances(
+    request: Request,
     employee_id: Optional[str] = None,
     status: Optional[str] = None
 ):
     """List advances/loans"""
+    await _advances_need(request, "view")
     query = {}
     if employee_id:
         query["employee_id"] = employee_id
@@ -318,8 +329,12 @@ async def list_advances(
 
 
 @router.post("/advances")
-async def create_advance(data: AdvanceCreate):
+async def create_advance(data: AdvanceCreate, request: Request):
     """Record a new advance/loan for an employee"""
+    await _advances_need(request, "update")
+    data.approved_by = _actor_id(request)   # the signed-in person, never the name the client sent
+    if not (data.amount > 0) or data.monthly_installment < 0:
+        raise HTTPException(status_code=400, detail="Enter an amount above zero")
     emp = await db.users.find_one({"employee_id": data.employee_id}, {"_id": 0})
     if not emp:
         raise HTTPException(status_code=404, detail="Employee not found")
@@ -345,8 +360,12 @@ async def create_advance(data: AdvanceCreate):
 
 
 @router.post("/advances/payment")
-async def record_advance_payment(data: AdvancePayment):
+async def record_advance_payment(data: AdvancePayment, request: Request):
     """Record a payment against an advance"""
+    await _advances_need(request, "update")
+    data.paid_by = _actor_id(request)
+    if not (data.amount > 0):
+        raise HTTPException(status_code=400, detail="Enter an amount above zero")
     advance = await db.advances.find_one({"advance_id": data.advance_id})
     if not advance:
         raise HTTPException(status_code=404, detail="Advance not found")

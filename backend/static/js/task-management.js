@@ -27,7 +27,7 @@ async function renderTaskManagement(c) {
     _tmBranches = (await brRes.json()) || [];
     _tmTemplates = (await tplRes.json()) || [];
   } catch(e) {
-    c.innerHTML = '<div class="card"><h3>Error</h3><p>'+e.message+'</p></div>';
+    c.innerHTML = '<div class="card"><h3>Error</h3><p>'+tmEsc(e.message)+'</p></div>';
     return;
   }
   tmRenderPage(c);
@@ -64,7 +64,7 @@ function tmRenderPage(c) {
   html += '</select>';
   html += '<select id="tm-f-assignee" onchange="_tmFilters.assigned_to=this.value;tmRefreshView()" style="padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px;max-width:200px"><option value="">All Assignees</option>';
   _tmUsers.filter(u=>u.is_active!==false).sort((a,b)=>(a.name||'').localeCompare(b.name||'')).forEach(u => {
-    html += '<option value="'+u.employee_id+'" '+(_tmFilters.assigned_to===u.employee_id?'selected':'')+'>'+u.employee_id+' - '+(u.name||'')+'</option>';
+    html += '<option value="'+u.employee_id+'" '+(_tmFilters.assigned_to===u.employee_id?'selected':'')+'>'+u.employee_id+' - '+tmEsc((u.name||''))+'</option>';
   });
   html += '</select>';
   html += '<span style="font-size:12px;color:#888;margin-left:auto" id="tm-count">'+_tmTasks.length+' tasks</span>';
@@ -104,6 +104,10 @@ function tmRefreshView() {
   else if (_tmView === 'list') container.innerHTML = tmListView();
 }
 
+function tmEsc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]; });
+}
+
 function tmUserName(eid) {
   const u = _tmUsers.find(u => u.employee_id === eid);
   return u ? u.name : eid;
@@ -137,11 +141,11 @@ function tmKanbanView() {
       html += '<div onclick="tmShowDetail(\''+t.task_id+'\')" draggable="true" ondragstart="tmDragStart(event,\''+t.task_id+'\')" ondragend="tmDragEnd(event)" style="background:#fff;border-radius:8px;padding:12px;margin-bottom:8px;cursor:grab;box-shadow:0 1px 3px rgba(0,0,0,0.08);border-left:3px solid '+pColor+';transition:box-shadow 0.15s,opacity 0.15s,transform 0.15s" onmouseenter="this.style.boxShadow=\'0 4px 12px rgba(0,0,0,0.12)\'" onmouseleave="this.style.boxShadow=\'0 1px 3px rgba(0,0,0,0.08)\'" data-testid="tm-card-'+t.task_id+'">';
       html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px">';
       html += '<span style="font-size:10px;color:#999;font-weight:600">'+t.task_id+'</span>';
-      html += '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:uppercase">'+t.priority+'</span>';
+      html += '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:uppercase">'+tmEsc(t.priority)+'</span>';
       html += '</div>';
-      html += '<div style="font-size:13px;font-weight:600;margin-bottom:6px;line-height:1.3">'+t.title+'</div>';
+      html += '<div style="font-size:13px;font-weight:600;margin-bottom:6px;line-height:1.3">'+tmEsc(t.title)+'</div>';
       html += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:11px;color:#666">';
-      html += '<span>'+tmUserName(t.assigned_to)+'</span>';
+      html += '<span>'+tmEsc(tmUserName(t.assigned_to))+'</span>';
       if (t.due_date) {
         html += '<span style="'+(isOverdue?'color:#EF4444;font-weight:600':'')+'">Due: '+window.fmtDate(t.due_date)+'</span>';
       }
@@ -175,12 +179,12 @@ function tmListView() {
     const isOverdue = t.due_date && t.due_date < new Date().toISOString().slice(0,10) && !['approved','cancelled'].includes(t.status);
     html += '<tr style="border-bottom:1px solid #f0f0f0;cursor:pointer" onclick="tmShowDetail(\''+t.task_id+'\')">';
     html += '<td style="padding:8px;font-weight:600;font-size:12px;color:#888">'+t.task_id+'</td>';
-    html += '<td style="padding:8px;font-weight:600">'+t.title+'</td>';
-    html += '<td style="padding:8px">'+tmUserName(t.assigned_to)+'</td>';
-    html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:uppercase">'+t.priority+'</span></td>';
+    html += '<td style="padding:8px;font-weight:600">'+tmEsc(t.title)+'</td>';
+    html += '<td style="padding:8px">'+tmEsc(tmUserName(t.assigned_to))+'</td>';
+    html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:uppercase">'+tmEsc(t.priority)+'</span></td>';
     html += '<td style="padding:8px"><span style="padding:2px 8px;border-radius:4px;font-size:11px;background:'+sColor+'20;color:'+sColor+';font-weight:600">'+TM_STATUS_LABELS[t.status]+'</span></td>';
-    html += '<td style="padding:8px;'+(isOverdue?'color:#EF4444;font-weight:600':'')+'">'+( t.due_date||'-')+'</td>';
-    html += '<td style="padding:8px;text-transform:capitalize;font-size:12px">'+(t.category||'general')+'</td>';
+    html += '<td style="padding:8px;'+(isOverdue?'color:#EF4444;font-weight:600':'')+'">'+tmEsc(( t.due_date||'-'))+'</td>';
+    html += '<td style="padding:8px;text-transform:capitalize;font-size:12px">'+tmEsc((t.category||'general'))+'</td>';
     html += '<td style="padding:8px"><button class="btn btn-info" style="padding:4px 10px;font-size:11px" onclick="event.stopPropagation();tmShowDetail(\''+t.task_id+'\')">View</button></td>';
     html += '</tr>';
   });
@@ -246,7 +250,7 @@ async function tmLoadAnalytics() {
       html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
       html += '<tr style="background:#F8E8EC"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:center">Total</th><th style="padding:8px;text-align:center">Approved</th><th style="padding:8px;text-align:center">Rate</th></tr>';
       data.top_assignees.forEach(a => {
-        html += '<tr style="border-bottom:1px solid #f0f0f0"><td style="padding:8px;font-weight:600">'+a.name+' <span style="font-size:11px;color:#888">('+a.employee_id+')</span></td>';
+        html += '<tr style="border-bottom:1px solid #f0f0f0"><td style="padding:8px;font-weight:600">'+tmEsc(a.name)+' <span style="font-size:11px;color:#888">('+tmEsc(a.employee_id)+')</span></td>';
         html += '<td style="padding:8px;text-align:center">'+a.total+'</td>';
         html += '<td style="padding:8px;text-align:center;color:#10B981;font-weight:600">'+a.approved+'</td>';
         html += '<td style="padding:8px;text-align:center"><span style="padding:2px 8px;border-radius:4px;font-size:12px;background:'+(a.rate>=70?'#D1FAE5':'#FEE2E2')+';color:'+(a.rate>=70?'#065F46':'#991B1B')+'">'+a.rate+'%</span></td></tr>';
@@ -256,7 +260,7 @@ async function tmLoadAnalytics() {
 
     container.innerHTML = html;
   } catch(e) {
-    container.innerHTML = '<div class="card"><p style="color:red">Error loading analytics: '+e.message+'</p></div>';
+    container.innerHTML = '<div class="card"><p style="color:red">Error loading analytics: '+tmEsc(e.message)+'</p></div>';
   }
 }
 
@@ -277,18 +281,18 @@ function tmShowCreateModal(editTaskId) {
 
   // Title
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Title *</label>';
-  html += '<input type="text" id="tm-title" data-testid="tm-title" value="'+(task?task.title.replace(/"/g,'&quot;'):'')+'" placeholder="Task title..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;box-sizing:border-box"></div>';
+  html += '<input type="text" id="tm-title" data-testid="tm-title" value="'+(task?tmEsc(task.title):'')+'" placeholder="Task title..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;box-sizing:border-box"></div>';
 
   // Description
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Description</label>';
-  html += '<textarea id="tm-desc" rows="3" placeholder="Task description..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+(task?task.description||'':'')+'</textarea></div>';
+  html += '<textarea id="tm-desc" rows="3" placeholder="Task description..." style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+tmEsc((task?task.description||'':''))+'</textarea></div>';
 
   // Row: Assignee + Priority
   html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Assign To *</label>';
   html += '<select id="tm-assignee" data-testid="tm-assignee" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">Select employee...</option>';
   _tmUsers.filter(u=>u.is_active!==false).sort((a,b)=>(a.name||'').localeCompare(b.name||'')).forEach(u => {
-    html += '<option value="'+u.employee_id+'" '+((task&&task.assigned_to===u.employee_id)?'selected':'')+'>'+u.employee_id+' - '+u.name+'</option>';
+    html += '<option value="'+u.employee_id+'" '+((task&&task.assigned_to===u.employee_id)?'selected':'')+'>'+u.employee_id+' - '+tmEsc(u.name)+'</option>';
   });
   html += '</select></div>';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Priority</label>';
@@ -321,7 +325,7 @@ function tmShowCreateModal(editTaskId) {
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:6px">Subtasks / Checklist</label>';
   html += '<div id="tm-subtask-list">';
   (task?task.subtasks||[]:[]).forEach((st, i) => {
-    html += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px" class="tm-st-row"><input type="text" value="'+st.title.replace(/"/g,'&quot;')+'" style="flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px" class="tm-st-input"><button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px">x</button></div>';
+    html += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px" class="tm-st-row"><input type="text" value="'+tmEsc(st.title)+'" style="flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px" class="tm-st-input"><button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px">x</button></div>';
   });
   html += '</div>';
   html += '<button onclick="tmAddSubtaskRow()" style="background:#f5f5f5;border:1px dashed #ccc;border-radius:6px;padding:6px 14px;font-size:12px;cursor:pointer;color:#666;width:100%;margin-top:4px">+ Add Subtask</button></div>';
@@ -424,26 +428,26 @@ async function tmShowDetail(taskId) {
   // Header
   html += '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px">';
   html += '<div><span style="font-size:12px;color:#888;font-weight:600">'+task.task_id+'</span>';
-  html += '<h3 style="margin:4px 0 0;font-size:18px">'+task.title+'</h3></div>';
+  html += '<h3 style="margin:4px 0 0;font-size:18px">'+tmEsc(task.title)+'</h3></div>';
   html += '<div style="display:flex;gap:6px;align-items:center">';
   html += '<span style="padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600;background:'+sColor+'20;color:'+sColor+'">'+TM_STATUS_LABELS[task.status]+'</span>';
-  html += '<span style="padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600;background:'+pColor+'15;color:'+pColor+';text-transform:uppercase">'+task.priority+'</span>';
+  html += '<span style="padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600;background:'+pColor+'15;color:'+pColor+';text-transform:uppercase">'+tmEsc(task.priority)+'</span>';
   html += '<button onclick="tmCloseModal()" style="background:none;border:none;font-size:20px;cursor:pointer;color:#999;padding:0 4px">&times;</button>';
   html += '</div></div>';
 
   // Info grid
   html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;font-size:13px">';
-  html += '<div><strong>Assigned To:</strong> '+tmUserName(task.assigned_to)+' ('+task.assigned_to+')</div>';
-  html += '<div><strong>Assigned By:</strong> '+tmUserName(task.assigned_by)+' ('+task.assigned_by+')</div>';
+  html += '<div><strong>Assigned To:</strong> '+tmEsc(tmUserName(task.assigned_to))+' ('+tmEsc(task.assigned_to)+')</div>';
+  html += '<div><strong>Assigned By:</strong> '+tmEsc(tmUserName(task.assigned_by))+' ('+tmEsc(task.assigned_by)+')</div>';
   html += '<div><strong>Due Date:</strong> <span style="'+(isOverdue?'color:#EF4444;font-weight:600':'')+'">'+(task.due_date?window.fmtDate(task.due_date):'None')+'</span></div>';
-  html += '<div><strong>Category:</strong> <span style="text-transform:capitalize">'+(task.category||'general')+'</span></div>';
+  html += '<div><strong>Category:</strong> <span style="text-transform:capitalize">'+tmEsc((task.category||'general'))+'</span></div>';
   html += '<div><strong>Created:</strong> '+(task.created_at?window.fmtDateTimeGST(task.created_at):'-')+'</div>';
-  if (task.is_recurring) html += '<div><strong>Recurring:</strong> '+(task.recurrence_pattern||'daily')+'</div>';
-  if (task.dependencies && task.dependencies.length > 0) html += '<div style="grid-column:1/3"><strong>Dependencies:</strong> '+task.dependencies.join(', ')+'</div>';
+  if (task.is_recurring) html += '<div><strong>Recurring:</strong> '+tmEsc((task.recurrence_pattern||'daily'))+'</div>';
+  if (task.dependencies && task.dependencies.length > 0) html += '<div style="grid-column:1/3"><strong>Dependencies:</strong> '+tmEsc(task.dependencies.join(', '))+'</div>';
   html += '</div>';
 
   if (task.description) {
-    html += '<div style="background:#F9FAFB;border-radius:8px;padding:12px;margin-bottom:16px;font-size:13px;line-height:1.6;white-space:pre-wrap">'+task.description+'</div>';
+    html += '<div style="background:#F9FAFB;border-radius:8px;padding:12px;margin-bottom:16px;font-size:13px;line-height:1.6;white-space:pre-wrap">'+tmEsc(task.description)+'</div>';
   }
 
   // Status actions
@@ -473,8 +477,8 @@ async function tmShowDetail(taskId) {
     subtasks.forEach((st, i) => {
       html += '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #f5f5f5">';
       html += '<input type="checkbox" '+(st.completed?'checked':'')+' onchange="tmToggleSubtask(\''+task.task_id+'\','+i+')" style="cursor:pointer">';
-      html += '<span style="font-size:13px;'+(st.completed?'text-decoration:line-through;color:#999':'')+'">'+st.title+'</span>';
-      if (st.completed_by) html += '<span style="font-size:10px;color:#888;margin-left:auto">by '+st.completed_by+'</span>';
+      html += '<span style="font-size:13px;'+(st.completed?'text-decoration:line-through;color:#999':'')+'">'+tmEsc(st.title)+'</span>';
+      if (st.completed_by) html += '<span style="font-size:10px;color:#888;margin-left:auto">by '+tmEsc(st.completed_by)+'</span>';
       html += '</div>';
     });
     html += '</div>';
@@ -484,8 +488,8 @@ async function tmShowDetail(taskId) {
   html += '<div style="margin-bottom:16px"><h4 style="font-size:14px;margin-bottom:8px">Comments ('+(task.comments||[]).length+')</h4>';
   (task.comments||[]).forEach(cm => {
     html += '<div style="background:#F9FAFB;border-radius:8px;padding:10px;margin-bottom:6px">';
-    html += '<div style="display:flex;justify-content:space-between;margin-bottom:4px"><strong style="font-size:12px;color:#C04365">'+(cm.employee_name||cm.employee_id)+'</strong><span style="font-size:11px;color:#999">'+(cm.created_at?window.fmtDateTimeGST(cm.created_at):'-')+'</span></div>';
-    html += '<div style="font-size:13px;line-height:1.4">'+cm.text+'</div></div>';
+    html += '<div style="display:flex;justify-content:space-between;margin-bottom:4px"><strong style="font-size:12px;color:#C04365">'+tmEsc((cm.employee_name||cm.employee_id))+'</strong><span style="font-size:11px;color:#999">'+(cm.created_at?window.fmtDateTimeGST(cm.created_at):'-')+'</span></div>';
+    html += '<div style="font-size:13px;line-height:1.4">'+tmEsc(cm.text)+'</div></div>';
   });
   html += '<div style="display:flex;gap:6px;margin-top:8px"><input type="text" id="tm-comment-input" data-testid="tm-comment-input" placeholder="Add a comment..." style="flex:1;padding:8px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
   html += '<button data-testid="tm-add-comment" onclick="tmAddComment(\''+task.task_id+'\')" style="padding:8px 16px;background:#C04365;color:#fff;border:none;border-radius:8px;font-size:13px;cursor:pointer">Send</button></div></div>';
@@ -497,8 +501,8 @@ async function tmShowDetail(taskId) {
     task.activity_log.slice().reverse().forEach(log => {
       html += '<div style="display:flex;gap:8px;padding:6px 0;border-bottom:1px solid #f5f5f5;font-size:12px">';
       html += '<span style="color:#888;min-width:130px">'+(log.at?log.at.slice(0,16).replace('T',' '):'-')+'</span>';
-      html += '<span style="font-weight:600">'+log.by+'</span>';
-      html += '<span style="color:#666">'+log.action+(log.details?' - '+log.details:'')+'</span>';
+      html += '<span style="font-weight:600">'+tmEsc(log.by)+'</span>';
+      html += '<span style="color:#666">'+tmEsc(log.action+(log.details?' - '+log.details:''))+'</span>';
       html += '</div>';
     });
     html += '</div></details>';
@@ -661,17 +665,17 @@ function tmTemplatesView() {
       html += '<div class="card" style="padding:18px;cursor:pointer;transition:box-shadow 0.15s;position:relative" onmouseenter="this.style.boxShadow=\'0 4px 16px rgba(0,0,0,0.1)\'" onmouseleave="this.style.boxShadow=\'none\'" data-testid="tpl-card-'+tpl.template_id+'">';
       if (tpl.is_system) html += '<span style="position:absolute;top:10px;right:10px;font-size:9px;padding:2px 6px;border-radius:4px;background:#EEF2FF;color:#6366F1;font-weight:600">SYSTEM</span>';
       html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">';
-      html += '<span style="padding:3px 8px;border-radius:5px;font-size:11px;font-weight:600;background:'+pColor+'15;color:'+pColor+';text-transform:uppercase">'+tpl.priority+'</span>';
-      html += '<span style="padding:3px 8px;border-radius:5px;font-size:11px;background:#f0f0f0;text-transform:capitalize">'+(tpl.category||'general')+'</span>';
-      if (tpl.is_recurring) html += '<span style="padding:3px 8px;border-radius:5px;font-size:11px;background:#ECFDF5;color:#059669;font-weight:600">'+tpl.recurrence_pattern+'</span>';
+      html += '<span style="padding:3px 8px;border-radius:5px;font-size:11px;font-weight:600;background:'+pColor+'15;color:'+pColor+';text-transform:uppercase">'+tmEsc(tpl.priority)+'</span>';
+      html += '<span style="padding:3px 8px;border-radius:5px;font-size:11px;background:#f0f0f0;text-transform:capitalize">'+tmEsc((tpl.category||'general'))+'</span>';
+      if (tpl.is_recurring) html += '<span style="padding:3px 8px;border-radius:5px;font-size:11px;background:#ECFDF5;color:#059669;font-weight:600">'+tmEsc(tpl.recurrence_pattern)+'</span>';
       html += '</div>';
-      html += '<h4 style="margin:0 0 6px;font-size:15px">'+tpl.name+'</h4>';
-      if (tpl.description) html += '<p style="font-size:12px;color:#666;margin:0 0 10px;line-height:1.4">'+tpl.description.substring(0,120)+(tpl.description.length>120?'...':'')+'</p>';
+      html += '<h4 style="margin:0 0 6px;font-size:15px">'+tmEsc(tpl.name)+'</h4>';
+      if (tpl.description) html += '<p style="font-size:12px;color:#666;margin:0 0 10px;line-height:1.4">'+tmEsc(tpl.description.substring(0,120)+(tpl.description.length>120?'...':''))+'</p>';
       if (subtaskCount > 0) {
         html += '<div style="font-size:12px;color:#888;margin-bottom:10px">'+subtaskCount+' subtasks</div>';
         html += '<div style="font-size:12px;color:#555">';
         (tpl.subtasks||[]).slice(0,3).forEach(st => {
-          html += '<div style="padding:3px 0;border-bottom:1px solid #f5f5f5">- '+st.title+'</div>';
+          html += '<div style="padding:3px 0;border-bottom:1px solid #f5f5f5">- '+tmEsc(st.title)+'</div>';
         });
         if (subtaskCount > 3) html += '<div style="padding:3px 0;color:#999">...and '+(subtaskCount-3)+' more</div>';
         html += '</div>';
@@ -698,10 +702,10 @@ function tmShowTemplateModal(editId) {
   html += '<h3 style="margin-bottom:18px;color:#8B5CF6">'+(tpl?'Edit Template':'Create Template')+'</h3>';
 
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Template Name *</label>';
-  html += '<input type="text" id="tpl-name" data-testid="tpl-name" value="'+(tpl?tpl.name.replace(/"/g,'&quot;'):'')+'" placeholder="e.g. Weekly Inventory Check" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;box-sizing:border-box"></div>';
+  html += '<input type="text" id="tpl-name" data-testid="tpl-name" value="'+(tpl?tmEsc(tpl.name):'')+'" placeholder="e.g. Weekly Inventory Check" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:14px;box-sizing:border-box"></div>';
 
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Description</label>';
-  html += '<textarea id="tpl-desc" rows="2" placeholder="What is this template for?" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+(tpl?tpl.description||'':'')+'</textarea></div>';
+  html += '<textarea id="tpl-desc" rows="2" placeholder="What is this template for?" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px;box-sizing:border-box;resize:vertical">'+tmEsc((tpl?tpl.description||'':''))+'</textarea></div>';
 
   html += '<div style="display:flex;gap:12px;margin-bottom:14px">';
   html += '<div style="flex:1"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Category</label>';
@@ -721,7 +725,7 @@ function tmShowTemplateModal(editId) {
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:6px">Subtasks / Checklist Items</label>';
   html += '<div id="tpl-subtask-list">';
   (tpl?tpl.subtasks||[]:[]).forEach((st, i) => {
-    html += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px" class="tpl-st-row"><input type="text" value="'+st.title.replace(/"/g,'&quot;')+'" style="flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px" class="tpl-st-input"><button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px">x</button></div>';
+    html += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px" class="tpl-st-row"><input type="text" value="'+tmEsc(st.title)+'" style="flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:6px;font-size:13px" class="tpl-st-input"><button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px">x</button></div>';
   });
   html += '</div>';
   html += '<button onclick="tmAddTplSubtask()" style="background:#f5f5f5;border:1px dashed #ccc;border-radius:6px;padding:6px 14px;font-size:12px;cursor:pointer;color:#666;width:100%;margin-top:4px">+ Add Subtask</button></div>';
@@ -805,7 +809,7 @@ function tmShowFromTemplateModal(preselectedId) {
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Select Template *</label>';
   html += '<select id="ft-template" data-testid="ft-template" onchange="tmPreviewTemplate()" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">Choose a template...</option>';
   _tmTemplates.forEach(tpl => {
-    html += '<option value="'+tpl.template_id+'" '+(preselectedId===tpl.template_id?'selected':'')+'>'+tpl.name+' ('+tpl.category+', '+(tpl.subtasks||[]).length+' subtasks)</option>';
+    html += '<option value="'+tpl.template_id+'" '+(preselectedId===tpl.template_id?'selected':'')+'>'+tmEsc(tpl.name)+' ('+tmEsc(tpl.category)+', '+(tpl.subtasks||[]).length+' subtasks)</option>';
   });
   html += '</select></div>';
 
@@ -816,7 +820,7 @@ function tmShowFromTemplateModal(preselectedId) {
   html += '<div style="margin-bottom:14px"><label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">Assign To *</label>';
   html += '<select id="ft-assignee" data-testid="ft-assignee" style="width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:13px"><option value="">Select employee...</option>';
   _tmUsers.filter(u=>u.is_active!==false).sort((a,b)=>(a.name||'').localeCompare(b.name||'')).forEach(u => {
-    html += '<option value="'+u.employee_id+'">'+u.employee_id+' - '+u.name+'</option>';
+    html += '<option value="'+u.employee_id+'">'+u.employee_id+' - '+tmEsc(u.name)+'</option>';
   });
   html += '</select></div>';
 
@@ -844,17 +848,17 @@ function tmPreviewTemplate() {
   if (!tpl) return;
 
   let html = '<div style="background:#F9FAFB;border-radius:10px;padding:14px;border-left:3px solid #8B5CF6">';
-  html += '<div style="font-size:14px;font-weight:700;margin-bottom:4px">'+tpl.name+'</div>';
-  if (tpl.description) html += '<p style="font-size:12px;color:#666;margin:0 0 8px">'+tpl.description+'</p>';
+  html += '<div style="font-size:14px;font-weight:700;margin-bottom:4px">'+tmEsc(tpl.name)+'</div>';
+  if (tpl.description) html += '<p style="font-size:12px;color:#666;margin:0 0 8px">'+tmEsc(tpl.description)+'</p>';
   html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">';
   const pColor = TM_PRIORITY_COLORS[tpl.priority]||'#999';
-  html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:uppercase">'+tpl.priority+'</span>';
-  html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:#f0f0f0;text-transform:capitalize">'+tpl.category+'</span>';
-  if (tpl.is_recurring) html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:#ECFDF5;color:#059669">Recurring: '+tpl.recurrence_pattern+'</span>';
+  html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:'+pColor+'15;color:'+pColor+';font-weight:600;text-transform:uppercase">'+tmEsc(tpl.priority)+'</span>';
+  html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:#f0f0f0;text-transform:capitalize">'+tmEsc(tpl.category)+'</span>';
+  if (tpl.is_recurring) html += '<span style="font-size:11px;padding:2px 8px;border-radius:4px;background:#ECFDF5;color:#059669">Recurring: '+tmEsc(tpl.recurrence_pattern)+'</span>';
   html += '</div>';
   if ((tpl.subtasks||[]).length > 0) {
     html += '<div style="font-size:12px;color:#555;margin-top:6px"><strong>'+(tpl.subtasks||[]).length+' Subtasks:</strong><ul style="margin:4px 0 0;padding-left:18px">';
-    (tpl.subtasks||[]).forEach(st => { html += '<li style="margin-bottom:2px">'+st.title+'</li>'; });
+    (tpl.subtasks||[]).forEach(st => { html += '<li style="margin-bottom:2px">'+tmEsc(st.title)+'</li>'; });
     html += '</ul></div>';
   }
   html += '</div>';
@@ -941,7 +945,7 @@ function tmShowBulkAssignModal() {
   h += '<div style="margin-bottom:16px"><label style="font-size:12px;font-weight:600;color:#6B7280;display:block;margin-bottom:5px">Template (optional)</label>';
   h += '<select id="ba-template" data-testid="ba-template" onchange="baTemplateChanged()" style="width:100%;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
   h += '<option value="">— No template (manual entry) —</option>';
-  _tmTemplates.forEach(t => h += '<option value="'+t.template_id+'">'+t.name+'</option>');
+  _tmTemplates.forEach(t => h += '<option value="'+t.template_id+'">'+tmEsc(t.name)+'</option>');
   h += '</select></div>';
 
   // Task details
@@ -1006,8 +1010,8 @@ function baRenderEmployeeRows(list) {
     h += '<label style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #f3f4f6;cursor:pointer;font-size:13px" data-emp="'+u.employee_id+'">';
     h += '<input type="checkbox" '+checked+' onchange="baToggle(\''+u.employee_id+'\',this.checked)" style="accent-color:#8B5CF6">';
     h += '<span style="font-weight:600;min-width:55px;color:#374151">'+u.employee_id+'</span>';
-    h += '<span style="flex:1;color:#1F2937">'+u.name+'</span>';
-    h += '<span style="color:#6B7280;font-size:11px">'+[dept,branch].filter(Boolean).join(' · ')+'</span>';
+    h += '<span style="flex:1;color:#1F2937">'+tmEsc(u.name)+'</span>';
+    h += '<span style="color:#6B7280;font-size:11px">'+tmEsc([dept,branch].filter(Boolean).join(' · '))+'</span>';
     h += '</label>';
   });
   return h;

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
@@ -14,6 +14,43 @@ from helpers.scoring import DEFAULT_SCORE_WEIGHTS, get_score_weights
 from helpers.permissions import is_full_access
 
 router = APIRouter(prefix="/api", tags=["Settings"])
+
+
+async def _settings_admin(request: Request, *pages: str) -> dict:
+    """Who the settings screens let in: HR / admins, holders of the admin-portal page, or the app's Admin-tab list."""
+    from helpers.session_auth import current_actor, require_admin
+    actor = current_actor(request)
+    if actor:
+        rec = await db.settings.find_one({"setting_type": "admin_tab_access"}, {"_id": 0, "employee_ids": 1}) or {}
+        ids = rec.get("employee_ids")
+        if str(actor.get("employee_id")) in [str(i) for i in (ids if ids is not None else DEFAULT_ADMIN_TAB_IDS)]:
+            return actor
+    return await require_admin(request, *pages)
+
+
+def _admin_only(*pages: str):
+    async def _dep(request: Request):
+        await _settings_admin(request, *pages)
+    return Depends(_dep)
+
+
+async def _gp_manager(request: Request) -> tuple:
+    """GP limits: the named finance managers or whoever holds the settings screens. Returns the signed-in (id, name)."""
+    from helpers.session_auth import current_actor
+    actor = current_actor(request)
+    me = str(actor.get("employee_id") or "")
+    if me not in GP_WL_MANAGERS:
+        await _settings_admin(request, "settings")
+    return me, actor.get("name") or me
+
+
+def _gp_wl_actor(change, request: Request) -> bool:
+    """Stamps the change with the signed-in person; True when they are a barcode manager or a Super Admin."""
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(request)
+    change.changed_by = str(actor.get("employee_id") or "")
+    change.changed_by_name = actor.get("name") or change.changed_by
+    return change.changed_by in GP_WL_MANAGERS or actor_rank(actor) >= 1000
 
 
 class ScoreWeightsUpdate(BaseModel):
@@ -42,7 +79,7 @@ async def get_score_weights_settings():
     }
 
 
-@router.put("/settings/score-weights")
+@router.put("/settings/score-weights", dependencies=[_admin_only("settings")])
 async def update_score_weights_settings(weights_update: ScoreWeightsUpdate):
     """
     Update score calculation weights.
@@ -92,7 +129,7 @@ async def update_score_weights_settings(weights_update: ScoreWeightsUpdate):
     return {"message": "Score weights updated successfully", "weights": await get_score_weights()}
 
 
-@router.post("/settings/score-weights/reset")
+@router.post("/settings/score-weights/reset", dependencies=[_admin_only("settings")])
 async def reset_score_weights():
     """Reset score weights to default values"""
     await db.settings.delete_one({"setting_type": "score_weights"})
@@ -126,7 +163,7 @@ async def get_sla_settings():
         return settings.get("config", DEFAULT_SLA_SETTINGS)
     return DEFAULT_SLA_SETTINGS
 
-@router.put("/settings/sla")
+@router.put("/settings/sla", dependencies=[_admin_only("helpdesk-settings", "settings")])
 async def update_sla_settings(config: dict):
     """Update SLA settings"""
     await db.settings.update_one(
@@ -136,7 +173,7 @@ async def update_sla_settings(config: dict):
     )
     return {"message": "SLA settings updated successfully", "config": config}
 
-@router.post("/settings/sla/reset")
+@router.post("/settings/sla/reset", dependencies=[_admin_only("helpdesk-settings", "settings")])
 async def reset_sla_settings():
     """Reset SLA settings to defaults"""
     await db.settings.delete_one({"setting_type": "sla_settings"})
@@ -272,6 +309,36 @@ async def password_policy_auto_enable() -> dict:
     return {"enabled": True, "go_live_date": cfg["go_live_date"]}
 
 
+async def flag_default_passwords_once() -> dict:
+    """Security review (02/12/2026), runs once: enforcement goes ON and everyone still on a default (date-of-birth)
+    password must choose their own at the next sign-in. Passwords people already changed are not touched."""
+    import asyncio
+    from helpers.auth import still_on_default_password
+    from helpers.session_auth import invalidate_user_cache
+    try:
+        if await db.settings.find_one({"setting_type": "default_password_sweep"}, {"_id": 1}):
+            return {"skipped": True}
+        now = datetime.now(timezone.utc)
+        cfg = ((await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})) or {}).get("config") or {}
+        if not cfg.get("enforce_dob_change"):
+            await db.settings.update_one({"setting_type": "password_policy"},
+                                         {"$set": {"setting_type": "password_policy", "config": {**cfg, "enforce_dob_change": True, "updated_by": "security review"}, "updated_at": now}}, upsert=True)
+        users = await db.users.find({"must_change_password": {"$ne": True}}, {"_id": 0, "employee_id": 1, "password": 1, "date_of_birth": 1}).to_list(20000)
+        flagged = [u["employee_id"] for u in users
+                   if u.get("employee_id") and await asyncio.to_thread(still_on_default_password, u.get("password") or "", u.get("date_of_birth"))]
+        if flagged:
+            await db.users.update_many({"employee_id": {"$in": flagged}}, {"$set": {"must_change_password": True}})
+            invalidate_user_cache()
+        await db.settings.update_one({"setting_type": "default_password_sweep"},
+                                     {"$set": {"setting_type": "default_password_sweep", "done_at": now, "flagged": len(flagged)}}, upsert=True)
+        from helpers.audit import log_audit
+        await log_audit(employee_id="system", action="default_password_sweep", details=f"{len(flagged)} account(s) still on a default password must now set their own")
+        return {"flagged": len(flagged)}
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[security] default-password sweep failed: %s", e)
+        return {"error": str(e)}
+
+
 async def password_nudge_for(user: dict) -> dict:
     """pt.322 — banner payload for the app: shows from `banner_days` before go-live to staff still on their DOB default (or when already enforced)."""
     from helpers.auth import still_on_dob_default
@@ -317,7 +384,7 @@ async def get_document_expiry_settings():
         return settings.get("config", DEFAULT_DOC_EXPIRY_SETTINGS)
     return DEFAULT_DOC_EXPIRY_SETTINGS
 
-@router.put("/settings/document-expiry")
+@router.put("/settings/document-expiry", dependencies=[_admin_only("settings")])
 async def update_document_expiry_settings(config: dict):
     """Update document expiry notification thresholds (due_days per document type)"""
     await db.settings.update_one(
@@ -327,7 +394,7 @@ async def update_document_expiry_settings(config: dict):
     )
     return {"message": "Document expiry settings updated successfully", "config": config}
 
-@router.post("/settings/document-expiry/reset")
+@router.post("/settings/document-expiry/reset", dependencies=[_admin_only("settings")])
 async def reset_document_expiry_settings():
     """Reset document expiry settings to defaults"""
     await db.settings.delete_one({"setting_type": "document_expiry"})
@@ -442,7 +509,7 @@ async def get_general_settings():
         return DEFAULT_GENERAL_SETTINGS
     return {k: v for k, v in settings.items() if k != "_id"}
 
-@router.put("/settings/general")
+@router.put("/settings/general", dependencies=[_admin_only("settings")])
 async def update_general_settings(update: GeneralSettingsUpdate):
     update_dict = {k: v for k, v in update.dict().items() if v is not None}
     if not update_dict:
@@ -487,11 +554,12 @@ async def get_admin_tab_access():
 
 
 @router.put("/settings/admin-tab-access")
-async def update_admin_tab_access(update: AdminTabAccessUpdate):
+async def update_admin_tab_access(update: AdminTabAccessUpdate, request: Request):
     """Update the Admin-tab allowlist. Only SuperAdmin or the owner (007) may change it."""
-    actor_id = (update.actor_employee_id or "").strip()
-    actor = await db.users.find_one({"employee_id": actor_id}, {"_id": 0, "role": 1})
-    actor_role = (actor or {}).get("role") or (update.actor_role or "")
+    from helpers.session_auth import current_actor
+    actor = current_actor(request)   # the signed-in person, never the ID / role the client sent
+    actor_id = str(actor.get("employee_id") or "")
+    actor_role = actor.get("role") or ""
     if not is_full_access(actor_id, actor_role):
         raise HTTPException(
             status_code=403,
@@ -591,7 +659,8 @@ async def get_gp_thresholds_audit(limit: int = 50):
 
 
 @router.put("/settings/gp-thresholds")
-async def update_gp_thresholds_settings(update: GpThresholdsUpdate):
+async def update_gp_thresholds_settings(update: GpThresholdsUpdate, request: Request):
+    update.changed_by, update.changed_by_name = await _gp_manager(request)
     cur = await get_gp_thresholds()
     warn = update.warn_gp_pct if update.warn_gp_pct is not None else cur["warn_gp_pct"]
     cap = update.auto_cap_gp_pct if update.auto_cap_gp_pct is not None else cur["auto_cap_gp_pct"]
@@ -625,7 +694,8 @@ async def update_gp_thresholds_settings(update: GpThresholdsUpdate):
 
 
 @router.post("/settings/gp-thresholds/reset")
-async def reset_gp_thresholds(changed_by: str = "", changed_by_name: str = ""):
+async def reset_gp_thresholds(request: Request, changed_by: str = "", changed_by_name: str = ""):
+    changed_by, changed_by_name = await _gp_manager(request)
     cur = await get_gp_thresholds()
     await db.settings.delete_one({"setting_type": "gp_thresholds"})
     from helpers.gp_expr import set_gp_plausible_ratio
@@ -698,8 +768,8 @@ async def _record_wl_audit(action: str, barcode: str, product: str, changed_by: 
 
 
 @router.post("/settings/gp-whitelist/add")
-async def add_gp_whitelist(change: GpWhitelistChange):
-    if change.changed_by and str(change.changed_by).strip() not in GP_WL_MANAGERS:
+async def add_gp_whitelist(change: GpWhitelistChange, request: Request):
+    if not _gp_wl_actor(change, request):
         raise HTTPException(status_code=403, detail="Only Tharique, Javeed or Super Admin can reclaim barcodes.")
     bc = (change.barcode or "").strip().upper()
     if not bc:
@@ -730,8 +800,8 @@ async def add_gp_whitelist(change: GpWhitelistChange):
 
 
 @router.post("/settings/gp-whitelist/remove")
-async def remove_gp_whitelist(change: GpWhitelistChange):
-    if change.changed_by and str(change.changed_by).strip() not in GP_WL_MANAGERS:
+async def remove_gp_whitelist(change: GpWhitelistChange, request: Request):
+    if not _gp_wl_actor(change, request):
         raise HTTPException(status_code=403, detail="Only Tharique, Javeed or Super Admin can change reclaimed barcodes.")
     bc = (change.barcode or "").strip().upper()
     if not bc:

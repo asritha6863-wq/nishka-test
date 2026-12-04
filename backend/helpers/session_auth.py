@@ -451,30 +451,46 @@ def _extract_token(request: Request) -> tuple:
     return None, False
 
 
+async def _body_fields(request: Request) -> dict:
+    """Top-level fields of the body, whatever content type or length header the client sent
+    (FastAPI also reads `application/*+json`; chunked bodies carry no length)."""
+    ctype = (request.headers.get("content-type") or "").lower()
+    if ctype.startswith("multipart/"):
+        return {}
+    try:
+        raw = await request.body()
+    except Exception:
+        return {}
+    if not raw:
+        return {}
+    if "x-www-form-urlencoded" in ctype:
+        from urllib.parse import parse_qsl
+        try:
+            return dict(parse_qsl(raw.decode("utf-8", "replace")))
+        except Exception:
+            return {}
+    try:
+        data = json.loads(raw) if len(raw) <= 262_144 else await asyncio.to_thread(json.loads, raw)
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 async def _collect_identity(request: Request) -> list:
     pairs = []
     q = request.query_params
     for k in _ALL_IDENTITY_PARAMS:
-        v = q.get(k)
-        if v and v.strip():
-            pairs.append((k, v.strip()))
+        for v in q.getlist(k):
+            if v and v.strip():
+                pairs.append((k, v.strip()))
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
-        ctype = (request.headers.get("content-type") or "").lower()
-        if "application/json" in ctype:
-            try:
-                clen = int(request.headers.get("content-length") or 0)
-            except ValueError:
-                clen = 0
-            if 0 < clen <= _BODY_INSPECT_MAX:
-                try:
-                    data = json.loads(await request.body() or b"null")
-                except Exception:
-                    data = None
-                if isinstance(data, dict):
-                    for k in _ALL_IDENTITY_PARAMS:
-                        v = data.get(k)
-                        if isinstance(v, str) and v.strip():
-                            pairs.append((k, v.strip()))
+        data = await _body_fields(request)
+        for k in _ALL_IDENTITY_PARAMS:
+            v = data.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                v = str(v)
+            if isinstance(v, str) and v.strip():
+                pairs.append((k, v.strip()))
     return pairs
 
 
@@ -562,7 +578,7 @@ async def session_auth_middleware(request: Request, call_next):
     if await _is_revoked(claims.get("jti", ""), claims.get("sid", "")):
         return _deny(401, "session_revoked", "You have been signed out. Please sign in again")
     if user.get("must_change_password") and path not in _MUST_CHANGE_ALLOWED:
-        return _deny(401, "password_change_required", "Your password was reset. Please sign in again and set a new password")
+        return _deny(401, "password_change_required", "For your security you need to set a new password. Please sign in again and choose one")
 
     problem = await _identity_problem(user, await _collect_identity(request))
     if problem:
@@ -606,6 +622,33 @@ def current_actor(request: Optional[Request]) -> dict:
 
 def actor_id(request: Optional[Request]) -> str:
     return str(current_actor(request).get("employee_id") or "")
+
+
+_PORTAL_ROLE_ACCESS = {"coo", "chairman", "md", "it"}   # see every admin-portal page while no personal page list is set
+
+
+async def require_admin(request: Request, *portal_pages: str) -> dict:
+    """HR / admins, or someone who holds one of the named admin-portal pages (same rule as the portal menu)."""
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if actor_rank(actor) >= 999:
+        return actor
+    u = await db.users.find_one({"employee_id": actor["employee_id"]}, {"_id": 0, "portal_access": 1}) or {}
+    pages = {p for p in (u.get("portal_access") or []) if isinstance(p, str)}
+    if (pages & set(portal_pages)) if pages else (actor.get("role") or "").strip().lower() in _PORTAL_ROLE_ACCESS:
+        return actor
+    raise HTTPException(status_code=403, detail="Only an administrator can do this")
+
+
+def require_self(request: Request, employee_id: str, min_rank: int = 999) -> dict:
+    """The signed-in person's own record — or HR / an admin."""
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if str(actor.get("employee_id")) != str(employee_id) and actor_rank(actor) < min_rank:
+        raise HTTPException(status_code=403, detail="You can only open your own records")
+    return actor
 
 
 async def require_actor_permission(request: Request, module: str, action: str) -> dict:

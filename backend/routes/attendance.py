@@ -1056,8 +1056,10 @@ async def get_my_leave_requests(
 
 
 @router.get("/leave/pending-approvals/{approver_id}")
-async def get_pending_approvals(approver_id: str):
+async def get_pending_approvals(approver_id: str, http_request: Request):
     """Get all leave requests pending approval for a manager/director"""
+    from helpers.session_auth import require_self
+    require_self(http_request, approver_id)   # your own approval list (HR / admins: anyone's)
     # Also check for HR role who can approve all
     approver = await db.users.find_one(
         {"employee_id": approver_id},
@@ -1090,11 +1092,29 @@ async def get_pending_approvals(approver_id: str):
     }
 
 
+_LEAVE_DECIDER_ROLES = {"hr", "coo", "superadmin", "chairman"}
+
+
+def _leave_decider(http_request: Request, leave: dict) -> str:
+    """The signed-in person, and only if they are this leave's approver or HR / leadership — never the person on leave."""
+    from helpers.session_auth import current_actor, actor_rank
+    actor = current_actor(http_request)
+    me = str(actor.get("employee_id") or "")
+    if not me:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if me == str(leave.get("employee_id") or ""):
+        raise HTTPException(status_code=403, detail="You cannot approve or reject your own leave request")
+    if me == str(leave.get("approver_id") or "") or actor_rank(actor) >= 999 or (actor.get("role") or "").strip().lower() in _LEAVE_DECIDER_ROLES:
+        return me
+    raise HTTPException(status_code=403, detail="Only this employee's approver or HR can decide this leave request")
+
+
 @router.post("/leave/{leave_id}/action")
 async def process_leave_action(
     leave_id: str,
-    action_by: str = Query(..., description="Employee ID of the approver"),
-    request: LeaveActionRequest = None
+    action_by: str = Query(None, description="Ignored for app calls — the signed-in person decides"),
+    request: LeaveActionRequest = None,
+    http_request: Request = None,
 ):
     """Approve or reject a leave request"""
     if request is None:
@@ -1104,6 +1124,10 @@ async def process_leave_action(
     
     if not leave:
         raise HTTPException(status_code=404, detail="Leave request not found")
+    if http_request is not None:   # in-process callers (one-tap approval links) pass the approver they already verified
+        action_by = _leave_decider(http_request, leave)
+    if not action_by:
+        raise HTTPException(status_code=400, detail="action_by is required")
     
     if leave.get("status") != "pending":
         raise HTTPException(status_code=400, detail=f"Leave request is already {leave.get('status')}")
@@ -1186,9 +1210,12 @@ async def process_leave_action(
 @router.delete("/leave/{leave_id}/cancel")
 async def cancel_leave_request(
     leave_id: str,
-    cancelled_by: str = Query(..., description="Employee ID cancelling the request")
+    http_request: Request,
+    cancelled_by: str = Query(None, description="Ignored — the signed-in person cancels")
 ):
     """Cancel a pending leave request"""
+    from helpers.session_auth import actor_id
+    cancelled_by = actor_id(http_request)
     leave = await db.leave_requests.find_one({"leave_id": leave_id})
     
     if not leave:

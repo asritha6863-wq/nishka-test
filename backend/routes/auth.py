@@ -11,7 +11,7 @@ import re
 
 from database import db
 from helpers.serialize import serialize_doc
-from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password, default_password_from_dob, still_on_dob_default, is_weak_new_password
+from helpers.auth import hash_password, verify_password, validate_password_strength, generate_temporary_password, default_password_from_dob, still_on_dob_default, still_on_default_password, is_weak_new_password
 from helpers.audit import log_audit
 from helpers.session_auth import (
     issue_token_for, bump_session_epoch, revoke_token, current_actor, device_secret_matches,
@@ -223,12 +223,14 @@ async def build_session_payload(user: dict, real_ip: str, detail_prefix: str, re
         _cfg = ((await db.settings.find_one({"setting_type": "password_policy"}, {"_id": 0})) or {}).get("config") or {}
         _first = (not user.get("password_changed_at") and not user.get("is_test_account")
                   and (via == "portal" or (via in ("password", "otp", "biometric") and _cfg.get("force_first_change_app"))))
-        if _first or (_cfg.get("enforce_dob_change") and still_on_dob_default(_stored_hash, user.get("date_of_birth"))):
+        if _first or (_cfg.get("enforce_dob_change") and still_on_default_password(_stored_hash, user.get("date_of_birth"))):
             must_change = True
             await db.users.update_one(
                 {"employee_id": employee_id},
                 {"$set": {"must_change_password": True}},
             )
+            from helpers.session_auth import invalidate_user_cache
+            invalidate_user_cache(employee_id)   # the gate must see the flag on the very next call, not after the cache expires
 
     # Global session epoch (force_logout_at) — client stores this stamp and is
     # forced to re-login whenever it changes (v213.139).
@@ -648,17 +650,19 @@ async def validate_password(request: PasswordValidateRequest):
     return result
 
 @router.post("/password/reset")
-async def reset_user_password(request: PasswordResetRequest):
+async def reset_user_password(request: PasswordResetRequest, http_request: Request):
     """Admin resets a user's password - generates temporary password"""
     # Verify the user exists
     user = await db.users.find_one({"employee_id": request.employee_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    # Verify the admin has permission (hr, coo, superadmin)
+    # The signed-in admin (hr, coo, superadmin) — never the name the client sent
+    request.reset_by = str(current_actor(http_request).get("employee_id") or "")
     admin = await db.users.find_one({"employee_id": request.reset_by})
     if not admin or admin.get("role") not in ["hr", "coo", "superadmin"]:
         raise HTTPException(status_code=403, detail="Only HR, COO, or SuperAdmin can reset passwords")
+    _guard_reset_target(current_actor(http_request), user)
     
     # Generate temporary password
     temp_password = generate_temporary_password()
@@ -724,7 +728,13 @@ Nishka One System
 @router.post("/password/change")
 async def change_password(request: PasswordChangeRequest, http_request: Request = None):
     """User changes their own password"""
-    user = await db.users.find_one({"employee_id": request.employee_id})
+    me = str(current_actor(http_request).get("employee_id") or "")
+    if not me:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if str(request.employee_id or "").strip() != me:
+        raise HTTPException(status_code=403, detail="You can only change your own password")
+    request.employee_id = me
+    user = await db.users.find_one({"employee_id": me})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -789,15 +799,26 @@ async def _can_reset_passwords(requested_by: str) -> bool:
     return await verify_permission(requested_by, "employees", "update")
 
 
+def _guard_reset_target(actor: dict, target: dict) -> None:
+    """A reset hands over the account: only an admin resets an admin / owner; only a Super Admin resets a Super Admin."""
+    from helpers.session_auth import subject_rank
+    ar, sr = actor_rank(actor), subject_rank(target)
+    if str(actor.get("employee_id")) == str(target.get("employee_id")) or ar >= 1000 or (sr < 1000 if ar >= 999 else sr < 100):
+        return
+    raise HTTPException(status_code=403, detail="Only an administrator can reset this person's password")
+
+
 @router.post("/admin-reset-password")
 async def admin_reset_password(req: AdminPasswordReset, request: Request):
     """Admin endpoint to reset any user's password."""
-    if not await _can_reset_passwords(req.requested_by):
+    req.requested_by = str(current_actor(request).get("employee_id") or "")   # the signed-in person, never the name the client sent
+    if not req.requested_by or not await _can_reset_passwords(req.requested_by):
         raise HTTPException(status_code=403, detail="Only admins can reset passwords")
     
     user = await db.users.find_one({"employee_id": req.employee_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    _guard_reset_target(current_actor(request), user)
     
     real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
     
@@ -847,12 +868,14 @@ async def admin_reset_to_default(req: AdminResetToDefault, request: Request):
     key: the employee is forced to choose a new password at the next sign-in
     (`must_change_password`), and the server gate blocks every other API call
     until they do."""
-    if not await _can_reset_passwords(req.requested_by):
+    req.requested_by = str(current_actor(request).get("employee_id") or "")   # the signed-in person, never the name the client sent
+    if not req.requested_by or not await _can_reset_passwords(req.requested_by):
         raise HTTPException(status_code=403, detail="Only admins can reset passwords")
 
     user = await db.users.find_one({"employee_id": req.employee_id})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    _guard_reset_target(current_actor(request), user)
 
     real_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
 

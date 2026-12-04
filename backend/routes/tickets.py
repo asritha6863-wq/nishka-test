@@ -738,9 +738,9 @@ def compress_image_base64(base64_data: str, quality: int = 60) -> str:
 
 
 @router.post("/tickets")
-async def create_ticket(ticket: TicketCreate, created_by: str = ""):
+async def create_ticket(ticket: TicketCreate, created_by: str = "", request: Request = None):
     """Create a new support ticket with auto-assignment and image compression"""
-    return await _create_or_plan(ticket, created_by)
+    return await _create_or_plan(ticket, _session_id(request, created_by))
 
 
 async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool = False):
@@ -1661,6 +1661,34 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     
     return counts
 
+def _session_id(request: Optional[Request], claimed: str) -> str:
+    """Calls from the app act as the signed-in person, whatever name the client sent.
+    In-process callers (one-tap links, the desk) pass no request and the ID they already verified."""
+    if request is None:
+        return claimed
+    from helpers.session_auth import actor_id
+    return actor_id(request)
+
+
+_CONFIRM_ROLES = {"director", "cluster_director", "zonal_director", "coo", "superadmin"}
+_INLINE_ATTACHMENT_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"}
+
+
+async def _guard_confirmer(ticket: dict, request: Request) -> None:
+    """Confirm / 'not fixed' from the app: the person who raised it, a store head / COO / admin, or the escalation list — never the engineer who fixed it."""
+    from helpers.session_auth import current_actor, actor_rank
+    from routes.ticket_store_confirm import may_confirm_escalated
+    actor = current_actor(request)
+    if actor_rank(actor) >= 1000:
+        return
+    me = str(actor.get("employee_id") or "")
+    raised = me == str(ticket.get("created_by") or "")
+    if not raised and me in (str(ticket.get("assigned_to") or ""), str(ticket.get("resolved_by") or "")):
+        raise HTTPException(status_code=403, detail="You cannot confirm your own fix — the person who raised the ticket has to")
+    if not (raised or (actor.get("role") or "").strip().lower() in _CONFIRM_ROLES or await may_confirm_escalated(me)):
+        raise HTTPException(status_code=403, detail="Only the person who raised this ticket (or the store head) can confirm it")
+
+
 async def _guard_decider(ticket: dict, actor_id: str, verb: str) -> None:
     """pt.516 — outside the store / KYC chains only the named approver decides (admins and 007 on behalf); nobody approves their own ticket."""
     if (ticket.get("store_flow") or {}).get("steps"):
@@ -1675,8 +1703,9 @@ async def _guard_decider(ticket: dict, actor_id: str, verb: str) -> None:
 
 
 @router.post("/tickets/{ticket_id}/approve")
-async def approve_ticket(ticket_id: str, approved_by: str = ""):
+async def approve_ticket(ticket_id: str, approved_by: str = "", request: Request = None):
     """pt.594 — every refused approval attempt is written to the ticket's activity, so 'I approved it' is never invisible."""
+    approved_by = _session_id(request, approved_by)
     try:
         return await _approve_ticket(ticket_id, approved_by)
     except HTTPException as e:
@@ -1863,8 +1892,9 @@ async def resend_approval_link(ticket_id: str, request: Request):
 
 
 @router.post("/tickets/{ticket_id}/reject")
-async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = ""):
+async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = "", request: Request = None):
     """Store Director rejects the ticket"""
+    rejected_by = _session_id(request, rejected_by)
     if not rejected_by:
         raise HTTPException(status_code=400, detail="rejected_by is required")
     
@@ -1920,8 +1950,9 @@ async def reject_ticket(ticket_id: str, rejected_by: str = "", reason: str = "")
     return {"success": True, "message": "Ticket rejected"}
 
 @router.post("/tickets/{ticket_id}/assign")
-async def assign_ticket(ticket_id: str, assigned_to: str = "", assigned_by: str = ""):
+async def assign_ticket(ticket_id: str, assigned_to: str = "", assigned_by: str = "", request: Request = None):
     """IT Manager assigns ticket to an engineer"""
+    assigned_by = _session_id(request, assigned_by)
     if not assigned_to or not assigned_by:
         raise HTTPException(status_code=400, detail="assigned_to and assigned_by are required")
     
@@ -1931,6 +1962,10 @@ async def assign_ticket(ticket_id: str, assigned_to: str = "", assigned_by: str 
     
     if ticket["status"] not in ["approved", "assigned", "escalated"]:
         raise HTTPException(status_code=400, detail="Ticket cannot be assigned in current status")
+    if request is not None:   # the app's own rule: IT Queue → Assign, or the team handling this ticket
+        from helpers.permissions import verify_permission
+        if not await verify_permission(assigned_by, "helpdesk_it_queue", "assign"):
+            await _it_side(ticket, request)
     if ticket.get("fixed_owner") and assigned_to != ticket.get("assigned_to"):  # pt.329
         raise HTTPException(status_code=400, detail=f"Payment-mode corrections stay with {ticket.get('assigned_to_name') or 'the fixed IT owner'} — they cannot be reassigned")
     
@@ -1969,8 +2004,9 @@ async def assign_ticket(ticket_id: str, assigned_to: str = "", assigned_by: str 
     return {"success": True, "message": "Ticket assigned"}
 
 @router.post("/tickets/{ticket_id}/start")
-async def start_ticket(ticket_id: str, started_by: str = ""):
+async def start_ticket(ticket_id: str, started_by: str = "", request: Request = None):
     """IT starts working on the ticket — the store is told in the app; it only goes to the store for confirmation on Finish (pt.536)."""
+    started_by = _session_id(request, started_by)
     if not started_by:
         raise HTTPException(status_code=400, detail="started_by is required")
     
@@ -2033,8 +2069,9 @@ def fix_photos_for(ticket: dict, before_photo: str, after_photo: str) -> dict:
 
 
 @router.post("/tickets/{ticket_id}/resolve")
-async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes: str = "", root_cause: str = "", before_photo: str = "", after_photo: str = ""):
+async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes: str = "", root_cause: str = "", before_photo: str = "", after_photo: str = "", request: Request = None):
     """IT Engineer resolves the ticket - sends to store for confirmation"""
+    resolved_by = _session_id(request, resolved_by)
     if not resolved_by:
         raise HTTPException(status_code=400, detail="resolved_by is required")
     
@@ -2044,6 +2081,12 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
     
     if ticket["status"] not in ["in_progress", "waiting_user", "assigned", "approved", "escalated"]:
         raise HTTPException(status_code=400, detail="Ticket cannot be resolved in current status")
+    if request is not None:   # the app's own rule: the assigned engineer or the IT desk — never the person who raised it
+        if resolved_by == str(ticket.get("created_by") or ""):
+            raise HTTPException(status_code=403, detail="You cannot resolve a ticket you raised yourself")
+        from helpers.permissions import verify_permission
+        if ticket.get("assigned_to") != resolved_by and not await verify_permission(resolved_by, "helpdesk_it_queue", "assign"):
+            await _it_side(ticket, request)
     if ticket.get("setup_for_pr"):  # pt.317 — setup tickets close through the sealed hand-over, and only once every item is ticked
         from routes.ticket_setup import unticked
         left = unticked(ticket)
@@ -2125,8 +2168,9 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
     return {"success": True, "message": "Ticket sent for store confirmation" if require_confirmation else "Ticket resolved"}
 
 @router.post("/tickets/{ticket_id}/confirm")
-async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str = "", rating: Optional[int] = None):
+async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str = "", rating: Optional[int] = None, request: Request = None):
     """Store employee confirms the issue is resolved (stars optional — pt.330: unrated tickets get a one-tap rating prompt)"""
+    confirmed_by = _session_id(request, confirmed_by)
     if not confirmed_by:
         raise HTTPException(status_code=400, detail="confirmed_by is required")
     
@@ -2137,6 +2181,8 @@ async def confirm_ticket(ticket_id: str, confirmed_by: str = "", feedback: str =
     if ticket["status"] not in ["resolved", "pending_confirmation"]:
         raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
+    if request is not None:
+        await _guard_confirmer(ticket, request)
     from routes.ticket_store_confirm import guard_escalated
     await guard_escalated(ticket, confirmed_by)
     confirmer = await db.users.find_one({"employee_id": confirmed_by}, {"_id": 0})
@@ -2209,8 +2255,9 @@ async def close_confirmed(ticket: dict, confirmed_by: str, confirmer_name: str, 
     return {"success": True, "message": "Issue confirmed as resolved. Ticket closed." + (f" Rated {int(rating)}/5." if rated else "")}
 
 @router.post("/tickets/{ticket_id}/reject-resolution")
-async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str = ""):
+async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str = "", request: Request = None):
     """Store employee rejects the resolution - issue not fixed"""
+    rejected_by = _session_id(request, rejected_by)
     if not rejected_by:
         raise HTTPException(status_code=400, detail="rejected_by is required")
     
@@ -2221,6 +2268,8 @@ async def reject_resolution(ticket_id: str, rejected_by: str = "", reason: str =
     if ticket["status"] not in ["resolved", "pending_confirmation"]:
         raise HTTPException(status_code=400, detail="Ticket must be in pending confirmation or resolved status")
     
+    if request is not None:
+        await _guard_confirmer(ticket, request)
     from routes.ticket_store_confirm import guard_escalated
     await guard_escalated(ticket, rejected_by)
     rejecter = await db.users.find_one({"employee_id": rejected_by}, {"_id": 0})
@@ -2279,6 +2328,7 @@ async def reopen_not_fixed(ticket: dict, rejected_by: str, rejecter_name: str, r
 async def reopen_ticket(ticket_id: str, request: Request, reopened_by: str = "", reason: str = ""):
     """pt.326 — requester / store manager / director reopens within the reopen window; trail kept, clocks restart, L1 + L2 pinged."""
     from routes.ticket_actions import do_reopen
+    reopened_by = _session_id(request, reopened_by)
     if not reopened_by:
         raise HTTPException(status_code=400, detail="reopened_by is required")
     if not reason:
@@ -2290,8 +2340,9 @@ async def reopen_ticket(ticket_id: str, request: Request, reopened_by: str = "",
 
 
 @router.post("/tickets/{ticket_id}/reopen-legacy", include_in_schema=False)
-async def reopen_ticket_legacy(ticket_id: str, reopened_by: str = "", reason: str = ""):
+async def reopen_ticket_legacy(ticket_id: str, reopened_by: str = "", reason: str = "", request: Request = None):
     """Store Manager reopens a resolved/closed ticket"""
+    reopened_by = _session_id(request, reopened_by)
     if not reopened_by:
         raise HTTPException(status_code=400, detail="reopened_by is required")
     
@@ -2332,8 +2383,9 @@ async def reopen_ticket_legacy(ticket_id: str, reopened_by: str = "", reason: st
     return {"success": True, "message": "Ticket reopened"}
 
 @router.post("/tickets/{ticket_id}/comments")
-async def add_ticket_comment(ticket_id: str, comment: TicketComment, created_by: str = ""):
+async def add_ticket_comment(ticket_id: str, comment: TicketComment, created_by: str = "", request: Request = None):
     """Add a comment to a ticket"""
+    created_by = _session_id(request, created_by)
     if not created_by:
         raise HTTPException(status_code=400, detail="created_by is required")
     
@@ -2656,9 +2708,13 @@ async def get_ticket_attachment(ticket_id: str, attachment_id: str, download: bo
     from starlette.responses import HTMLResponse, Response
     if content is None:  # opened in a browser tab — a readable page, not JSON
         return HTMLResponse(status_code=404, content=f"<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><title>File not available</title></head><body style='font-family:Arial,sans-serif;padding:32px;color:#1E293B'><h2 style='color:#C04365'>This file is no longer available</h2><p>{escape(attachment.get('filename') or 'The file')} was saved before the storage fix and was lost when the server restarted.</p><p>Please attach it again on ticket {escape(ticket_id)}.</p></body></html>")
-    disp = "attachment" if download else "inline"
-    return Response(content=content, media_type=attachment["content_type"],
-                    headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(attachment['filename'])}", "Cache-Control": "private, max-age=300"})
+    # Only pictures and PDFs open in the tab; every other file is handed over as a download and never run by the browser.
+    ctype = str(attachment.get("content_type") or "").split(";")[0].strip().lower()
+    safe = ctype in _INLINE_ATTACHMENT_TYPES
+    disp = "inline" if safe and not download else "attachment"
+    return Response(content=content, media_type=ctype if safe else "application/octet-stream",
+                    headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(attachment['filename'])}", "Cache-Control": "private, max-age=300",
+                             "X-Content-Type-Options": "nosniff"})
 
 
 # ============ Sales Targets API ============

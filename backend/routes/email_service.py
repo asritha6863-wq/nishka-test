@@ -3,7 +3,7 @@ Email Service - Handles all email sending for Nishka One.
 Uses Microsoft 365 SMTP (smtp.office365.com:587).
 Configuration stored in DB and managed via Admin Portal.
 """
-from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi import APIRouter, HTTPException, Query, Body, Request
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel, Field
@@ -18,6 +18,9 @@ import os
 import sys
 
 from database import db
+from helpers.session_auth import require_admin
+
+_ADMIN_PAGES = ("email-settings", "notification-center")   # admin-portal pages that own the mail set-up
 
 router = APIRouter(prefix="/api/email", tags=["Email Service"])
 logger = logging.getLogger(__name__)
@@ -311,8 +314,9 @@ async def send_email_with_attachments(
 # ============ CONFIG ENDPOINTS ============
 
 @router.get("/config")
-async def get_config():
+async def get_config(request: Request):
     """Get email configuration (password masked)."""
+    await require_admin(request, *_ADMIN_PAGES)
     config = await get_email_config()
     safe = {**config}
     if safe.get("sender_password"):
@@ -331,8 +335,9 @@ class EmailConfigUpdate(BaseModel):
 
 
 @router.put("/config")
-async def update_config(config: EmailConfigUpdate):
+async def update_config(config: EmailConfigUpdate, request: Request):
     """Update email SMTP configuration."""
+    actor = await require_admin(request, *_ADMIN_PAGES)
     doc = {
         "smtp_server": config.smtp_server,
         "smtp_port": config.smtp_port,
@@ -341,6 +346,7 @@ async def update_config(config: EmailConfigUpdate):
         "sender_name": config.sender_name,
         "use_tls": config.use_tls,
         "is_configured": True,
+        "updated_by": actor.get("employee_id"),
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
     await db[EMAIL_CONFIG_COL].update_one({}, {"$set": doc}, upsert=True)
@@ -348,8 +354,9 @@ async def update_config(config: EmailConfigUpdate):
 
 
 @router.post("/test")
-async def send_test_email(to_email: str = Query(...)):
+async def send_test_email(request: Request, to_email: str = Query(...)):
     """Send a test email to verify SMTP configuration."""
+    await require_admin(request, *_ADMIN_PAGES)
     html = """
     <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px">
         <div style="background:#1a1a2e;color:#fff;padding:20px;border-radius:10px 10px 0 0;text-align:center">
@@ -370,8 +377,9 @@ async def send_test_email(to_email: str = Query(...)):
 
 
 @router.get("/log")
-async def get_email_log(limit: int = 20):
+async def get_email_log(request: Request, limit: int = 20):
     """Get recent email send log."""
+    await require_admin(request, *_ADMIN_PAGES)
     logs = []
     async for doc in db[EMAIL_LOG_COL].find({}, {"_id": 0}).sort("sent_at", -1).limit(limit):
         logs.append(doc)

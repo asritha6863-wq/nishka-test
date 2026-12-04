@@ -1,3 +1,10 @@
+## pt.607 — 2026-12-04
+- **Security review 02/12/2026 — all five P0 findings fixed** (identity-check bypass / account takeover; approvals and money records trusting a client-named actor; system configuration + company messaging open to every employee; private staff data readable by anyone; stored script in the admin portal Task screen + inline attachments). Details in PRD pt.607.
+- One-time default-password sweep at start-up: accounts still on the date-of-birth (or fallback) password must set their own; changed passwords are untouched; enforcement switched ON.
+- Staff data exports removed from the repo (4 files) and ignored; live database not touched.
+- Tests: `tests/sec_review_dec2026.py` (93/93), `tests/ui_sec_review_tasks.py` (5/5).
+
+
 ## pt.606 — 2026-11-26
 - **Nishka Chat**: one-to-one, groups, automatic store / department groups, announcement channels; text, emoji, replies, read ticks, Important, photos / documents / voice notes (object storage), ticket / PO / customer cards; bell + push only (never WhatsApp); Super Admin / 007 read-only access with owner switches. Files: `backend/routes/team_chat.py`, `frontend/app/chat/*`, `frontend/components/chat/*`, `frontend/services/chat.ts`. Tests: `.qa_tmp/t606.py` 54/54, `ui606_smoke.py` 5/5, iteration_644.
 

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
@@ -10,24 +10,37 @@ import logging
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.audit import log_audit
+from helpers.session_auth import actor_id, require_admin
 
 router = APIRouter(prefix="/api", tags=["Audit"])
 
+# Sign-in, lockout, password and admin events are written by the server only (they feed the lockout counter and the security reports).
+_SERVER_ONLY_ACTIONS = ("login", "account", "password", "admin", "emergency", "unlock", "lock", "portal_access", "permission",
+                        "session", "security", "identity", "impersonat", "role", "otp", "device", "default_password")
+
+
+async def _audit_admin(request: Request) -> None:
+    await require_admin(request, "audit-log", "login-audit", "admin-management")
+
+
 @router.post("/audit-log")
 async def create_audit_log(request: Request):
-    """Frontend sends audit events with location"""
+    """Frontend sends audit events with location — always as the signed-in person."""
     data = await request.json()
+    action = str(data.get("action") or "").strip().lower()[:60]
+    if not action or action.startswith(_SERVER_ONLY_ACTIONS):
+        raise HTTPException(status_code=403, detail="This event is recorded by the server itself")
     await log_audit(
-        employee_id=data.get("employee_id", ""),
-        action=data.get("action", ""),
-        details=data.get("details", ""),
+        employee_id=actor_id(request),
+        action=action,
+        details=str(data.get("details") or "")[:500],
         latitude=data.get("latitude"),
         longitude=data.get("longitude"),
         ip_address=request.client.host if request.client else "",
     )
     return {"success": True}
 
-@router.get("/audit-log")
+@router.get("/audit-log", dependencies=[Depends(_audit_admin)])
 async def get_audit_log(employee_id: str = None, action: str = None, limit: int = 100):
     """Retrieve audit logs for admin review"""
     query = {}
@@ -44,14 +57,14 @@ async def report_screenshot_attempt(request: Request):
     data = await request.json()
     real_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
     await log_audit(
-        employee_id=data.get("employee_id", "unknown"),
+        employee_id=actor_id(request) or "unknown",
         action="screenshot_attempt",
-        details=data.get("details", "User attempted to capture screen"),
+        details=str(data.get("details") or "User attempted to capture screen")[:500],
         ip_address=real_ip,
     )
     return {"success": True}
 
-@router.get("/audit-log/login-report")
+@router.get("/audit-log/login-report", dependencies=[Depends(_audit_admin)])
 async def get_login_report(days: int = 30):
     """Get aggregated login report for the admin portal"""
     from_date = datetime.utcnow() - timedelta(days=days)

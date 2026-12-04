@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
@@ -11,14 +11,31 @@ from database import db
 from helpers.serialize import serialize_doc
 from helpers.notifications import create_notification as helper_create_notification, create_bulk_notifications
 from helpers.audit import log_audit
+from helpers.session_auth import actor_id, actor_rank, current_actor, require_admin, require_self
 from routes.settings import DEFAULT_SLA_SETTINGS
 from routes.tickets import TICKET_DEPARTMENT_ROUTING
 
 router = APIRouter(prefix="/api", tags=["Notifications"])
 
+
+async def _notif_admin(request: Request) -> None:
+    """Sending as the company and the read reports belong to the admin portal's notification pages."""
+    await require_admin(request, "notification-center", "notification-report", "helpdesk-settings")
+
+
+def _mine(request: Request) -> dict:
+    """Your own notifications only (HR / admins: anyone's)."""
+    actor = current_actor(request)
+    if actor_rank(actor) >= 999:
+        return {}
+    me = str(actor.get("employee_id") or "")
+    return {"$or": [{"recipient_employee_id": me}, {"recipient_id": me}]}
+
+
 @router.get("/notifications/{employee_id}")
-async def get_employee_notifications(employee_id: str, limit: int = 100, unread_only: bool = False):
+async def get_employee_notifications(employee_id: str, request: Request, limit: int = 100, unread_only: bool = False):
     """Get notifications for a specific employee (max 100)"""
+    require_self(request, employee_id)
     if limit > 100:
         limit = 100
     # Support both field names for backward compatibility
@@ -40,10 +57,10 @@ async def get_employee_notifications(employee_id: str, limit: int = 100, unread_
     }
 
 @router.post("/notifications/{notification_id}/read")
-async def mark_single_notification_read(notification_id: str):
+async def mark_single_notification_read(notification_id: str, request: Request):
     """Mark a notification as read"""
     result = await db.notifications.update_one(
-        {"notification_id": notification_id},
+        {"notification_id": notification_id, **_mine(request)},
         {"$set": {"is_read": True, "read_at": datetime.utcnow()}}
     )
     if result.modified_count == 0:
@@ -51,8 +68,9 @@ async def mark_single_notification_read(notification_id: str):
     return {"message": "Notification marked as read"}
 
 @router.post("/notifications/{employee_id}/read-all")
-async def mark_all_employee_notifications_read(employee_id: str):
+async def mark_all_employee_notifications_read(employee_id: str, request: Request):
     """Mark all notifications as read for an employee"""
+    require_self(request, employee_id)
     result = await db.notifications.update_many(
         {"$or": [{"recipient_employee_id": employee_id}, {"recipient_id": employee_id}], "is_read": False},
         {"$set": {"is_read": True, "read_at": datetime.utcnow()}}
@@ -60,9 +78,9 @@ async def mark_all_employee_notifications_read(employee_id: str):
     return {"message": f"Marked {result.modified_count} notifications as read"}
 
 @router.delete("/notifications/{notification_id}")
-async def delete_single_notification(notification_id: str):
+async def delete_single_notification(notification_id: str, request: Request):
     """Delete a notification"""
-    result = await db.notifications.delete_one({"notification_id": notification_id})
+    result = await db.notifications.delete_one({"notification_id": notification_id, **_mine(request)})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Notification not found")
     return {"message": "Notification deleted"}
@@ -80,7 +98,7 @@ class NotificationCreate(BaseModel):
     reference_id: Optional[str] = None
     priority: str = "normal"  # low, normal, high, urgent
 
-@router.post("/notifications")
+@router.post("/notifications", dependencies=[Depends(_notif_admin)])
 async def create_notification(notification: NotificationCreate):
     """Create a new notification"""
     doc = {
@@ -104,7 +122,7 @@ async def create_notification(notification: NotificationCreate):
         pass
     return doc
 
-@router.post("/notifications/run-sla-check")
+@router.post("/notifications/run-sla-check", dependencies=[Depends(_notif_admin)])
 async def run_sla_check_job():
     """
     Background job to check for SLA breaches and escalations.
@@ -245,8 +263,9 @@ async def run_sla_check_job():
     }
 
 @router.get("/notifications/summary/{employee_id}")
-async def get_notification_summary(employee_id: str):
+async def get_notification_summary(employee_id: str, request: Request):
     """Get notification summary by type"""
+    require_self(request, employee_id)
     pipeline = [
         {"$match": {"recipient_id": employee_id, "is_read": False}},
         {"$group": {"_id": "$type", "count": {"$sum": 1}}},
@@ -260,7 +279,7 @@ async def get_notification_summary(employee_id: str):
 
 
 
-@router.get("/notifications-report")
+@router.get("/notifications-report", dependencies=[Depends(_notif_admin)])
 async def get_notification_report():
     """Admin report: notification read/unread stats per employee."""
     # Use $ifNull to handle both field names (recipient_employee_id and recipient_id)
@@ -320,8 +339,9 @@ class PushTokenRequest(BaseModel):
     device_info: Optional[Dict[str, Any]] = None
 
 @router.post("/push-tokens/register")
-async def register_push_token_endpoint(body: PushTokenRequest):
+async def register_push_token_endpoint(body: PushTokenRequest, request: Request):
     """Register a device push token for an employee."""
+    body.employee_id = actor_id(request)   # a phone is only ever registered to the person signed in on it
     from routes.push_service import register_push_token
     result = await register_push_token(body.employee_id, body.push_token, body.device_info)
     if not result.get("success"):
@@ -336,8 +356,9 @@ async def deactivate_push_token_endpoint(push_token: str):
     return {"message": "Push token deactivated", "success": True}
 
 @router.get("/push-tokens/{employee_id}")
-async def get_push_tokens_endpoint(employee_id: str):
+async def get_push_tokens_endpoint(employee_id: str, request: Request):
     """Get all active push tokens for an employee."""
+    require_self(request, employee_id)
     from routes.push_service import get_employee_tokens
     tokens = await get_employee_tokens(employee_id)
     return {"employee_id": employee_id, "tokens": tokens, "count": len(tokens)}
@@ -349,7 +370,7 @@ class WhatsAppTestRequest(BaseModel):
     recipient_phone: str
     message: str
 
-@router.post("/whatsapp/test-send")
+@router.post("/whatsapp/test-send", dependencies=[Depends(_notif_admin)])
 async def whatsapp_test_send(body: WhatsAppTestRequest):
     """Test WhatsApp message sending (admin only)."""
     from routes.whatsapp_service import send_whatsapp_text
@@ -364,7 +385,7 @@ class NotificationDispatchRequest(BaseModel):
     recipients: Dict[str, Any]
     data: Optional[Dict[str, Any]] = None
 
-@router.post("/notification-center/dispatch")
+@router.post("/notification-center/dispatch", dependencies=[Depends(_notif_admin)])
 async def dispatch_notification(body: NotificationDispatchRequest):
     """Manually dispatch a notification through the notification center."""
     from routes.notification_center import send_notification

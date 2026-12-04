@@ -1,12 +1,32 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional
 from datetime import datetime
 import uuid
 
 from database import db
+from helpers.permissions import verify_permission
+from helpers.session_auth import current_actor, require_admin
 
 router = APIRouter(prefix="/api", tags=["Profile Update Requests"])
+
+
+def _me(request: Request) -> str:
+    me = str(current_actor(request).get("employee_id") or "")
+    if not me:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    return me
+
+
+async def _can_review(request: Request) -> bool:
+    """HR / admins, Employees → Edit holders, or the portal's Profile Approvals page."""
+    if await verify_permission(_me(request), "employees", "update"):
+        return True
+    try:
+        await require_admin(request, "profile-approvals")
+        return True
+    except HTTPException:
+        return False
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -17,13 +37,15 @@ class ProfileUpdateRequest(BaseModel):
 
 class ProfileUpdateAction(BaseModel):
     action: str  # "approve" or "reject"
-    reviewed_by: str
+    reviewed_by: str = ""
     rejection_reason: str = ""
 
 
 @router.post("/profile-update-requests")
-async def submit_profile_update(req: ProfileUpdateRequest):
+async def submit_profile_update(req: ProfileUpdateRequest, request: Request):
     """Employee submits a request to update their profile."""
+    if str(req.employee_id) != _me(request):
+        raise HTTPException(status_code=403, detail="You can only ask for changes to your own profile")
     # Validate employee exists
     emp = await db.users.find_one({"employee_id": req.employee_id}, {"_id": 0, "name": 1, "department": 1, "branch_id": 1})
     if not emp:
@@ -109,8 +131,10 @@ async def submit_profile_update(req: ProfileUpdateRequest):
 
 
 @router.get("/profile-update-requests")
-async def get_profile_update_requests(status: str = None, employee_id: str = None):
+async def get_profile_update_requests(request: Request, status: str = None, employee_id: str = None):
     """Get profile update requests. HR/SuperAdmin sees all, employees see their own."""
+    if not await _can_review(request):
+        employee_id = _me(request)
     query = {}
     if status:
         query["status"] = status
@@ -121,11 +145,13 @@ async def get_profile_update_requests(status: str = None, employee_id: str = Non
 
 
 @router.delete("/profile-update-requests/{request_id}")
-async def cancel_profile_update(request_id: str):
+async def cancel_profile_update(request_id: str, request: Request):
     """Employee cancels their own pending profile update request."""
     req = await db.profile_update_requests.find_one({"request_id": request_id}, {"_id": 0})
     if not req:
         raise HTTPException(status_code=404, detail="Request not found")
+    if str(req.get("employee_id")) != _me(request) and not await _can_review(request):
+        raise HTTPException(status_code=403, detail="You can only cancel your own request")
     if req["status"] != "pending":
         raise HTTPException(status_code=400, detail="Only pending requests can be cancelled")
     await db.profile_update_requests.delete_one({"request_id": request_id})
@@ -134,11 +160,18 @@ async def cancel_profile_update(request_id: str):
 
 
 @router.put("/profile-update-requests/{request_id}")
-async def review_profile_update(request_id: str, action: ProfileUpdateAction):
+async def review_profile_update(request_id: str, action: ProfileUpdateAction, request: Request):
     """HR/SuperAdmin approves or rejects a profile update request."""
+    if not await _can_review(request):
+        raise HTTPException(status_code=403, detail="Only HR can approve or reject profile changes")
+    if action.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="action must be approve or reject")
+    action.reviewed_by = _me(request)
     req = await db.profile_update_requests.find_one({"request_id": request_id}, {"_id": 0})
     if not req:
         raise HTTPException(status_code=404, detail="Request not found")
+    if str(req.get("employee_id")) == action.reviewed_by:
+        raise HTTPException(status_code=403, detail="You cannot approve or reject your own profile change — another reviewer has to")
     if req["status"] != "pending":
         raise HTTPException(status_code=400, detail="Request already reviewed")
 

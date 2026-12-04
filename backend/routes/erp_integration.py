@@ -4,7 +4,7 @@ Manages JewelStep ERP connection config, auth, and data sync.
 Base URL: https://apinishka.jewelstep.com
 Auth: API Token (X-API-Token header) or JWT (two-step signIn flow)
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from typing import Optional, Dict, List
 from datetime import datetime, timezone
@@ -14,8 +14,15 @@ import httpx
 
 from database import db
 from helpers.serialize import serialize_doc
+from helpers.session_auth import actor_id, require_admin
 
-router = APIRouter(prefix="/api/erp", tags=["ERP Integration"])
+
+async def _erp_admin(request: Request) -> None:
+    """The ERP connection belongs to the admin portal's JewelStep ERP / Incentive Calculator pages."""
+    await require_admin(request, "erp-integration", "incentive-calculator")
+
+
+router = APIRouter(prefix="/api/erp", tags=["ERP Integration"], dependencies=[Depends(_erp_admin)])
 logger = logging.getLogger(__name__)
 
 COLLECTION = "erp_config"
@@ -126,8 +133,9 @@ async def get_erp_config():
 
 
 @router.post("/config")
-async def save_erp_config(data: ERPConfigCreate, created_by: str = Query(...)):
+async def save_erp_config(data: ERPConfigCreate, request: Request, created_by: str = Query(None)):
     """Save or update ERP integration config."""
+    created_by = actor_id(request)   # the signed-in person, never the name the client sent
     # Deactivate existing configs if this one is active
     if data.is_active:
         await db[COLLECTION].update_many(
@@ -161,8 +169,9 @@ async def save_erp_config(data: ERPConfigCreate, created_by: str = Query(...)):
 
 
 @router.put("/config/{config_id}")
-async def update_erp_config(config_id: str, data: ERPConfigUpdate, updated_by: str = Query(...)):
+async def update_erp_config(config_id: str, data: ERPConfigUpdate, request: Request, updated_by: str = Query(None)):
     """Update an existing ERP config."""
+    updated_by = actor_id(request)
     existing = await db[COLLECTION].find_one({"config_id": config_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Config not found")
@@ -193,7 +202,7 @@ async def update_erp_config(config_id: str, data: ERPConfigUpdate, updated_by: s
 
 
 @router.delete("/config/{config_id}")
-async def delete_erp_config(config_id: str, deleted_by: str = Query(...)):
+async def delete_erp_config(config_id: str, deleted_by: str = Query(None)):
     """Delete an ERP config."""
     result = await db[COLLECTION].delete_one({"config_id": config_id})
     if result.deleted_count == 0:

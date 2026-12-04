@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File
+from fastapi import APIRouter, HTTPException, UploadFile, File, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import List, Optional
@@ -9,10 +9,28 @@ import uuid
 from database import db
 from helpers.serialize import serialize_doc
 from helpers.permissions import SCHEME_INCENTIVE_PERCENTAGE, MIN_FIRST_INSTALLMENT, MIN_INSTALLMENTS_REQUIRED, MIN_DAYS_REQUIRED
+from helpers.session_auth import current_actor, actor_rank
 import io
 from openpyxl import Workbook, load_workbook
 
 router = APIRouter(prefix="/api", tags=["Schemes"])
+
+_SCHEME_MONEY_ROLES = {"hr", "coo", "superadmin", "chairman", "md"}
+_SCHEME_RECORD_FIELDS = {
+    "employee_id", "employee_name", "store_branch", "customer_name", "scheme_type", "scheme_id", "invoice_date",
+    "first_installment_amount", "total_scheme_value", "installments_paid", "scheme_status", "closure_date",
+    "last_installment_date", "week_number", "year",
+}
+
+
+def _money_actor(request: Request) -> str:
+    """Scheme incentive payments and record changes: HR and the leadership roles only (the HR screen's own rule). Returns the signed-in ID."""
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if actor_rank(actor) >= 999 or (actor.get("role") or "").strip().lower() in _SCHEME_MONEY_ROLES:
+        return str(actor["employee_id"])
+    raise HTTPException(status_code=403, detail="Only HR or the leadership team can record or change scheme incentive payments")
 
 class SchemeIncentiveRecord(BaseModel):
     employee_id: str
@@ -767,8 +785,9 @@ async def export_branch_performance_pdf(
     )
 
 @router.post("/scheme-targets")
-async def create_scheme_target(target: SchemeTargetCreate):
+async def create_scheme_target(target: SchemeTargetCreate, request: Request):
     """Create scheme target for branch or employee"""
+    target.set_by = _money_actor(request) if actor_rank(current_actor(request)) < 70 else str(current_actor(request)["employee_id"])   # directors and above, HR — recorded as the signed-in person
     target_data = target.dict()
     target_data["target_id"] = str(uuid.uuid4())
     target_data["created_at"] = datetime.utcnow()
@@ -799,8 +818,9 @@ async def get_scheme_targets(
     return targets
 
 @router.post("/scheme-incentives/process-payout")
-async def process_scheme_payout(payout: SchemePayoutBatch):
+async def process_scheme_payout(payout: SchemePayoutBatch, request: Request):
     """Process payout for a batch of scheme incentives"""
+    payout.processed_by = _money_actor(request)
     # Get all eligible schemes in the period
     records = await db.scheme_incentives.find({
         "invoice_date": {
@@ -996,8 +1016,9 @@ async def upload_scheme_incentives(file: UploadFile = File(...), uploaded_by: st
         raise HTTPException(status_code=500, detail=f"Error processing file: {str(e)}")
 
 @router.post("/scheme-incentives/payment")
-async def record_scheme_payment(payment: SchemePaymentRecord):
+async def record_scheme_payment(payment: SchemePaymentRecord, request: Request):
     """Record a payment made to an employee for scheme incentives"""
+    payment.paid_by = _money_actor(request)   # the signed-in person, never the name the client sent
     payment_doc = {
         "employee_id": payment.employee_id,
         "amount": payment.amount,
@@ -1253,8 +1274,9 @@ async def get_pending_payments_by_branch(branch_id: Optional[str] = None):
     }
 
 @router.post("/scheme-incentives/bulk-payment")
-async def process_bulk_payment(request: BulkPaymentRequest):
+async def process_bulk_payment(request: BulkPaymentRequest, http_request: Request):
     """Process bulk payment for multiple employees at once"""
+    request.recorded_by = _money_actor(http_request)
     if not request.payments:
         raise HTTPException(status_code=400, detail="No payments provided")
     
@@ -1370,8 +1392,9 @@ async def download_payment_template(branch_id: Optional[str] = None):
     )
 
 @router.post("/scheme-incentives/upload-payments")
-async def upload_bulk_payments(file: UploadFile = File(...), recorded_by: str = "system"):
+async def upload_bulk_payments(request: Request, file: UploadFile = File(...), recorded_by: str = "system"):
     """Upload bulk payments from Excel file"""
+    recorded_by = _money_actor(request)
     
     if not file.filename.endswith(('.xlsx', '.xls')):
         raise HTTPException(status_code=400, detail="Please upload an Excel file")
@@ -1472,8 +1495,9 @@ async def get_payment_history(
     }
 
 @router.delete("/scheme-incentives/payment/{payment_id}")
-async def delete_payment(payment_id: str):
+async def delete_payment(payment_id: str, request: Request):
     """Delete a payment record (for corrections)"""
+    _money_actor(request)
     try:
         result = await db.scheme_incentive_payments.delete_one({"_id": ObjectId(payment_id)})
         if result.deleted_count == 0:
@@ -1485,17 +1509,23 @@ async def delete_payment(payment_id: str):
 # ===================== END BULK PAYMENT APIS =====================
 
 @router.delete("/scheme-incentives/{invoice_number}")
-async def delete_scheme_record(invoice_number: str):
+async def delete_scheme_record(invoice_number: str, request: Request):
     """Delete a scheme incentive record"""
+    _money_actor(request)
     result = await db.scheme_incentives.delete_one({"invoice_number": invoice_number})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Record not found")
     return {"success": True, "message": f"Record {invoice_number} deleted"}
 
 @router.put("/scheme-incentives/{invoice_number}")
-async def update_scheme_record(invoice_number: str, updates: dict):
+async def update_scheme_record(invoice_number: str, updates: dict, request: Request):
     """Update a scheme incentive record"""
+    by = _money_actor(request)
+    updates = {k: v for k, v in (updates or {}).items() if k in _SCHEME_RECORD_FIELDS and not isinstance(v, (dict, list))}
+    if not updates:
+        raise HTTPException(status_code=400, detail="Nothing to update — only the scheme record's own fields can be changed")
     updates["updated_at"] = datetime.utcnow()
+    updates["updated_by"] = by
     result = await db.scheme_incentives.update_one(
         {"invoice_number": invoice_number},
         {"$set": updates}

@@ -731,6 +731,11 @@ async def _deferred_boot():
             logger.info("[proc-web] start-up check: %s%s", _pw.get("status"), f" ({_pw.get('reason')})" if _pw.get("reason") else "")
         except Exception as _e:  # noqa: BLE001
             logger.warning("[proc-web] start-up check failed: %s", _e)
+        try:   # security review 02/12/2026 — once: everyone still on a default password must set their own (changed passwords stay)
+            from routes.settings import flag_default_passwords_once
+            app.state.default_password_sweep = asyncio.create_task(flag_default_passwords_once())
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[security] default-password sweep not started: %s", _e)
         # pt.367 — record this build's code stamp (feeds the portal "build is behind" banner)
         try:
             from routes.procurement import backfill_vat_totals   # pt.580 — request amounts include VAT

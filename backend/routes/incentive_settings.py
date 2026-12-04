@@ -6,7 +6,7 @@ Categories: Gold, Diamond, Precious, Uncut, Bills (customer count).
 Each category can be enabled/disabled and marked mandatory/non-mandatory.
 Zero value in any category = that category is skipped in calculation.
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict
 from datetime import datetime, timezone
@@ -15,6 +15,7 @@ import logging
 
 from database import db
 from helpers.serialize import serialize_doc
+from helpers.session_auth import actor_id
 
 router = APIRouter(prefix="/api/incentive-settings", tags=["Incentive Settings"])
 logger = logging.getLogger(__name__)
@@ -203,9 +204,11 @@ async def get_incentive_setting(setting_id: str):
 @router.post("")
 async def create_incentive_setting(
     data: IncentiveSettingCreate,
-    created_by: str = Query(...)
+    request: Request,
+    created_by: str = Query(None)
 ):
     """Create a new incentive setting."""
+    created_by = actor_id(request)   # the signed-in person, never the name the client sent
     await _verify_access(created_by)
 
     doc = {
@@ -251,9 +254,11 @@ async def create_incentive_setting(
 async def update_incentive_setting(
     setting_id: str,
     data: IncentiveSettingUpdate,
-    updated_by: str = Query(...)
+    request: Request,
+    updated_by: str = Query(None)
 ):
     """Update an existing incentive setting."""
+    updated_by = actor_id(request)
     await _verify_access(updated_by)
 
     existing = await db[COLLECTION].find_one({"setting_id": setting_id})
@@ -305,9 +310,11 @@ async def update_incentive_setting(
 @router.delete("/{setting_id}")
 async def delete_incentive_setting(
     setting_id: str,
-    deleted_by: str = Query(...)
+    request: Request,
+    deleted_by: str = Query(None)
 ):
     """Delete an incentive setting."""
+    deleted_by = actor_id(request)
     await _verify_access(deleted_by)
     result = await db[COLLECTION].delete_one({"setting_id": setting_id})
     if result.deleted_count == 0:
@@ -317,8 +324,10 @@ async def delete_incentive_setting(
 
 
 @router.post("/seed-defaults")
-async def seed_default_incentive(created_by: str = Query(...)):
+async def seed_default_incentive(request: Request, created_by: str = Query(None)):
     """Seed the default incentive structure."""
+    created_by = actor_id(request)
+    await _verify_access(created_by)
     existing = await db[COLLECTION].find_one(
         {"applies_to_all_branches": True, "is_active": True}
     )

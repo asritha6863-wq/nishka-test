@@ -1,12 +1,13 @@
 """Advanced Task Management System for Nishka One"""
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta
 import uuid
 
 from database import db
 from helpers.notifications import create_notification
+from helpers.session_auth import actor_id
 from helpers.module_scope import resolve_module_scope, build_scope_filter
 
 router = APIRouter(prefix="/api/tasks", tags=["Tasks"])
@@ -29,12 +30,28 @@ TRANSITIONS = {
 }
 
 
-class SubtaskModel(BaseModel):
+def _plain(v):
+    """Task text is shown in the admin portal and in alerts: angle brackets become look-alikes so it can never be read as markup."""
+    if isinstance(v, str):
+        return v.replace("<", "‹").replace(">", "›")
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    return v
+
+
+class _TaskText(BaseModel):
+    @field_validator("*", mode="before")
+    @classmethod
+    def _no_markup(cls, v):
+        return _plain(v)
+
+
+class SubtaskModel(_TaskText):
     title: str
     completed: bool = False
 
 
-class TaskCreate(BaseModel):
+class TaskCreate(_TaskText):
     title: str
     description: Optional[str] = None
     assigned_to: Optional[str] = None          # legacy single-assignee (kept for back-compat)
@@ -54,7 +71,7 @@ class TaskCreate(BaseModel):
     tags: Optional[List[str]] = None
 
 
-class TaskUpdate(BaseModel):
+class TaskUpdate(_TaskText):
     title: Optional[str] = None
     description: Optional[str] = None
     assigned_to: Optional[str] = None
@@ -68,13 +85,13 @@ class TaskUpdate(BaseModel):
     tags: Optional[List[str]] = None
 
 
-class StatusUpdate(BaseModel):
+class StatusUpdate(_TaskText):
     status: str
     employee_id: str
     notes: Optional[str] = None
 
 
-class CommentCreate(BaseModel):
+class CommentCreate(_TaskText):
     employee_id: str
     employee_name: Optional[str] = None
     text: str
@@ -127,7 +144,8 @@ async def _notify_task(recipients, title: str, message: str):
 # ============ CRUD ============
 
 @router.post("")
-async def create_task(task: TaskCreate):
+async def create_task(task: TaskCreate, request: Request):
+    task.assigned_by = actor_id(request)   # the signed-in person, never the name the client sent
     assignees = _as_list(task.assignees) or _as_list(task.assigned_to)
     if not assignees:
         raise HTTPException(status_code=400, detail="At least one assignee is required")
@@ -410,7 +428,7 @@ async def unfollow_task(task_id: str, data: FollowRequest):
 
 # ============ TASK TEMPLATES ============
 
-class TemplateCreate(BaseModel):
+class TemplateCreate(_TaskText):
     name: str
     description: Optional[str] = None
     category: str = "general"
@@ -422,7 +440,7 @@ class TemplateCreate(BaseModel):
     is_system: bool = False
 
 
-class TemplateUpdate(BaseModel):
+class TemplateUpdate(_TaskText):
     name: Optional[str] = None
     description: Optional[str] = None
     category: Optional[str] = None
@@ -598,8 +616,9 @@ async def seed_templates():
 
 
 @router.post("/from-template/{template_id}")
-async def create_task_from_template(template_id: str, assigned_to: str = Query(...), assigned_by: str = Query(...), due_date: str = Query(None)):
+async def create_task_from_template(template_id: str, request: Request, assigned_to: str = Query(...), assigned_by: str = Query(None), due_date: str = Query(None)):
     """Create a new task from a template"""
+    assigned_by = actor_id(request)
     tpl = await db.task_templates.find_one({"template_id": template_id}, {"_id": 0})
     if not tpl:
         raise HTTPException(status_code=404, detail="Template not found")
@@ -644,7 +663,7 @@ async def create_task_from_template(template_id: str, assigned_to: str = Query(.
     return doc
 
 
-class BulkAssign(BaseModel):
+class BulkAssign(_TaskText):
     employee_ids: List[str]
     assigned_by: str
     title: Optional[str] = None
@@ -657,8 +676,9 @@ class BulkAssign(BaseModel):
     tags: Optional[List[str]] = None
 
 @router.post("/bulk-assign")
-async def bulk_assign_tasks(payload: BulkAssign):
+async def bulk_assign_tasks(payload: BulkAssign, request: Request):
     """Create individual task copies for multiple employees at once."""
+    payload.assigned_by = actor_id(request)
     if not payload.employee_ids:
         raise HTTPException(status_code=400, detail="No employees selected")
 
@@ -806,14 +826,14 @@ async def update_status(task_id: str, data: StatusUpdate):
 # ============ COMMENTS ============
 
 @router.post("/{task_id}/comments")
-async def add_comment(task_id: str, data: CommentCreate):
+async def add_comment(task_id: str, data: CommentCreate, request: Request):
     task = await db.tasks.find_one({"task_id": task_id})
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
 
-    if not data.employee_name:
-        emp = await db.users.find_one({"employee_id": data.employee_id}, {"_id": 0, "name": 1})
-        data.employee_name = emp["name"] if emp else data.employee_id
+    data.employee_id = actor_id(request)   # the signed-in person under their real name
+    emp = await db.users.find_one({"employee_id": data.employee_id}, {"_id": 0, "name": 1})
+    data.employee_name = emp["name"] if emp else data.employee_id
 
     mentions = [m for m in _as_list(data.mentions) if m]
     comment = {

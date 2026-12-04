@@ -1946,3 +1946,9 @@ credentials.json
 
 # pt.438/439 — procurement web screens: dist/ IS committed (see the dist rule above); only the toolchain is ignored
 backend/procurement_web/node_modules/
+
+# Security review 02/12/2026 — staff data exports (password hashes, passport, IBAN) are never kept in git
+backend/production_sync_data.json
+backend/scripts/_backup_production_sync_data.json
+backend/migration_data.json
+.qa_tmp/live_users.json

@@ -61,6 +61,17 @@ async def _directory_view(request: Request, users: list) -> list:
         return users
     me = str(actor.get("employee_id") or "")
     return [u if u.get("employee_id") == me else scrub_profile(u) for u in users]
+
+
+async def _own_team_only(request: Request, owner_id: str) -> None:
+    """A team list belongs to the person it is built for — or to someone senior to them (HR / admins: anyone's)."""
+    actor = current_actor(request)
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    if str(actor.get("employee_id")) == str(owner_id) or actor_rank(actor) >= 999:
+        return
+    if not actor_outranks(actor, await get_user_cached(str(owner_id))):
+        raise HTTPException(status_code=403, detail="You can only open your own team")
 from helpers.notifications import create_notification
 from helpers.branch_scope import normalize_branch
 from helpers.transfers import SENIOR_ROLES, fill_blank_heads
@@ -4531,7 +4542,7 @@ async def list_branches_for_portal_access(requester_id: Optional[str] = None):
 
 
 @router.get("/users/my-team/{employee_id}")
-async def get_my_team(employee_id: str):
+async def get_my_team(employee_id: str, request: Request):
     """Get team members visible to this employee based on role + assigned branches.
     - Directors/cluster_director/zonal_director: see employees from ALL their assigned branches
     - Managers: see employees from their branch
@@ -4542,6 +4553,7 @@ async def get_my_team(employee_id: str):
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
+    await _own_team_only(request, employee_id)
     role = user.get("role", "employee")
     my_branch = user.get("branch_id")
     
@@ -4614,29 +4626,31 @@ async def get_my_team(employee_id: str):
             {"_id": 0, "password": 0}
         ).to_list(2000) if my_branch else []
     
-    return team
+    return await _directory_view(request, team)
 
 
 @router.get("/users/branch/{branch_id}")
-async def get_branch_users(branch_id: str):
+async def get_branch_users(branch_id: str, request: Request):
     users = await db.users.find({"branch_id": branch_id, "is_active": {"$ne": False}}).to_list(1000)
     for user in users:
         user["id"] = str(user["_id"])
         user.pop("_id")
         user.pop("password", None)
-    return [{k:v for k,v in u.items() if k not in ("_id","password")} for u in users]
+    return await _directory_view(request, [{k:v for k,v in u.items() if k not in ("_id","password")} for u in users])
 
 @router.get("/users/manager/{manager_id}/team")
-async def get_manager_team(manager_id: str):
+async def get_manager_team(manager_id: str, request: Request):
+    await _own_team_only(request, manager_id)
     team = await db.users.find({"manager_id": manager_id, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}}).to_list(1000)
     for user in team:
         user["id"] = str(user["_id"])
         user.pop("_id")
         user.pop("password", None)
-    return [{k:v for k,v in u.items() if k not in ("_id","password")} for u in team]
+    return await _directory_view(request, [{k:v for k,v in u.items() if k not in ("_id","password")} for u in team])
 
 @router.get("/users/director/{director_id}/team")
-async def get_director_team(director_id: str):
+async def get_director_team(director_id: str, request: Request):
+    await _own_team_only(request, director_id)
     # Get director's branch
     director = await db.users.find_one({"employee_id": director_id, "role": "director"})
     if not director:
@@ -4648,7 +4662,7 @@ async def get_director_team(director_id: str):
         user["id"] = str(user["_id"])
         user.pop("_id")
         user.pop("password", None)
-    return [{k:v for k,v in u.items() if k not in ("_id","password")} for u in team]
+    return await _directory_view(request, [{k:v for k,v in u.items() if k not in ("_id","password")} for u in team])
 
 
 
