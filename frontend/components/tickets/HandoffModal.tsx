@@ -9,7 +9,7 @@ import Colors from '../../constants/Colors';
 type Person = { employee_id: string; name: string; level: number; looped_in?: boolean; is_owner?: boolean };
 type Dept = { category: string; name: string; people: Person[] };
 type Opts = { departments: Dept[]; can_loop_in: boolean; can_hand_over: boolean; hand_over_blocked: string };
-export type Looped = { employee_id: string; name: string; department: string; by_name?: string; at?: string; note?: string; done_at?: string; done_note?: string };
+export type Looped = { employee_id: string; name: string; department: string; category?: string; by_name?: string; at?: string; note?: string; done_at?: string; done_note?: string };
 
 export function HandoffModal({ visible, ticketId, onClose, onDone }: { visible: boolean; ticketId: string; onClose: () => void; onDone: () => void }) {
   const [opts, setOpts] = useState<Opts | null>(null);
@@ -79,7 +79,7 @@ export function LoopedInList({ people, me, ticketId, onChanged }: { people?: Loo
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   if (!people?.length) return null;
-  const mine = people.find((p) => p.employee_id === me && !p.done_at);
+  const mine = people.find((p) => p.employee_id === me && !p.done_at && p.category !== 'training');   // pt.612 — a training planner answers with the date + plan below
   const send = async () => {
     setBusy(true);
     try { await api.post(`/tickets/${ticketId}/loop-in/done`, { note: note.trim() }); setOpen(false); setNote(''); notify('Thank you', 'The handler has been told you finished your part.'); onChanged?.(); }

@@ -29,6 +29,7 @@ import { SetupChecklist } from '../../components/tickets/SetupChecklist';
 import { SetupHandover } from '../../components/tickets/SetupHandover';
 import { TicketAlerts } from '../../components/tickets/TicketAlerts';
 import { HandoffModal, LoopedInList, Looped } from '../../components/tickets/HandoffModal';
+import { TrainingPanel } from '../../components/tickets/TrainingPanel';
 import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectionCard';
 import { SimPackageCard } from '../../components/tickets/SimPackageCard';
 import { RatingStrip } from '../../components/tickets/RatingStrip';
@@ -849,6 +850,7 @@ export default function TicketDetailPage() {
               <EditTicket ticket={ticket as any} rights={(ticket as any).edit_rights} isRaiser={ticket.created_by === user.employee_id} onSaved={loadTicket} />
             )}
             <LoopedInList people={ticket.looped_in} me={user.employee_id} ticketId={ticket.ticket_id} onChanged={loadTicket} />
+            <TrainingPanel ticketId={ticket.ticket_id} handlerName={ticket.assigned_to_name} training={(ticket as any).training} state={(ticket as any).training_state} onChanged={loadTicket} />
             {canResolve && !['closed', 'rejected', 'cancelled'].includes(ticket.status) && (
               <TouchableOpacity style={styles.handoffBtn} onPress={() => setShowHandoff(true)} testID="handoff-open">
                 <Ionicons name="people-circle-outline" size={18} color={Colors.primary} />

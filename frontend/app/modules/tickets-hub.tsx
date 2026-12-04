@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
+import { trainingDay } from '../../components/tickets/TrainingPanel';
 import {
   View,
   Text,
@@ -288,6 +289,15 @@ export default function TicketsHubPage() {
             <View style={styles.loopLine} testID={`ticket-loop-${ticket.ticket_id}`}>
               <Ionicons name={done === lp.length ? 'checkmark-circle' : 'people-outline'} size={13} color={done === lp.length ? '#047857' : '#B45309'} />
               <Text style={[styles.loopText, { color: done === lp.length ? '#047857' : '#B45309' }]}>{lp.map((x) => `${x.name.split(' ')[0]} ${x.done_at ? 'answered' : 'waiting'}`).join(' · ')}</Text>
+            </View>
+          );
+        })()}
+        {!!(ticket as any).training && (() => {  // pt.612 — training tickets: who plans it and the planned date, at a glance
+          const tr = (ticket as any).training as { planner_name: string; plan?: { date: string } | null };
+          return (
+            <View style={styles.loopLine} testID={`ticket-training-${ticket.ticket_id}`}>
+              <Ionicons name="school-outline" size={13} color={tr.plan ? '#047857' : '#B45309'} />
+              <Text style={[styles.loopText, { color: tr.plan ? '#047857' : '#B45309' }]}>{tr.plan ? `Training planned for ${trainingDay(tr.plan.date)}` : `Training — waiting for ${tr.planner_name.split(' ')[0]}'s plan`}</Text>
             </View>
           );
         })()}
