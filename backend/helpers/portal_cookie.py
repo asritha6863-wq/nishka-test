@@ -1,6 +1,8 @@
 """pt.609 — the admin portal's session lives in an HttpOnly cookie, so no script on the page can read it.
 The portal pages (same origin) send `X-Portal-Session: 1`; only then, and only for same-origin requests, is the cookie used."""
 import json
+import re
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -8,6 +10,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 COOKIE = "nishka_portal_session"
+TRUST, TRUST_PATH = "nishka_pc_trust_", "/api/portal-login"   # pt.610 — 'trust this computer': one cookie per person, sent to the sign-in calls only
 SIGN_IN_PATHS = {"/api/portal-login/start", "/api/portal-login/verify", "/api/login", "/api/password/change"}
 
 
@@ -43,6 +46,23 @@ def clear(response: Response, request: Request) -> None:
     response.delete_cookie(COOKIE, path="/api", httponly=True, secure=_secure(request), samesite="strict")
 
 
+def _trust_name(eid: str) -> str:
+    return TRUST + re.sub(r"[^A-Za-z0-9]", "_", str(eid))[:40]
+
+
+def read_trust(request: Request, eid: str) -> str:
+    return (request.cookies.get(_trust_name(eid)) or "") if same_origin(request) else ""
+
+
+def set_trust(response: Response, request: Request, eid: str, secret: str, until_iso: str) -> None:
+    left = int((datetime.fromisoformat(until_iso) - datetime.now(timezone.utc)).total_seconds())
+    response.set_cookie(_trust_name(eid), secret, max_age=max(left, 0), path=TRUST_PATH, httponly=True, secure=_secure(request), samesite="strict")
+
+
+def clear_trust(response: Response, request: Request, eid: str) -> None:
+    response.delete_cookie(_trust_name(eid), path=TRUST_PATH, httponly=True, secure=_secure(request), samesite="strict")
+
+
 async def after(request: Request, response: Response, max_age: int) -> Response:
     """Portal sign-in answers: the token moves out of the JSON into the cookie. Sign-out or a refused session: the cookie goes."""
     path = request.url.path
@@ -57,14 +77,17 @@ async def after(request: Request, response: Response, max_age: int) -> Response:
     if raw is None:
         raw = b"".join([chunk async for chunk in response.body_iterator])
     headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type", "set-cookie")}
+    cookies = [h for h in response.raw_headers if h[0].lower() == b"set-cookie"]   # e.g. the trusted-computer cookie the route set
     try:
         data = json.loads(raw)
     except ValueError:
         data = None
     if not isinstance(data, dict) or not data.get("access_token"):
-        return Response(content=raw, status_code=200, headers=headers, media_type="application/json")
-    token = data.pop("access_token")
-    data.pop("token_type", None)
-    out = JSONResponse(content=data, headers=headers)
-    set_cookie(out, token, request, max_age)
+        out = Response(content=raw, status_code=200, headers=headers, media_type="application/json")
+    else:
+        token = data.pop("access_token")
+        data.pop("token_type", None)
+        out = JSONResponse(content=data, headers=headers)
+        set_cookie(out, token, request, max_age)
+    out.raw_headers.extend(cookies)
     return out

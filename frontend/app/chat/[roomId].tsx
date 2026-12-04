@@ -11,6 +11,8 @@ import { Msg, Person, KIND_ICON, initials, dayLabel } from '../../services/chat'
 import { Bubble } from '../../components/chat/Bubble';
 import { Composer } from '../../components/chat/Composer';
 import { PinnedBar, Pin } from '../../components/chat/PinnedBar';
+import { SeenSheet } from '../../components/chat/SeenSheet';
+import { ScheduledBar } from '../../components/chat/Scheduled';
 import { confirmDialog } from '../../utils/dialog';
 
 interface Room { room_id: string; kind: 'dm' | 'group' | 'auto' | 'channel'; name: string; subtitle: string; mode: string; can_post: boolean; members: Person[]; can_mention_all?: boolean; can_pin?: boolean }
@@ -30,7 +32,8 @@ export default function ChatRoom() {
   const [err, setErr] = useState('');
   const [reply, setReply] = useState<Msg | null>(null);
   const [act, setAct] = useState<Msg | null>(null);
-  const [info, setInfo] = useState<{ read: any[]; not_read: any[] } | null>(null);
+  const [seen, setSeen] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(0);
   const [pinned, setPinned] = useState<Pin | null>(null);
   const loadingOlder = useRef(false);
 
@@ -61,15 +64,13 @@ export default function ChatRoom() {
     if (!(await confirmDialog('Delete this message?', 'Everyone in the chat will see "This message was deleted".', 'Delete'))) return;
     try { await api.post(`/chat/messages/${m.message_id}/delete`); latest(); } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not delete'); }
   };
-  const pin = async (id: string | undefined, on: boolean) => {
+  const pin = async (id: string | undefined, on: boolean, alert = false) => {
     setAct(null);
     if (!id) return;
-    try { setPinned((await api.post(`/chat/messages/${id}/pin`, { pinned: on })).data.pinned); latest(); } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not pin the message'); }
+    try { setPinned((await api.post(`/chat/messages/${id}/pin`, { pinned: on, alert })).data.pinned); latest(); } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not pin the message'); }
   };
-  const showInfo = async (m: Msg) => {
-    setAct(null);
-    try { setInfo((await api.get(`/chat/messages/${m.message_id}/info`)).data); } catch { setErr('Could not load who read it'); }
-  };
+  const showSeen = (m: Msg | null) => { const wait = act ? 350 : 0; setAct(null); if (m) setTimeout(() => setSeen(m.message_id), wait); };   // one sheet closes before the next opens (iOS)
+  const isPin = !!act && pinned?.message_id === act.message_id;
 
   const data = [...msgs].reverse();
   const group = room?.kind !== 'dm' || (!!room && room.mode !== 'member');
@@ -100,35 +101,30 @@ export default function ChatRoom() {
               <View>
                 {(!prev || dayLabel(prev.created_at) !== day) && <Text style={s.day}>{day}</Text>}
                 <Bubble m={item} mine={item.sender_id === me} me={me} showName={group && (!prev || prev.sender_id !== item.sender_id || dayLabel(prev.created_at) !== day)}
-                  channel={room?.kind === 'channel'} onLongPress={(m) => !m.system && setAct(m)} />
+                  channel={room?.kind === 'channel'} onLongPress={(m) => !m.system && setAct(m)} onSeen={showSeen} />
               </View>
             );
           }} />
+        {room?.kind === 'channel' && room.can_post && <ScheduledBar roomId={String(roomId)} canAll={!!room.can_mention_all} refresh={waiting} onError={setErr} />}
         {room?.can_post ? (
           <Composer roomId={String(roomId)} replyTo={reply} onClearReply={() => setReply(null)} onSent={(m) => setMsgs((p) => merge(p, [m]))} onError={setErr}
-            members={room.kind === 'dm' ? [] : (room.members || []).filter((p) => p.employee_id !== me)} canAll={!!room.can_mention_all} />
+            members={room.kind === 'dm' ? [] : (room.members || []).filter((p) => p.employee_id !== me)} canAll={!!room.can_mention_all}
+            canSchedule={room.kind === 'channel'} onScheduled={() => setWaiting((n) => n + 1)} />
         ) : room ? <Text style={s.readOnly} testID="chat-read-only">{room.kind === 'channel' ? 'Only the channel’s posters can write here.' : 'You can read this chat but not write in it.'}</Text> : null}
       </KeyboardAvoidingView>
       <Modal visible={!!act} transparent animationType="fade" onRequestClose={() => setAct(null)}>
         <TouchableOpacity style={s.overlay} activeOpacity={1} onPress={() => setAct(null)}>
           <View style={s.sheet} testID="chat-msg-actions">
             {room?.can_post && !act?.deleted && <Item icon="arrow-undo-outline" label="Reply" onPress={() => { setReply(act); setAct(null); }} id="reply" />}
-            {room?.can_pin && !act?.deleted && <Item icon="pin-outline" label={pinned?.message_id === act?.message_id ? 'Unpin' : 'Pin to the top'} onPress={() => pin(act?.message_id, pinned?.message_id !== act?.message_id)} id="pin" />}
-            {act?.sender_id === me && <Item icon="information-circle-outline" label="Message info" onPress={() => act && showInfo(act)} id="info" />}
+            {room?.can_pin && !act?.deleted && <Item icon="pin-outline" label={isPin ? 'Unpin' : 'Pin to the top'} onPress={() => pin(act?.message_id, !isPin)} id="pin" />}
+            {room?.can_pin && !act?.deleted && !isPin && <Item icon="notifications-outline" label="Pin and alert everyone" onPress={() => pin(act?.message_id, true, true)} id="pin-alert" />}
+            {act?.mention_all && !act?.deleted && room?.mode === 'member' ? <Item icon="eye-outline" label="Seen by" onPress={() => showSeen(act)} id="seen" />
+              : act?.sender_id === me && <Item icon="information-circle-outline" label="Message info" onPress={() => showSeen(act)} id="info" />}
             {act?.sender_id === me && !act?.deleted && <Item icon="trash-outline" label="Delete for everyone" danger onPress={() => act && remove(act)} id="delete" />}
           </View>
         </TouchableOpacity>
       </Modal>
-      <Modal visible={!!info} transparent animationType="slide" onRequestClose={() => setInfo(null)}>
-        <TouchableOpacity style={s.overlay} activeOpacity={1} onPress={() => setInfo(null)}>
-          <View style={s.sheet} testID="chat-msg-info">
-            <Text style={s.infoHead}>Read by {info?.read.length || 0}</Text>
-            {(info?.read || []).map((r) => <Text key={r.employee_id} style={s.infoRow}>✓✓ {r.name} · {dayLabel(r.read_at)} {new Date(r.read_at).toTimeString().slice(0, 5)}</Text>)}
-            <Text style={[s.infoHead, { marginTop: 10 }]}>Not read yet {info?.not_read.length || 0}</Text>
-            {(info?.not_read || []).slice(0, 30).map((r) => <Text key={r.employee_id} style={s.infoRow}>{r.name}</Text>)}
-          </View>
-        </TouchableOpacity>
-      </Modal>
+      <SeenSheet messageId={seen} onClose={() => setSeen(null)} />
     </SafeAreaView>
   );
 }
@@ -157,6 +153,4 @@ const s = StyleSheet.create({
   sheet: { backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 14, gap: 2, maxHeight: '70%' },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13 },
   itemTxt: { fontSize: 15, fontWeight: '600', color: Colors.textPrimary },
-  infoHead: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary, marginBottom: 4 },
-  infoRow: { fontSize: 13, color: Colors.textSecondary, paddingVertical: 3 },
 });

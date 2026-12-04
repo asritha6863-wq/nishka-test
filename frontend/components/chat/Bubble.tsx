@@ -40,7 +40,7 @@ function Attachments({ m, mine }: { m: Msg; mine: boolean }) {
   );
 }
 
-export function Bubble({ m, mine, me, showName, channel, onLongPress }: { m: Msg; mine: boolean; me: string; showName: boolean; channel: boolean; onLongPress: (m: Msg) => void }) {
+export function Bubble({ m, mine, me, showName, channel, onLongPress, onSeen }: { m: Msg; mine: boolean; me: string; showName: boolean; channel: boolean; onLongPress: (m: Msg) => void; onSeen?: (m: Msg) => void }) {
   if (m.system) return <Text style={s.system} testID={`chat-system-${m.message_id}`}>{m.text}</Text>;
   const tc = mine ? '#fff' : Colors.textPrimary;
   return (
@@ -70,6 +70,12 @@ export function Bubble({ m, mine, me, showName, channel, onLongPress }: { m: Msg
             )}
             {!!m.text && <MentionText text={m.text} mentions={m.mentions} all={m.mention_all} me={me} mine={mine} style={[s.text, { color: tc }]} />}
           </>
+        )}
+        {m.mention_all && !m.deleted && m.seen_total != null && (
+          <TouchableOpacity style={[s.seen, mine && { backgroundColor: 'rgba(255,255,255,0.18)' }]} onPress={() => onSeen?.(m)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }} testID={`chat-seen-${m.message_id}`}>
+            <Ionicons name="eye-outline" size={13} color={mine ? '#fff' : Colors.primary} />
+            <Text style={[s.seenTxt, mine && { color: '#fff' }]}>Seen by {m.seen_count || 0} of {m.seen_total}</Text>
+          </TouchableOpacity>
         )}
         <View style={s.meta}>
           <Text style={[s.time, mine && { color: 'rgba(255,255,255,0.8)' }]}>{hhmm(m.created_at)}</Text>
@@ -104,5 +110,7 @@ const s = StyleSheet.create({
   meta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4 },
   time: { fontSize: 10.5, color: Colors.textSecondary },
   readBy: { fontSize: 10.5, color: 'rgba(255,255,255,0.85)' },
+  seen: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start', backgroundColor: '#FDF2F5', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
+  seenTxt: { fontSize: 11.5, fontWeight: '700', color: Colors.primaryDark },
   system: { alignSelf: 'center', textAlign: 'center', fontSize: 11.5, color: Colors.textSecondary, backgroundColor: '#F3E8EB', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4, marginVertical: 6, marginHorizontal: 30 },
 });

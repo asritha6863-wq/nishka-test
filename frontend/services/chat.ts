@@ -13,7 +13,7 @@ export interface Share { kind: 'ticket' | 'po' | 'customer'; id: string; title: 
 export interface Msg {
   message_id: string; room_id: string; sender_id: string; sender_name: string; text: string; created_at: string;
   reply_to?: { message_id: string; sender_name: string; text: string } | null; attachments?: Attachment[]; share?: Share | null;
-  important?: boolean; deleted?: boolean; system?: boolean; read_count?: number; read_total?: number; pending?: boolean; mentions?: Person[] | null; mention_all?: boolean;
+  important?: boolean; deleted?: boolean; system?: boolean; read_count?: number; read_total?: number; pending?: boolean; mentions?: Person[] | null; mention_all?: boolean; seen_count?: number; seen_total?: number;
 }
 export interface Person { employee_id: string; name: string }   // pt.608 — chat knows a colleague by name and employee ID only
 

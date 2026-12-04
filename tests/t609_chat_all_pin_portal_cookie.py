@@ -2,6 +2,7 @@
 department groups), one pinned message per chat; admin portal: the session lives in an HttpOnly cookie no script can read.
 QA accounts 9001 / 9011 / 9012 / 9013 only. Nothing is hard-deleted: the qa608-* fixture chats plus qa609-auto are reused and archived at
 the end, messages go through the app's soft delete, QA 9012's password fields are put back exactly (updates only)."""
+import re
 import os
 import sys
 import time
@@ -56,7 +57,7 @@ def nothing_shown():
     ok("chat details carry no 'who can read this' line", d.status_code == 200 and "privacy" not in d.json(), list(d.json()))
     ok("chat list carries no chat rules", "settings" not in lst.json(), list(lst.json()))
     blob = (d.text + lst.text + get(f"/chat/rooms/{GRP}/messages", "9013").text + get(f"/chat/rooms/{CH}", "9013").text).lower()
-    ok("staff answers never mention Super Admin / 007 / who can read", not any(w in blob for w in ("super admin", "007", "can read", "can open it")), blob[:200])
+    ok("staff answers never mention Super Admin / 007 / who can read", not any(w in blob for w in ("super admin", "can read", "can open it")) and not re.search(r"(?<![\w.:-])007(?![\w-])", blob), blob[:200])   # not the 007 inside an id / a time
     ok("staff cannot read the chat rules", get("/chat/settings", "9013").status_code == 403 and get("/chat/settings", "9011").status_code == 403)
     r = get("/chat/settings", "9001")
     ok("Super Admin still sees and keeps the chat rules", r.status_code == 200 and r.json()["can_edit"] is True and r.json()["settings"]["access"] == "management_all", r.text[:200])

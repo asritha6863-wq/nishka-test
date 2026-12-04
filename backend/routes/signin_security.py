@@ -218,6 +218,13 @@ async def trusted_computer_ok(eid: str, device_id: str, secret: str) -> bool:
     return True
 
 
+async def rekey_trusted_computer(eid: str, device_id: str) -> tuple:
+    """pt.610 — a computer trusted before the secret moved into a cookie: the old secret (the page could read it) dies, a fresh one is issued; same end date."""
+    secret = secrets.token_urlsafe(32)
+    rec = await db.trusted_devices.find_one_and_update({"employee_id": eid, "device_id": device_id, "kind": "computer", "active": True}, {"$set": {"secret_hash": hash_device_secret(secret)}})
+    return secret, rec["trusted_until"]
+
+
 async def trust_computer(eid: str, device: dict, ip: str = "") -> dict:
     days = int((await settings())["trust_days"] or 7)
     secret, now = secrets.token_urlsafe(32), _now()

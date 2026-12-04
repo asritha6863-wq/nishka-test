@@ -1579,9 +1579,10 @@ async function portalLogin() {
   _loginErr('');
   try {
     // pt.528 — step 1 of 2: the password; a WhatsApp code follows (QA test accounts skip it)
-    const tr = _pcTrust(empId);
+    const tr = _pcTrust(empId);   // only a browser trusted before pt.610 still has this — it is handed over once and deleted
     const res = await fetch(API + '/portal-login/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employee_id: empId, password: pwd, device_id: _pcId(), device_name: _pcName(), trust_secret: (tr && tr.trust_secret) || '' }) });
     const data = await res.json();
+    if (res.ok) { try { localStorage.removeItem('nishka_pc_trust_' + empId); } catch (e) {} }
     if (res.ok && data.otp_required) { _portalOtpShow(data); }
     else if (res.ok && data.user) { _portalAfterAuth(data); }
     else {
@@ -1602,7 +1603,7 @@ async function portalLogin() {
   } catch (e) { _loginErr('Connection error: ' + e.message); }
   _loginBtn('login-btn', '', 'Enter the Hub');
 }
-// pt.529 — trusted computer: a random id per browser + the trust secret the server hands out (7 days)
+// pt.529 / pt.610 — trusted computer: a random id per browser; the 7-day trust secret is an HttpOnly cookie the server sets (the page never sees it)
 function _pcId() { try { let id = localStorage.getItem('nishka_pc_id'); if (!id) { id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)); localStorage.setItem('nishka_pc_id', id); } return id; } catch (e) { return ''; } }
 function _pcTrust(eid) { try { const t = JSON.parse(localStorage.getItem('nishka_pc_trust_' + eid) || 'null'); if (t && t.trusted_until && new Date(t.trusted_until) > new Date()) return t; localStorage.removeItem('nishka_pc_trust_' + eid); } catch (e) {} return null; }
 function _pcName() {
@@ -1662,7 +1663,6 @@ async function portalOtpVerify() {
     const res = await fetch(API + '/portal-login/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ challenge_id: ch.challenge_id, code: code, trust_device: trust }) });
     const data = await res.json();
     if (res.ok && data.user) {
-      if (data.trust) { try { localStorage.setItem('nishka_pc_trust_' + data.user.employee_id, JSON.stringify(data.trust)); } catch (e) {} }
       _loginBtn('login-otp-btn', '', 'Verify & Enter'); return _portalAfterAuth(data);
     }
     _loginErr(typeof data.detail === 'string' ? data.detail : 'Could not check the code');

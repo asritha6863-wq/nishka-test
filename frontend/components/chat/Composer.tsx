@@ -10,18 +10,20 @@ import { api } from '../../services/api';
 import { Msg, Share, Person, uploadChatFile } from '../../services/chat';
 import { SharePicker } from './SharePicker';
 import { MentionList, useMentions } from './Mentions';
+import { ScheduleSheet } from './Scheduled';
 
 const DOC_TYPES = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel', 'text/plain', 'text/csv'];
 
-interface Props { roomId: string; replyTo: Msg | null; onClearReply: () => void; onSent: (m: Msg) => void; onError: (e: string) => void; members?: Person[]; canAll?: boolean }
+interface Props { roomId: string; replyTo: Msg | null; onClearReply: () => void; onSent: (m: Msg) => void; onError: (e: string) => void; members?: Person[]; canAll?: boolean; canSchedule?: boolean; onScheduled?: () => void }
 
-export function Composer({ roomId, replyTo, onClearReply, onSent, onError, members, canAll }: Props) {
+export function Composer({ roomId, replyTo, onClearReply, onSent, onError, members, canAll, canSchedule, onScheduled }: Props) {
   const [text, setText] = useState('');
   const [important, setImportant] = useState(false);
   const [busy, setBusy] = useState('');
   const [menu, setMenu] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [later, setLater] = useState(false);
   const [recSecs, setRecSecs] = useState<number | null>(null);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const timer = useRef<any>(null);
@@ -115,12 +117,17 @@ export function Composer({ roomId, replyTo, onClearReply, onSent, onError, membe
         </TouchableOpacity>
         <TextInput style={s.input} value={text} onChangeText={setText} placeholder={important ? 'Important message…' : members?.length ? 'Message — type @ to mention' : 'Message'} placeholderTextColor={Colors.textSecondary}
           multiline maxLength={4000} testID="chat-input" />
+        {canSchedule && !busy && !!text.trim() && (
+          <TouchableOpacity style={s.later} onPress={() => setLater(true)} testID="chat-schedule-btn"><Ionicons name="time-outline" size={20} color={Colors.primary} /></TouchableOpacity>
+        )}
         {busy ? <ActivityIndicator color={Colors.primary} style={{ width: 40 }} /> : text.trim() ? (
           <TouchableOpacity style={s.send} onPress={sendText} testID="chat-send"><Ionicons name="send" size={18} color="#fff" /></TouchableOpacity>
         ) : (
           <TouchableOpacity style={s.send} onPress={startRec} testID="chat-mic"><Ionicons name="mic" size={19} color="#fff" /></TouchableOpacity>
         )}
       </View>
+      <ScheduleSheet visible={later} roomId={roomId} canAll={!!canAll} draft={{ text: text.trim(), important }} onClose={() => setLater(false)}
+        onSaved={() => { setLater(false); setText(''); mention.clear(); setImportant(false); onScheduled?.(); }} />
       <SharePicker visible={sharing} onClose={() => setSharing(false)} onPick={(sh) => { setSharing(false); run('share', () => post({ share: sh })); }} />
     </View>
   );
@@ -131,6 +138,7 @@ const s = StyleSheet.create({
   recBar: { alignItems: 'center' },
   input: { flex: 1, maxHeight: 120, minHeight: 40, borderRadius: 20, backgroundColor: Colors.whisperWhite, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, fontSize: 14.5, color: Colors.textPrimary },
   send: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center' },
+  later: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: Colors.primary, alignItems: 'center', justifyContent: 'center' },
   imp: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: '#F59E0B', alignItems: 'center', justifyContent: 'center', marginBottom: 7 },
   impOn: { backgroundColor: '#F59E0B' },
   impTxt: { fontWeight: '900', color: '#B45309', fontSize: 14 },

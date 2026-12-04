@@ -14,7 +14,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from pymongo import UpdateOne
+from pymongo import ReturnDocument, UpdateOne
+from pymongo.errors import DuplicateKeyError
 
 from database import db
 from helpers import object_storage
@@ -24,7 +25,8 @@ from routes.message_log import can_open as hr_admin
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
-ROOMS, MSGS, READS, FILES, REVIEWS = "chat_rooms", "chat_messages", "chat_reads", "chat_files", "chat_reviews"
+ROOMS, MSGS, READS, FILES, REVIEWS, SCHED = "chat_rooms", "chat_messages", "chat_reads", "chat_files", "chat_reviews", "chat_scheduled"
+REMIND_EVERY = timedelta(minutes=30)   # pt.610 — one reminder per @all message per half hour
 SETTING_KEY = "team_chat"
 DEFAULTS = {"group_creators": "anyone", "access": "management_all"}
 CREATORS = {"anyone": "Anyone", "managers": "Managers, HR and admins", "hr_admin": "Only HR and admins"}
@@ -185,7 +187,13 @@ async def tick() -> None:
         await db[READS].create_index([("room_id", 1), ("employee_id", 1)], unique=True)
         await db[FILES].create_index("file_id", unique=True)
         await db[REVIEWS].create_index([("room_id", 1), ("by", 1), ("until", -1)])
+        await db[SCHED].create_index("schedule_id", unique=True)
+        await db[SCHED].create_index([("status", 1), ("send_at", 1)])
         _indexed["done"] = True
+    try:
+        await send_due_notices()   # pt.610 — channel notices written earlier go out at their time
+    except Exception as e:  # noqa: BLE001
+        logger.error("[chat] scheduled notices failed: %s", e)
     await sync_auto_groups()
 
 
@@ -439,6 +447,9 @@ def _view(m: dict, me: str, reads: list, total: int) -> dict:
     if m.get("sender_id") == me and not m.get("system"):
         n = sum(1 for r in reads if r.get("employee_id") != me and (r.get("last_read_at") or "") >= m["created_at"])
         m["read_count"], m["read_total"] = n, total
+    if m.get("mention_all") and not m.get("deleted"):   # pt.610 — everyone in the chat sees how many have seen an @all message
+        m["seen_count"] = sum(1 for r in reads if r.get("employee_id") != m["sender_id"] and (r.get("last_read_at") or "") >= m["created_at"])
+        m["seen_total"] = total
     return m
 
 
@@ -455,7 +466,7 @@ async def messages(room_id: str, request: Request, before: str = "", after: str 
     rows = rows if after else rows[::-1]
     if mode == "member" and not before:
         await _mark_read(room_id, a["employee_id"])
-    reads = [r async for r in db[READS].find({"room_id": room_id}, {"_id": 0, "employee_id": 1, "last_read_at": 1})]
+    reads = [r async for r in db[READS].find({"room_id": room_id, "employee_id": {"$in": room.get("members") or []}}, {"_id": 0, "employee_id": 1, "last_read_at": 1})]
     total = max(len(room.get("members") or []) - 1, 0)
     return {"messages": [_view(m, a["employee_id"], reads, total) for m in rows], "mode": mode, "me": a["employee_id"], "has_more": len(rows) >= limit and not after,
             "pinned": room.get("pinned")}
@@ -495,10 +506,28 @@ def _preview(m: dict) -> str:
     return ""
 
 
+def _bell(i: str, rid: str, kind: str, title: str, body: str) -> UpdateOne:
+    """ONE unread app bell per person, chat and kind — updated, not stacked."""
+    return UpdateOne({"recipient_employee_id": i, "reference_type": "chat", "reference_id": rid, "notification_type": kind, "is_read": False},
+                     {"$set": {"title": title, "message": body, "created_at": datetime.utcnow()}, "$inc": {"count": 1}, "$setOnInsert": {"notification_id": str(uuid.uuid4())}}, upsert=True)
+
+
+async def _ring(ids: list, rid: str, kind: str, title: str, body: str) -> int:
+    """Bell + phone alert for these people (never WhatsApp)."""
+    if not ids:
+        return 0
+    from helpers.push import kick_push
+    await db.notifications.bulk_write([_bell(i, rid, kind, title, body) for i in ids], ordered=False)
+    try:
+        kick_push(ids, title, body, "chat", rid, kind)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[chat] push failed: %s", e)
+    return len(ids)
+
+
 async def notify(room: dict, msg: dict, sender: dict) -> int:
     """Phone notification + ONE app bell per chat (updated, not stacked) — never WhatsApp.
     pt.608 — someone mentioned gets their own 'mentioned you' bell + phone alert instead, even if they muted the chat."""
-    from helpers.push import kick_push
     rid = room["room_id"]
     muted = {r["employee_id"] async for r in db[READS].find({"room_id": rid, "muted": True}, {"_id": 0, "employee_id": 1})}
     tagged = [m["employee_id"] for m in msg.get("mentions") or []]
@@ -513,19 +542,7 @@ async def notify(room: dict, msg: dict, sender: dict) -> int:
     if msg.get("important"):
         title, called = "❗ Important · " + title, "❗ Important · " + called
     body = _preview(msg) or "New message"
-    now = datetime.utcnow()
-
-    def bell(i: str, kind: str, ttl: str) -> UpdateOne:
-        return UpdateOne({"recipient_employee_id": i, "reference_type": "chat", "reference_id": rid, "notification_type": kind, "is_read": False},
-                         {"$set": {"title": ttl, "message": body, "created_at": now}, "$inc": {"count": 1}, "$setOnInsert": {"notification_id": str(uuid.uuid4())}}, upsert=True)
-
-    await db.notifications.bulk_write([bell(i, "chat_message", title) for i in ids] + [bell(i, "chat_mention", called) for i in tagged], ordered=False)
-    try:
-        kick_push(ids, title, body, "chat", rid, "chat_message")
-        kick_push(tagged, called, body, "chat", rid, "chat_mention")
-    except Exception as e:  # noqa: BLE001
-        logger.warning("[chat] push failed: %s", e)
-    return len(ids) + len(tagged)
+    return await _ring(ids, rid, "chat_message", title, body) + await _ring(tagged, rid, "chat_mention", called, body)
 
 
 async def _mentions(room: dict, sender_id: str, text: str, ids: List[str]) -> list:
@@ -535,6 +552,19 @@ async def _mentions(room: dict, sender_id: str, text: str, ids: List[str]) -> li
         return []
     names, low = await _people(ids), text.lower()
     return [{"employee_id": i, "name": names[i]["name"]} for i in ids if (names.get(i) or {}).get("name") and "@" + names[i]["name"].lower() in low]
+
+
+async def _post_message(room: dict, a: dict, text: str, *, important: bool = False, mention_all: bool = False, mention_ids=(), files=(), share=None, reply=None, message_id: str = "") -> tuple:
+    """Stores the message, moves the chat to the top and rings the members → (message, people told)."""
+    now, rid = _iso(), room["room_id"]
+    msg = {"message_id": message_id or str(uuid.uuid4()), "room_id": rid, "sender_id": a["employee_id"], "sender_name": a.get("name") or a["employee_id"], "text": text,
+           "reply_to": reply, "attachments": [{k: f.get(k) for k in ("file_id", "kind", "name", "mime", "size")} for f in files],
+           "share": share, "important": bool(important), "mentions": await _mentions(room, a["employee_id"], text, list(mention_ids)),
+           "mention_all": bool(mention_all and _is_lead(room, a) and re.search(r"(^|\s)@all\b", text, re.I)), "created_at": now}
+    await db[MSGS].insert_one(dict(msg))
+    await db[ROOMS].update_one({"room_id": rid}, {"$set": {"last_message_at": now, "last_message": {"text": _preview(msg), "sender_name": msg["sender_name"], "at": now, "important": msg["important"]}}})
+    await _mark_read(rid, a["employee_id"])
+    return msg, await notify(room, msg, a)
 
 
 @router.post("/rooms/{room_id}/messages")
@@ -554,18 +584,10 @@ async def send(room_id: str, body: MessageIn, request: Request):
         r = await db[MSGS].find_one({"message_id": body.reply_to, "room_id": room_id}, {"_id": 0})
         if r:
             reply = {"message_id": r["message_id"], "sender_name": r.get("sender_name") or "", "text": _preview(r)}
-    now = _iso()
-    msg = {"message_id": str(uuid.uuid4()), "room_id": room_id, "sender_id": a["employee_id"], "sender_name": a.get("name") or a["employee_id"], "text": text,
-           "reply_to": reply, "attachments": [{k: f.get(k) for k in ("file_id", "kind", "name", "mime", "size")} for f in files],
-           "share": body.share.model_dump() if body.share else None, "important": bool(body.important),
-           "mentions": await _mentions(room, a["employee_id"], text, body.mention_ids),
-           "mention_all": bool(body.mention_all and _is_lead(room, a) and re.search(r"(^|\s)@all\b", text, re.I)), "created_at": now}
-    await db[MSGS].insert_one(dict(msg))
-    await db[ROOMS].update_one({"room_id": room_id}, {"$set": {"last_message_at": now, "last_message": {"text": _preview(msg), "sender_name": msg["sender_name"], "at": now,
-                                                                                                       "important": msg["important"]}}})
-    await _mark_read(room_id, a["employee_id"])
-    told = await notify(room, msg, a)
-    return {"message": {**_clean(msg), "read_count": 0, "read_total": max(len(room["members"]) - 1, 0)}, "told": told}
+    msg, told = await _post_message(room, a, text, important=body.important, mention_all=body.mention_all, mention_ids=body.mention_ids, files=files,
+                                    share=body.share.model_dump() if body.share else None, reply=reply)
+    total = max(len(room["members"]) - 1, 0)
+    return {"message": {**_clean(msg), "read_count": 0, "read_total": total, **({"seen_count": 0, "seen_total": total} if msg["mention_all"] else {})}, "told": told}
 
 
 @router.post("/messages/{message_id}/delete")   # soft delete (POST — preview Safety Mode blocks DELETE)
@@ -582,6 +604,7 @@ async def delete_message(message_id: str, request: Request):
 
 class PinIn(BaseModel):
     pinned: bool = True
+    alert: bool = False   # pt.610 — ring everyone in the chat about the pin
 
 
 _PIN_WHO = {"group": "Only the group admins can pin a message", "channel": "Only the channel's posters can pin a message",
@@ -605,7 +628,11 @@ async def pin_message(message_id: str, body: PinIn, request: Request):
     pin = {"message_id": message_id, "text": (m.get("text") or _preview(m))[:600], "sender_name": m.get("sender_name") or "", "by": a["employee_id"], "by_name": who, "at": _iso()}
     await db[ROOMS].update_one({"room_id": room["room_id"]}, {"$set": {"pinned": pin}})
     await _system(room["room_id"], f"{who} pinned a message")
-    return {"ok": True, "pinned": pin}
+    told = 0
+    if body.alert:   # the person pinning chose to ring everyone — muted or not, like @all
+        first = who.split(" ")[0].title()
+        told = await _ring([i for i in room.get("members") or [] if i != a["employee_id"]], room["room_id"], "chat_pin", f"📌 {first} pinned a message in {room.get('name') or 'a chat'}", pin["text"][:300])
+    return {"ok": True, "pinned": pin, "told": told}
 
 
 @router.get("/messages/{message_id}/info")
@@ -614,12 +641,152 @@ async def message_info(message_id: str, request: Request):
     m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
     if not m:
         raise HTTPException(status_code=404, detail="Message not found")
-    room, _ = await room_access(a, m["room_id"])
+    room, mode = await room_access(a, m["room_id"])
     reads = {r["employee_id"]: r.get("last_read_at") async for r in db[READS].find({"room_id": room["room_id"]}, {"_id": 0})}
     names = await _people(room.get("members") or [])
     rows = [{"employee_id": i, "name": (names.get(i) or {}).get("name") or i, "read_at": reads.get(i) if (reads.get(i) or "") >= m["created_at"] else None}
             for i in room.get("members") or [] if i != m.get("sender_id")]
-    return {"read": sorted([r for r in rows if r["read_at"]], key=lambda r: r["read_at"]), "not_read": [r for r in rows if not r["read_at"]]}
+    again = (datetime.fromisoformat(m["reminded_at"]) + REMIND_EVERY).isoformat() if m.get("reminded_at") else None
+    return {"read": sorted([r for r in rows if r["read_at"]], key=lambda r: r["read_at"]), "not_read": [r for r in rows if not r["read_at"]],
+            "mention_all": bool(m.get("mention_all")), "can_remind": _may_remind(room, m, a, mode), "reminded_at": m.get("reminded_at"),
+            "remind_again_at": again if again and again > _iso() else None}
+
+
+def _may_remind(room: dict, m: dict, a: dict, mode: str) -> bool:
+    """pt.610 — the sender of an @all message, or anyone who may use @all in that chat."""
+    return mode == "member" and bool(m.get("mention_all")) and not m.get("deleted") and (m.get("sender_id") == a["employee_id"] or _is_lead(room, a))
+
+
+@router.post("/messages/{message_id}/remind")
+async def remind_unseen(message_id: str, request: Request):
+    """pt.610 — rings only the people who have not seen an @all message yet (bell + phone alert, muted or not)."""
+    a = _me(request)
+    m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
+    if not m:
+        raise HTTPException(status_code=404, detail="Message not found")
+    room, mode = await room_access(a, m["room_id"])
+    if not _may_remind(room, m, a, mode):
+        raise HTTPException(status_code=403, detail="Only the sender of an @all message or the chat's leaders can send a reminder")
+    reads = {r["employee_id"]: r.get("last_read_at") or "" async for r in db[READS].find({"room_id": room["room_id"]}, {"_id": 0})}
+    ids = [i for i in room.get("members") or [] if i not in (m["sender_id"], a["employee_id"]) and reads.get(i, "") < m["created_at"]]
+    if not ids:
+        return {"ok": True, "reminded": 0}
+    now = _now()
+    got = await db[MSGS].update_one({"message_id": message_id, "$or": [{"reminded_at": {"$exists": False}}, {"reminded_at": {"$lte": (now - REMIND_EVERY).isoformat()}}]},
+                                    {"$set": {"reminded_at": now.isoformat(), "reminded_by": a["employee_id"]}, "$inc": {"reminders": 1}})
+    if not got.modified_count:
+        raise HTTPException(status_code=429, detail="A reminder went out a short while ago — you can send the next one after 30 minutes")
+    first = (m.get("sender_name") or "").split(" ")[0].title()
+    title = f"⏰ Reminder · {first} mentioned everyone in {room.get('name') or 'a chat'}"
+    return {"ok": True, "reminded": await _ring(ids, room["room_id"], "chat_mention", title, _preview(m) or "Please read this message"), "reminded_at": now.isoformat()}
+
+
+# ───────────────────────── pt.610 — channel notices written now, sent at a chosen time ─────────────────────────
+class NoticeIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    send_at: str   # any ISO time with its offset (the app sends UAE time, +04:00)
+    important: bool = False
+    mention_all: bool = False
+
+
+def _stamp(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+
+def _send_time(raw: str) -> str:
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        dt = None
+    if not dt or dt.tzinfo is None:
+        raise HTTPException(status_code=400, detail="Choose the date and time to send the notice")
+    if dt <= _now() + timedelta(seconds=30):
+        raise HTTPException(status_code=400, detail="Choose a time that is still to come")
+    if dt > _now() + timedelta(days=366):
+        raise HTTPException(status_code=400, detail="Choose a time within the next 12 months")
+    return _stamp(dt.replace(second=0, microsecond=0))
+
+
+def _notice(d: dict) -> dict:
+    return {k: d.get(k) for k in ("schedule_id", "room_id", "text", "send_at", "important", "mention_all", "created_at")}
+
+
+def _notice_fields(body: NoticeIn) -> dict:
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Write the notice")
+    return {"text": text, "send_at": _send_time(body.send_at), "important": bool(body.important), "mention_all": bool(body.mention_all)}
+
+
+@router.post("/rooms/{room_id}/scheduled")
+async def schedule_notice(room_id: str, body: NoticeIn, request: Request):
+    a = _me(request)
+    room, mode = await room_access(a, room_id)
+    if mode != "member" or room["kind"] != "channel" or not can_post(room, a["employee_id"]):
+        raise HTTPException(status_code=403, detail="Only the channel's posters can schedule a notice")
+    doc = {"schedule_id": str(uuid.uuid4()), "room_id": room_id, "by": a["employee_id"], **_notice_fields(body), "status": "waiting", "created_at": _iso()}
+    await db[SCHED].insert_one(dict(doc))
+    return {"notice": _notice(doc)}
+
+
+@router.get("/rooms/{room_id}/scheduled")
+async def my_scheduled(room_id: str, request: Request):
+    """The caller's OWN waiting notices in this channel — nobody else sees a notice before it is sent."""
+    a = _me(request)
+    await room_access(a, room_id)
+    try:
+        await send_due_notices()
+    except Exception as e:  # noqa: BLE001
+        logger.error("[chat] scheduled notices failed: %s", e)
+    rows = [_notice(d) async for d in db[SCHED].find({"room_id": room_id, "by": a["employee_id"], "status": "waiting"}, {"_id": 0}).sort("send_at", 1)]
+    return {"scheduled": rows}
+
+
+async def _change_notice(schedule_id: str, a: dict, change: dict) -> dict:
+    doc = await db[SCHED].find_one_and_update({"schedule_id": schedule_id, "by": a["employee_id"], "status": "waiting"}, {"$set": {**change, "updated_at": _iso()}},
+                                              projection={"_id": 0}, return_document=ReturnDocument.AFTER)
+    if not doc:
+        raise HTTPException(status_code=404, detail="This notice is not waiting any more (already sent or cancelled)")
+    return doc
+
+
+@router.post("/scheduled/{schedule_id}")
+async def edit_notice(schedule_id: str, body: NoticeIn, request: Request):
+    return {"notice": _notice(await _change_notice(schedule_id, _me(request), _notice_fields(body)))}
+
+
+@router.post("/scheduled/{schedule_id}/cancel")   # kept as 'cancelled' — nothing is erased
+async def cancel_notice(schedule_id: str, request: Request):
+    await _change_notice(schedule_id, _me(request), {"status": "cancelled", "cancelled_at": _iso()})
+    return {"ok": True}
+
+
+async def send_due_notices() -> int:
+    """Sends every waiting notice whose time has come — each exactly once, even with several servers or a restart in between."""
+    sent = 0
+    while True:
+        now = _now()
+        job = await db[SCHED].find_one_and_update(
+            {"send_at": {"$lte": _stamp(now)}, "$or": [{"status": "waiting"}, {"status": "sending", "claimed_at": {"$lt": (now - timedelta(minutes=5)).isoformat()}}]},
+            {"$set": {"status": "sending", "claimed_at": now.isoformat()}}, sort=[("send_at", 1)])
+        if not job:
+            return sent
+        sid, rid, by = job["schedule_id"], job["room_id"], job["by"]
+        done = {"status": "sent", "sent_at": _iso(), "message_id": f"notice-{sid}"}
+        try:
+            room = await db[ROOMS].find_one({"room_id": rid}, {"_id": 0})
+            user = await db.users.find_one({"employee_id": by}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1})
+            if not room or room.get("archived") or not user or user.get("is_active") is False or not can_post(room, by):
+                raise ValueError("you are no longer a poster of this channel")
+            await _post_message(room, user, job["text"], important=job.get("important"), mention_all=job.get("mention_all"), message_id=done["message_id"])
+            sent += 1
+        except DuplicateKeyError:   # it went out just before a restart
+            pass
+        except Exception as e:  # noqa: BLE001
+            done = {"status": "failed", "failed_at": _iso(), "error": str(e)[:200]}
+            logger.warning("[chat] scheduled notice %s not sent: %s", sid, e)
+            await _ring([by], rid, "chat_notice_failed", "Your scheduled notice was not sent", f"{str(e)[:120]} — “{job['text'][:80]}”")
+        await db[SCHED].update_one({"schedule_id": sid}, {"$set": done})
 
 
 # ───────────────────────── files (photos, documents, voice notes) ─────────────────────────
