@@ -11,7 +11,7 @@ import { Person, initials } from '../../services/chat';
 import { confirmDialog } from '../../utils/dialog';
 
 interface Detail { room_id: string; kind: string; name: string; subtitle: string; description: string; privacy: string; muted: boolean; can_manage: boolean; mode: string;
-  members: { employee_id: string; name: string; designation: string; branch: string; admin: boolean }[] }
+  members: { employee_id: string; name: string; admin: boolean }[] }
 
 export default function ChatInfo() {
   const { room } = useLocalSearchParams<{ room: string }>();
@@ -61,7 +61,7 @@ export default function ChatInfo() {
             <TextInput style={s.input} value={q} onChangeText={setQ} placeholder="Type a name or ID" placeholderTextColor={Colors.textSecondary} testID="chat-info-add-search" />
             {found.filter((p) => !ids.has(p.employee_id)).slice(0, 8).map((p) => (
               <TouchableOpacity key={p.employee_id} style={s.member} onPress={() => patch({ add_ids: [p.employee_id] })} testID={`chat-info-add-${p.employee_id}`}>
-                <Ionicons name="person-add-outline" size={18} color={Colors.primary} /><Text style={s.mName}>{p.name}</Text><Text style={s.mSub}>{p.branch_id}</Text>
+                <Ionicons name="person-add-outline" size={18} color={Colors.primary} /><Text style={s.mName}>{p.name}</Text><Text style={s.mSub}>#{p.employee_id}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -78,7 +78,7 @@ export default function ChatInfo() {
           {d.members.map((m) => (
             <View key={m.employee_id} style={s.member} testID={`chat-info-member-${m.employee_id}`}>
               <View style={s.avatar}><Text style={s.avatarTxt}>{initials(m.name)}</Text></View>
-              <View style={{ flex: 1 }}><Text style={s.mName}>{m.name}</Text><Text style={s.mSub}>{[m.designation, m.branch].filter(Boolean).join(' · ')}</Text></View>
+              <View style={{ flex: 1 }}><Text style={s.mName}>{m.name}</Text><Text style={s.mSub}>#{m.employee_id}</Text></View>
               {m.admin && <Text style={s.admin}>{d.kind === 'channel' ? 'Poster' : 'Admin'}</Text>}
               {manage && !m.admin && <TouchableOpacity onPress={() => patch({ remove_ids: [m.employee_id] })} testID={`chat-info-remove-${m.employee_id}`}><Ionicons name="remove-circle-outline" size={20} color="#B91C1C" /></TouchableOpacity>}
             </View>

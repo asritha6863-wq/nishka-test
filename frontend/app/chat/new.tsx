@@ -23,7 +23,7 @@ function PersonRow({ p, picked, onPress }: { p: Person; picked?: boolean; onPres
   return (
     <TouchableOpacity style={s.person} onPress={onPress} testID={`chat-person-${p.employee_id}`}>
       <View style={s.avatar}><Text style={s.avatarTxt}>{initials(p.name)}</Text></View>
-      <View style={{ flex: 1 }}><Text style={s.pName}>{p.name}</Text><Text style={s.pSub}>{[p.designation, p.branch_id].filter(Boolean).join(' · ')} · #{p.employee_id}</Text></View>
+      <View style={{ flex: 1 }}><Text style={s.pName}>{p.name}</Text><Text style={s.pSub}>#{p.employee_id}</Text></View>
       {picked !== undefined && <Ionicons name={picked ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={picked ? Colors.primary : Colors.border} />}
     </TouchableOpacity>
   );
@@ -33,7 +33,7 @@ function Picker({ q, setQ, picked, toggle, single }: { q: string; setQ: (v: stri
   const rows = usePeople(q);
   return (
     <>
-      <TextInput style={s.input} value={q} onChangeText={setQ} placeholder="Search name, ID, designation or store" placeholderTextColor={Colors.textSecondary} testID="chat-people-search" />
+      <TextInput style={s.input} value={q} onChangeText={setQ} placeholder="Search by name or employee ID" placeholderTextColor={Colors.textSecondary} testID="chat-people-search" />
       {rows === null ? <ActivityIndicator color={Colors.primary} style={{ margin: 16 }} /> : rows.map((p) => <PersonRow key={p.employee_id} p={p} picked={single ? undefined : picked?.has(p.employee_id)} onPress={() => toggle(p)} />)}
     </>
   );

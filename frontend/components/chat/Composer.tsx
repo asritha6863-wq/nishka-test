@@ -7,15 +7,16 @@ import * as DocumentPicker from 'expo-document-picker';
 import { useAudioRecorder, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
-import { Msg, Share, uploadChatFile } from '../../services/chat';
+import { Msg, Share, Person, uploadChatFile } from '../../services/chat';
 import { SharePicker } from './SharePicker';
+import { MentionList, useMentions } from './Mentions';
 
 const DOC_TYPES = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel', 'text/plain', 'text/csv'];
 
-interface Props { roomId: string; replyTo: Msg | null; onClearReply: () => void; onSent: (m: Msg) => void; onError: (e: string) => void }
+interface Props { roomId: string; replyTo: Msg | null; onClearReply: () => void; onSent: (m: Msg) => void; onError: (e: string) => void; members?: Person[] }
 
-export function Composer({ roomId, replyTo, onClearReply, onSent, onError }: Props) {
+export function Composer({ roomId, replyTo, onClearReply, onSent, onError, members }: Props) {
   const [text, setText] = useState('');
   const [important, setImportant] = useState(false);
   const [busy, setBusy] = useState('');
@@ -25,11 +26,13 @@ export function Composer({ roomId, replyTo, onClearReply, onSent, onError }: Pro
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const timer = useRef<any>(null);
   useEffect(() => () => clearInterval(timer.current), []);
+  const mention = useMentions(text, setText, members || []);
 
   const post = async (extra: { file_ids?: string[]; share?: Share }, withText = true) => {
-    const r = await api.post(`/chat/rooms/${roomId}/messages`, { text: withText ? text.trim() : '', reply_to: replyTo?.message_id || null, important, ...extra });
+    const r = await api.post(`/chat/rooms/${roomId}/messages`, { text: withText ? text.trim() : '', reply_to: replyTo?.message_id || null, important,
+      mention_ids: withText ? mention.ids() : [], ...extra });
     onSent(r.data.message);
-    if (withText) setText('');
+    if (withText) { setText(''); mention.clear(); }
     setImportant(false); onClearReply();
   };
   const run = async (label: string, fn: () => Promise<void>) => {
@@ -104,12 +107,13 @@ export function Composer({ roomId, replyTo, onClearReply, onSent, onError }: Pro
           ))}
         </View>
       )}
+      <MentionList found={mention.found} onPick={mention.pick} />
       <View style={s.bar}>
         <TouchableOpacity onPress={() => setMenu((m) => !m)} testID="chat-attach-btn"><Ionicons name={menu ? 'close-circle' : 'add-circle-outline'} size={26} color={Colors.primary} /></TouchableOpacity>
         <TouchableOpacity onPress={() => setImportant((v) => !v)} style={[s.imp, important && s.impOn]} testID="chat-important-toggle">
           <Text style={[s.impTxt, important && { color: '#fff' }]}>!</Text>
         </TouchableOpacity>
-        <TextInput style={s.input} value={text} onChangeText={setText} placeholder={important ? 'Important message…' : 'Message'} placeholderTextColor={Colors.textSecondary}
+        <TextInput style={s.input} value={text} onChangeText={setText} placeholder={important ? 'Important message…' : members?.length ? 'Message — type @ to mention' : 'Message'} placeholderTextColor={Colors.textSecondary}
           multiline maxLength={4000} testID="chat-input" />
         {busy ? <ActivityIndicator color={Colors.primary} style={{ width: 40 }} /> : text.trim() ? (
           <TouchableOpacity style={s.send} onPress={sendText} testID="chat-send"><Ionicons name="send" size={18} color="#fff" /></TouchableOpacity>

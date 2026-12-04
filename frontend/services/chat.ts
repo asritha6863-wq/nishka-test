@@ -6,16 +6,16 @@ export type Kind = 'dm' | 'group' | 'auto' | 'channel';
 export interface Room {
   room_id: string; kind: Kind; name: string; subtitle: string; other_id?: string | null; members_count: number;
   last_message?: { text: string; sender_name: string; at: string; important?: boolean; system?: boolean } | null;
-  last_message_at?: string; muted: boolean; unread: number; can_post: boolean;
+  last_message_at?: string; muted: boolean; unread: number; can_post: boolean; mentioned?: boolean;
 }
 export interface Attachment { file_id: string; kind: 'image' | 'doc' | 'voice'; name: string; mime: string; size: number }
 export interface Share { kind: 'ticket' | 'po' | 'customer'; id: string; title: string; subtitle?: string }
 export interface Msg {
   message_id: string; room_id: string; sender_id: string; sender_name: string; text: string; created_at: string;
   reply_to?: { message_id: string; sender_name: string; text: string } | null; attachments?: Attachment[]; share?: Share | null;
-  important?: boolean; deleted?: boolean; system?: boolean; read_count?: number; read_total?: number; pending?: boolean;
+  important?: boolean; deleted?: boolean; system?: boolean; read_count?: number; read_total?: number; pending?: boolean; mentions?: Person[] | null;
 }
-export interface Person { employee_id: string; name: string; designation?: string; branch_id?: string; department?: string }
+export interface Person { employee_id: string; name: string }   // pt.608 — chat knows a colleague by name and employee ID only
 
 export const fileUrl = (id: string) => authedUrl(`${api.defaults.baseURL}/chat/files/${id}`);
 

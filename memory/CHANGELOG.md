@@ -1,3 +1,9 @@
+## pt.608 — 2026-12-04
+- **Nishka Chat — @mentions**: type `@` in a group / channel, pick a member; they get their own "mentioned you" bell + phone alert (even if they muted the chat), an amber '@' in the chat list, and the name is highlighted in the message. Not in one-to-one chats; never WhatsApp.
+- **Nishka Chat — privacy**: colleagues appear by name + employee ID only (people search, member lists, chat header); search works by name or ID only.
+- Tests: `tests/t608_chat_mentions_privacy.py` (30/30), `tests/ui608_mentions.py` (10/10).
+
+
 ## pt.607 — 2026-12-04
 - **Security review 02/12/2026 — all five P0 findings fixed** (identity-check bypass / account takeover; approvals and money records trusting a client-named actor; system configuration + company messaging open to every employee; private staff data readable by anyone; stored script in the admin portal Task screen + inline attachments). Details in PRD pt.607.
 - One-time default-password sweep at start-up: accounts still on the date-of-birth (or fallback) password must set their own; changed passwords are untouched; enforcement switched ON.

@@ -8,6 +8,7 @@ import Colors from '../../constants/Colors';
 import { openAuthedUrl, api } from '../../services/api';
 import { Msg, fileUrl, hhmm, shareRoute } from '../../services/chat';
 import { VoicePlayer } from './VoicePlayer';
+import { MentionText } from './Mentions';
 
 const SHARE_ICON: Record<string, string> = { ticket: 'help-buoy-outline', po: 'document-text-outline', customer: 'person-circle-outline' };
 const SHARE_LABEL: Record<string, string> = { ticket: 'Ticket', po: 'Purchase order', customer: 'Customer' };
@@ -39,7 +40,7 @@ function Attachments({ m, mine }: { m: Msg; mine: boolean }) {
   );
 }
 
-export function Bubble({ m, mine, showName, channel, onLongPress }: { m: Msg; mine: boolean; showName: boolean; channel: boolean; onLongPress: (m: Msg) => void }) {
+export function Bubble({ m, mine, me, showName, channel, onLongPress }: { m: Msg; mine: boolean; me: string; showName: boolean; channel: boolean; onLongPress: (m: Msg) => void }) {
   if (m.system) return <Text style={s.system} testID={`chat-system-${m.message_id}`}>{m.text}</Text>;
   const tc = mine ? '#fff' : Colors.textPrimary;
   return (
@@ -67,7 +68,7 @@ export function Bubble({ m, mine, showName, channel, onLongPress }: { m: Msg; mi
                 <Ionicons name="chevron-forward" size={16} color={mine ? '#fff' : Colors.textSecondary} />
               </TouchableOpacity>
             )}
-            {!!m.text && <Text style={[s.text, { color: tc }]} selectable>{m.text}</Text>}
+            {!!m.text && <MentionText text={m.text} mentions={m.mentions} me={me} mine={mine} style={[s.text, { color: tc }]} />}
           </>
         )}
         <View style={s.meta}>

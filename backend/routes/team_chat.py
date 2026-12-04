@@ -75,8 +75,8 @@ def _clean(d: Optional[dict]) -> dict:
 
 
 async def _people(ids) -> dict:
-    return {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": list(ids)}},
-                                                             {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "department": 1})}
+    """pt.608 — chat shows a colleague's name and employee ID, nothing else from the staff record."""
+    return {u["employee_id"]: u async for u in db.users.find({"employee_id": {"$in": list(ids)}}, {"_id": 0, "employee_id": 1, "name": 1})}
 
 
 def _review_allowed(room: dict, access: str) -> bool:
@@ -183,6 +183,7 @@ async def tick() -> None:
         await db[ROOMS].create_index("dm_key", sparse=True)
         await db[MSGS].create_index([("room_id", 1), ("created_at", -1)])
         await db[MSGS].create_index("message_id", unique=True)
+        await db[MSGS].create_index([("mentions.employee_id", 1), ("created_at", -1)], sparse=True)
         await db[READS].create_index([("room_id", 1), ("employee_id", 1)], unique=True)
         await db[FILES].create_index("file_id", unique=True)
         await db[REVIEWS].create_index([("room_id", 1), ("by", 1), ("until", -1)])
@@ -202,7 +203,7 @@ def _room_name(room: dict, me: str, names: dict) -> tuple:
     if room["kind"] == "dm":
         other = next((m for m in room["members"] if m != me), me)
         u = names.get(other) or {}
-        return u.get("name") or other, u.get("designation") or "", other
+        return u.get("name") or other, f"#{other}", other
     sub = {"auto": "Automatic group", "group": f"{len(room.get('members') or [])} members", "channel": "Announcement channel"}[room["kind"]]
     return room.get("name") or "Group", sub, None
 
@@ -215,6 +216,8 @@ async def my_rooms(request: Request):
     rooms = [r async for r in db[ROOMS].find({"members": me, "archived": {"$ne": True}}, {"_id": 0}).sort("last_message_at", -1).limit(300)]
     reads = {r["room_id"]: r async for r in db[READS].find({"employee_id": me, "room_id": {"$in": [x["room_id"] for x in rooms]}}, {"_id": 0})}
     names = await _people({m for r in rooms if r["kind"] == "dm" for m in r["members"]})
+    tagged = {d["_id"]: d["at"] async for d in db[MSGS].aggregate([{"$match": {"room_id": {"$in": [x["room_id"] for x in rooms]}, "mentions.employee_id": me}},
+                                                                    {"$group": {"_id": "$room_id", "at": {"$max": "$created_at"}}}])}
     out = []
     for r in rooms:
         rd = reads.get(r["room_id"]) or {}
@@ -223,7 +226,8 @@ async def my_rooms(request: Request):
         name, sub, other = _room_name(r, me, names)
         out.append({"room_id": r["room_id"], "kind": r["kind"], "name": name, "subtitle": sub, "other_id": other, "members_count": len(r.get("members") or []),
                     "last_message": r.get("last_message"), "last_message_at": r.get("last_message_at"), "muted": bool(rd.get("muted")),
-                    "unread": await _unread(r["room_id"], me, rd.get("last_read_at")), "can_post": can_post(r, me)})
+                    "unread": await _unread(r["room_id"], me, rd.get("last_read_at")), "can_post": can_post(r, me),
+                    "mentioned": tagged.get(r["room_id"], "") > (rd.get("last_read_at") or "")})
     return {"rooms": out, "settings": await get_settings(), "can_create_group": await _may_create_group(a), "can_create_channel": hr_admin(a),
             "can_admin": _is_sa(a), "can_review": me == "007"}
 
@@ -245,8 +249,8 @@ async def people(request: Request, q: str = ""):
         flt["is_test_account"] = True   # QA accounts only find QA colleagues — tests never message real staff
     if q.strip():
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
-        flt["$or"] = [{"name": rx}, {"employee_id": rx}, {"designation": rx}, {"branch_id": rx}]
-    rows = [u async for u in db.users.find(flt, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "department": 1}).sort("name", 1).limit(40)]
+        flt["$or"] = [{"name": rx}, {"employee_id": rx}]   # pt.608 — found by name or ID only, so a search never reveals a store or a job title
+    rows = [u async for u in db.users.find(flt, {"_id": 0, "employee_id": 1, "name": 1}).sort("name", 1).limit(40)]
     return {"people": rows}
 
 
@@ -345,8 +349,8 @@ async def room_detail(room_id: str, request: Request):
     names = await _people(room.get("members") or [])
     rd = await db[READS].find_one({"room_id": room_id, "employee_id": a["employee_id"]}, {"_id": 0}) or {}
     name, sub, other = _room_name(room, a["employee_id"], names)
-    members = [{"employee_id": m, "name": (names.get(m) or {}).get("name") or m, "designation": (names.get(m) or {}).get("designation") or "",
-                "branch": (names.get(m) or {}).get("branch_id") or "", "admin": m in (room.get("admins") or []) or m in (room.get("posters") or [])} for m in room.get("members") or []]
+    members = [{"employee_id": m, "name": (names.get(m) or {}).get("name") or m, "admin": m in (room.get("admins") or []) or m in (room.get("posters") or [])}
+               for m in room.get("members") or []]
     return {"room_id": room_id, "kind": room["kind"], "name": name, "subtitle": sub, "other_id": other, "description": room.get("description") or "",
             "members": sorted(members, key=lambda x: (not x["admin"], x["name"])), "mode": mode, "muted": bool(rd.get("muted")),
             "can_post": can_post(room, a["employee_id"]), "can_manage": _is_room_admin(room, a), "privacy": privacy_note(room, s["access"]),
@@ -471,6 +475,7 @@ class MessageIn(BaseModel):
     file_ids: List[str] = Field(default_factory=list, max_length=10)
     share: Optional[ShareIn] = None
     important: bool = False
+    mention_ids: List[str] = Field(default_factory=list, max_length=50)
 
 
 def _preview(m: dict) -> str:
@@ -491,28 +496,43 @@ def _preview(m: dict) -> str:
 
 
 async def notify(room: dict, msg: dict, sender: dict) -> int:
-    """Phone notification + ONE app bell per chat (updated, not stacked) — never WhatsApp."""
+    """Phone notification + ONE app bell per chat (updated, not stacked) — never WhatsApp.
+    pt.608 — someone mentioned gets their own 'mentioned you' bell + phone alert instead, even if they muted the chat."""
     from helpers.push import kick_push
-    muted = {r["employee_id"] async for r in db[READS].find({"room_id": room["room_id"], "muted": True}, {"_id": 0, "employee_id": 1})}
-    ids = [m for m in room.get("members") or [] if m != sender["employee_id"] and m not in muted]
-    if not ids:
+    rid = room["room_id"]
+    muted = {r["employee_id"] async for r in db[READS].find({"room_id": rid, "muted": True}, {"_id": 0, "employee_id": 1})}
+    tagged = [m["employee_id"] for m in msg.get("mentions") or []]
+    ids = [m for m in room.get("members") or [] if m != sender["employee_id"] and m not in muted and m not in tagged]
+    if not (ids or tagged):
         return 0
     first = (sender.get("name") or sender["employee_id"]).split(" ")[0].title()
     title = {"dm": sender.get("name") or first, "channel": f"📢 {room.get('name')}"}.get(room["kind"], f"{first} · {room.get('name')}")
+    called = f"{first} mentioned you in {room.get('name') or 'a chat'}"
     if msg.get("important"):
-        title = "❗ Important · " + title
+        title, called = "❗ Important · " + title, "❗ Important · " + called
     body = _preview(msg) or "New message"
     now = datetime.utcnow()
-    ops = [UpdateOne({"recipient_employee_id": i, "reference_type": "chat", "reference_id": room["room_id"], "is_read": False},
-                     {"$set": {"title": title, "message": body, "notification_type": "chat_message", "created_at": now}, "$inc": {"count": 1},
-                      "$setOnInsert": {"notification_id": str(uuid.uuid4()), "recipient_employee_id": i, "reference_type": "chat", "reference_id": room["room_id"], "is_read": False}},
-                     upsert=True) for i in ids]
-    await db.notifications.bulk_write(ops, ordered=False)
+
+    def bell(i: str, kind: str, ttl: str) -> UpdateOne:
+        return UpdateOne({"recipient_employee_id": i, "reference_type": "chat", "reference_id": rid, "notification_type": kind, "is_read": False},
+                         {"$set": {"title": ttl, "message": body, "created_at": now}, "$inc": {"count": 1}, "$setOnInsert": {"notification_id": str(uuid.uuid4())}}, upsert=True)
+
+    await db.notifications.bulk_write([bell(i, "chat_message", title) for i in ids] + [bell(i, "chat_mention", called) for i in tagged], ordered=False)
     try:
-        kick_push(ids, title, body, "chat", room["room_id"], "chat_message")
+        kick_push(ids, title, body, "chat", rid, "chat_message")
+        kick_push(tagged, called, body, "chat", rid, "chat_mention")
     except Exception as e:  # noqa: BLE001
         logger.warning("[chat] push failed: %s", e)
-    return len(ids)
+    return len(ids) + len(tagged)
+
+
+async def _mentions(room: dict, sender_id: str, text: str, ids: List[str]) -> list:
+    """Groups and channels only: the members picked from the @ list whose '@Name' is still in the text."""
+    ids = [i for i in dict.fromkeys(str(x) for x in ids) if i in (room.get("members") or []) and i != sender_id]
+    if room["kind"] == "dm" or not ids or "@" not in text:
+        return []
+    names, low = await _people(ids), text.lower()
+    return [{"employee_id": i, "name": names[i]["name"]} for i in ids if (names.get(i) or {}).get("name") and "@" + names[i]["name"].lower() in low]
 
 
 @router.post("/rooms/{room_id}/messages")
@@ -535,7 +555,8 @@ async def send(room_id: str, body: MessageIn, request: Request):
     now = _iso()
     msg = {"message_id": str(uuid.uuid4()), "room_id": room_id, "sender_id": a["employee_id"], "sender_name": a.get("name") or a["employee_id"], "text": text,
            "reply_to": reply, "attachments": [{k: f.get(k) for k in ("file_id", "kind", "name", "mime", "size")} for f in files],
-           "share": body.share.model_dump() if body.share else None, "important": bool(body.important), "created_at": now}
+           "share": body.share.model_dump() if body.share else None, "important": bool(body.important),
+           "mentions": await _mentions(room, a["employee_id"], text, body.mention_ids), "created_at": now}
     await db[MSGS].insert_one(dict(msg))
     await db[ROOMS].update_one({"room_id": room_id}, {"$set": {"last_message_at": now, "last_message": {"text": _preview(msg), "sender_name": msg["sender_name"], "at": now,
                                                                                                        "important": msg["important"]}}})
@@ -550,7 +571,7 @@ async def delete_message(message_id: str, request: Request):
     m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
     if not m or m.get("sender_id") != a["employee_id"]:
         raise HTTPException(status_code=403, detail="You can delete only your own messages")
-    await db[MSGS].update_one({"message_id": message_id}, {"$set": {"deleted": True, "text": "", "attachments": [], "share": None, "deleted_at": _iso()}})
+    await db[MSGS].update_one({"message_id": message_id}, {"$set": {"deleted": True, "text": "", "attachments": [], "share": None, "mentions": [], "deleted_at": _iso()}})
     await db[FILES].update_many({"file_id": {"$in": [f["file_id"] for f in m.get("attachments") or []]}}, {"$set": {"deleted": True}})
     return {"ok": True}
 

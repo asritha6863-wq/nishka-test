@@ -75,6 +75,7 @@ function RoomRow({ r }: { r: Room }) {
             {lm?.important ? '❗ ' : ''}{lm ? who + lm.text : r.subtitle}
           </Text>
           {r.muted && <Ionicons name="notifications-off-outline" size={14} color={Colors.textSecondary} />}
+          {r.mentioned && <View style={s.at} testID={`chat-mentioned-${r.room_id}`}><Text style={s.badgeTxt}>@</Text></View>}
           {r.unread > 0 && <View style={s.badge} testID={`chat-unread-${r.room_id}`}><Text style={s.badgeTxt}>{r.unread > 99 ? '99+' : r.unread}</Text></View>}
         </View>
       </View>
@@ -102,6 +103,7 @@ const s = StyleSheet.create({
   preview: { flex: 1, fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
   badge: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   badgeTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  at: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#F59E0B', alignItems: 'center', justifyContent: 'center' },
   err: { color: '#B91C1C', fontSize: 13, paddingHorizontal: 14 },
   empty: { textAlign: 'center', color: Colors.textSecondary, marginTop: 40, paddingHorizontal: 30, lineHeight: 20 },
 });

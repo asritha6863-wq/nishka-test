@@ -7,12 +7,12 @@ import { router, useLocalSearchParams } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { api, refreshDownloadToken } from '../../services/api';
-import { Msg, KIND_ICON, initials, dayLabel } from '../../services/chat';
+import { Msg, Person, KIND_ICON, initials, dayLabel } from '../../services/chat';
 import { Bubble } from '../../components/chat/Bubble';
 import { Composer } from '../../components/chat/Composer';
 import { confirmDialog } from '../../utils/dialog';
 
-interface Room { room_id: string; kind: 'dm' | 'group' | 'auto' | 'channel'; name: string; subtitle: string; mode: string; can_post: boolean; privacy: string }
+interface Room { room_id: string; kind: 'dm' | 'group' | 'auto' | 'channel'; name: string; subtitle: string; mode: string; can_post: boolean; privacy: string; members: Person[] }
 
 const merge = (a: Msg[], b: Msg[]) => {
   const m = new Map(a.map((x) => [x.message_id, x]));
@@ -91,13 +91,14 @@ export default function ChatRoom() {
             return (
               <View>
                 {(!prev || dayLabel(prev.created_at) !== day) && <Text style={s.day}>{day}</Text>}
-                <Bubble m={item} mine={item.sender_id === me} showName={group && (!prev || prev.sender_id !== item.sender_id || dayLabel(prev.created_at) !== day)}
+                <Bubble m={item} mine={item.sender_id === me} me={me} showName={group && (!prev || prev.sender_id !== item.sender_id || dayLabel(prev.created_at) !== day)}
                   channel={room?.kind === 'channel'} onLongPress={(m) => !m.system && setAct(m)} />
               </View>
             );
           }} />
         {room?.can_post ? (
-          <Composer roomId={String(roomId)} replyTo={reply} onClearReply={() => setReply(null)} onSent={(m) => setMsgs((p) => merge(p, [m]))} onError={setErr} />
+          <Composer roomId={String(roomId)} replyTo={reply} onClearReply={() => setReply(null)} onSent={(m) => setMsgs((p) => merge(p, [m]))} onError={setErr}
+            members={room.kind === 'dm' ? [] : (room.members || []).filter((p) => p.employee_id !== me)} />
         ) : room ? <Text style={s.readOnly} testID="chat-read-only">{room.kind === 'channel' ? 'Only the channel’s posters can write here.' : 'You can read this chat but not write in it.'}</Text> : null}
       </KeyboardAvoidingView>
       <Modal visible={!!act} transparent animationType="fade" onRequestClose={() => setAct(null)}>
