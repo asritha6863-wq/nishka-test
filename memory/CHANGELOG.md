@@ -1,3 +1,10 @@
+## pt.610 — 2026-12-05
+- 'Trust this computer' secret moved from page storage into an HttpOnly cookie (`nishka_pc_trust_<id>`, Path=/api/portal-login); old stored secrets are swapped once and deleted
+- Pin and alert everyone: the person pinning can ring every member (bell + phone alert, never WhatsApp)
+- 'Seen by x of y' on @all messages for everyone in the chat, with a Remind button (sender / chat leads, once per 30 min, only those who have not seen it)
+- Scheduled channel notices: write now, send at a chosen UAE time; only the writer sees / edits / reschedules / cancels; sent exactly once from the server's own clock
+- Tests: t610 (71/71), ui610_portal_trust (14/14), ui610_chat (32/32), _t610_independent (33/33), testing agent iteration_648
+
 ## pt.609 — 2026-12-04
 - Chat: removed every 'who can read this chat' line / key shown to staff; chat rules endpoint is Super Admin / 007 only.
 - Chat: `@all` for group admins, channel posters and (store / department groups) managers, HR, directors, management, admins — bell + phone push to every member, never WhatsApp.
