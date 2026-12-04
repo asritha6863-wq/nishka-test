@@ -33,7 +33,7 @@ async def main():
         top.on("pageerror", lambda e: ERRS.append(str(e)))
         lr = requests.post(f"{BASE}/api/login", json={"employee_id": "9001", "password": PWD}, timeout=120).json()
         await top.goto(f"{BASE}/api/portal", wait_until="domcontentloaded")
-        await top.evaluate("([t,u]) => { localStorage.setItem('portal_token', t); localStorage.setItem('portal_user', u); }", [lr["access_token"], json.dumps(lr.get("user") or {})])
+        await top.context.add_cookies([{"name": "nishka_portal_session", "value": lr["access_token"], "domain": top.url.split("/")[2], "path": "/api", "httpOnly": True, "secure": True, "sameSite": "Strict"}]); await top.evaluate("(u) => localStorage.setItem('portal_user', u)", json.dumps(lr.get("user") or {}))   # pt.609 — the portal session is an HttpOnly cookie
         st = {}
 
         async def go(route):

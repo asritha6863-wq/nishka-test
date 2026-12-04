@@ -18,6 +18,7 @@ from pymongo import UpdateOne
 
 from database import db
 from helpers import object_storage
+from helpers.org import ROLE_RANK
 from helpers.session_auth import current_actor
 from routes.message_log import can_open as hr_admin
 
@@ -83,16 +84,6 @@ def _review_allowed(room: dict, access: str) -> bool:
     return access == "review_reason" or (access == "by_kind" and room["kind"] in ("group", "auto"))
 
 
-def privacy_note(room: dict, access: str) -> str:
-    if access == "management_all":
-        return "Super Admin and 007 can read this chat."
-    if access == "private" or (access == "by_kind" and room["kind"] == "dm"):
-        return "Private — only the people in this chat can read it."
-    if room["kind"] == "channel" and access == "by_kind":
-        return "Announcement channel — Super Admin and 007 can read it."
-    return "Private — 007 can open it only with a recorded reason, and everyone here is told."
-
-
 async def _active_review(room_id: str, eid: str) -> Optional[dict]:
     return await db[REVIEWS].find_one({"room_id": room_id, "by": eid, "until": {"$gt": _iso()}}, {"_id": 0})
 
@@ -124,6 +115,13 @@ def _is_room_admin(room: dict, a: dict) -> bool:
     if room["kind"] == "channel":
         return a["employee_id"] in (room.get("posters") or []) or hr_admin(a)
     return False
+
+
+def _is_lead(room: dict, a: dict) -> bool:
+    """pt.609 — who may use @all and pin: group admins, channel posters; in store / department groups managers, directors, management, HR and admins."""
+    if room["kind"] == "auto":
+        return hr_admin(a) or ROLE_RANK.get(str(a.get("role") or "").lower(), 0) >= ROLE_RANK["manager"]
+    return room["kind"] != "dm" and _is_room_admin(room, a)
 
 
 async def _may_create_group(a: dict) -> bool:
@@ -216,7 +214,7 @@ async def my_rooms(request: Request):
     rooms = [r async for r in db[ROOMS].find({"members": me, "archived": {"$ne": True}}, {"_id": 0}).sort("last_message_at", -1).limit(300)]
     reads = {r["room_id"]: r async for r in db[READS].find({"employee_id": me, "room_id": {"$in": [x["room_id"] for x in rooms]}}, {"_id": 0})}
     names = await _people({m for r in rooms if r["kind"] == "dm" for m in r["members"]})
-    tagged = {d["_id"]: d["at"] async for d in db[MSGS].aggregate([{"$match": {"room_id": {"$in": [x["room_id"] for x in rooms]}, "mentions.employee_id": me}},
+    tagged = {d["_id"]: d["at"] async for d in db[MSGS].aggregate([{"$match": {"room_id": {"$in": [x["room_id"] for x in rooms]}, "$or": [{"mentions.employee_id": me}, {"mention_all": True, "sender_id": {"$ne": me}}]}},
                                                                     {"$group": {"_id": "$room_id", "at": {"$max": "$created_at"}}}])}
     out = []
     for r in rooms:
@@ -228,7 +226,7 @@ async def my_rooms(request: Request):
                     "last_message": r.get("last_message"), "last_message_at": r.get("last_message_at"), "muted": bool(rd.get("muted")),
                     "unread": await _unread(r["room_id"], me, rd.get("last_read_at")), "can_post": can_post(r, me),
                     "mentioned": tagged.get(r["room_id"], "") > (rd.get("last_read_at") or "")})
-    return {"rooms": out, "settings": await get_settings(), "can_create_group": await _may_create_group(a), "can_create_channel": hr_admin(a),
+    return {"rooms": out, "can_create_group": await _may_create_group(a), "can_create_channel": hr_admin(a),
             "can_admin": _is_sa(a), "can_review": me == "007"}
 
 
@@ -345,7 +343,6 @@ async def create_channel(body: ChannelIn, request: Request):
 async def room_detail(room_id: str, request: Request):
     a = _me(request)
     room, mode = await room_access(a, room_id)
-    s = await get_settings()
     names = await _people(room.get("members") or [])
     rd = await db[READS].find_one({"room_id": room_id, "employee_id": a["employee_id"]}, {"_id": 0}) or {}
     name, sub, other = _room_name(room, a["employee_id"], names)
@@ -353,8 +350,9 @@ async def room_detail(room_id: str, request: Request):
                for m in room.get("members") or []]
     return {"room_id": room_id, "kind": room["kind"], "name": name, "subtitle": sub, "other_id": other, "description": room.get("description") or "",
             "members": sorted(members, key=lambda x: (not x["admin"], x["name"])), "mode": mode, "muted": bool(rd.get("muted")),
-            "can_post": can_post(room, a["employee_id"]), "can_manage": _is_room_admin(room, a), "privacy": privacy_note(room, s["access"]),
-            "audience": room.get("audience"), "created_by": room.get("created_by")}
+            "can_post": can_post(room, a["employee_id"]), "can_manage": _is_room_admin(room, a),
+            "can_mention_all": mode == "member" and can_post(room, a["employee_id"]) and _is_lead(room, a), "can_pin": mode == "member" and _is_lead(room, a),
+            "pinned": room.get("pinned"), "audience": room.get("audience"), "created_by": room.get("created_by")}
 
 
 class RoomPatch(BaseModel):
@@ -459,7 +457,8 @@ async def messages(room_id: str, request: Request, before: str = "", after: str 
         await _mark_read(room_id, a["employee_id"])
     reads = [r async for r in db[READS].find({"room_id": room_id}, {"_id": 0, "employee_id": 1, "last_read_at": 1})]
     total = max(len(room.get("members") or []) - 1, 0)
-    return {"messages": [_view(m, a["employee_id"], reads, total) for m in rows], "mode": mode, "me": a["employee_id"], "has_more": len(rows) >= limit and not after}
+    return {"messages": [_view(m, a["employee_id"], reads, total) for m in rows], "mode": mode, "me": a["employee_id"], "has_more": len(rows) >= limit and not after,
+            "pinned": room.get("pinned")}
 
 
 class ShareIn(BaseModel):
@@ -476,6 +475,7 @@ class MessageIn(BaseModel):
     share: Optional[ShareIn] = None
     important: bool = False
     mention_ids: List[str] = Field(default_factory=list, max_length=50)
+    mention_all: bool = False
 
 
 def _preview(m: dict) -> str:
@@ -502,12 +502,14 @@ async def notify(room: dict, msg: dict, sender: dict) -> int:
     rid = room["room_id"]
     muted = {r["employee_id"] async for r in db[READS].find({"room_id": rid, "muted": True}, {"_id": 0, "employee_id": 1})}
     tagged = [m["employee_id"] for m in msg.get("mentions") or []]
+    if msg.get("mention_all"):   # pt.609 — @all rings everyone in the chat, muted or not
+        tagged = [m for m in room.get("members") or [] if m != sender["employee_id"]]
     ids = [m for m in room.get("members") or [] if m != sender["employee_id"] and m not in muted and m not in tagged]
     if not (ids or tagged):
         return 0
     first = (sender.get("name") or sender["employee_id"]).split(" ")[0].title()
     title = {"dm": sender.get("name") or first, "channel": f"📢 {room.get('name')}"}.get(room["kind"], f"{first} · {room.get('name')}")
-    called = f"{first} mentioned you in {room.get('name') or 'a chat'}"
+    called = f"{first} mentioned {'everyone' if msg.get('mention_all') else 'you'} in {room.get('name') or 'a chat'}"
     if msg.get("important"):
         title, called = "❗ Important · " + title, "❗ Important · " + called
     body = _preview(msg) or "New message"
@@ -556,7 +558,8 @@ async def send(room_id: str, body: MessageIn, request: Request):
     msg = {"message_id": str(uuid.uuid4()), "room_id": room_id, "sender_id": a["employee_id"], "sender_name": a.get("name") or a["employee_id"], "text": text,
            "reply_to": reply, "attachments": [{k: f.get(k) for k in ("file_id", "kind", "name", "mime", "size")} for f in files],
            "share": body.share.model_dump() if body.share else None, "important": bool(body.important),
-           "mentions": await _mentions(room, a["employee_id"], text, body.mention_ids), "created_at": now}
+           "mentions": await _mentions(room, a["employee_id"], text, body.mention_ids),
+           "mention_all": bool(body.mention_all and _is_lead(room, a) and re.search(r"(^|\s)@all\b", text, re.I)), "created_at": now}
     await db[MSGS].insert_one(dict(msg))
     await db[ROOMS].update_one({"room_id": room_id}, {"$set": {"last_message_at": now, "last_message": {"text": _preview(msg), "sender_name": msg["sender_name"], "at": now,
                                                                                                        "important": msg["important"]}}})
@@ -571,9 +574,38 @@ async def delete_message(message_id: str, request: Request):
     m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
     if not m or m.get("sender_id") != a["employee_id"]:
         raise HTTPException(status_code=403, detail="You can delete only your own messages")
-    await db[MSGS].update_one({"message_id": message_id}, {"$set": {"deleted": True, "text": "", "attachments": [], "share": None, "mentions": [], "deleted_at": _iso()}})
+    await db[MSGS].update_one({"message_id": message_id}, {"$set": {"deleted": True, "text": "", "attachments": [], "share": None, "mentions": [], "mention_all": False, "deleted_at": _iso()}})
+    await db[ROOMS].update_one({"room_id": m["room_id"], "pinned.message_id": message_id}, {"$set": {"pinned": None}})
     await db[FILES].update_many({"file_id": {"$in": [f["file_id"] for f in m.get("attachments") or []]}}, {"$set": {"deleted": True}})
     return {"ok": True}
+
+
+class PinIn(BaseModel):
+    pinned: bool = True
+
+
+_PIN_WHO = {"group": "Only the group admins can pin a message", "channel": "Only the channel's posters can pin a message",
+            "auto": "Only managers, directors, HR and admins can pin a message here", "dm": "Pinning is for groups and channels"}
+
+
+@router.post("/messages/{message_id}/pin")
+async def pin_message(message_id: str, body: PinIn, request: Request):
+    """pt.609 — one pinned message per chat, shown at the top to everyone in it (a new pin replaces the old one)."""
+    a = _me(request)
+    m = await db[MSGS].find_one({"message_id": message_id}, {"_id": 0})
+    if not m or m.get("system") or m.get("deleted"):
+        raise HTTPException(status_code=404, detail="Message not found")
+    room, mode = await room_access(a, m["room_id"])
+    if mode != "member" or not _is_lead(room, a):
+        raise HTTPException(status_code=403, detail=_PIN_WHO[room["kind"]])
+    if not body.pinned:
+        await db[ROOMS].update_one({"room_id": room["room_id"], "pinned.message_id": message_id}, {"$set": {"pinned": None}})
+        return {"ok": True, "pinned": None}
+    who = a.get("name") or a["employee_id"]
+    pin = {"message_id": message_id, "text": (m.get("text") or _preview(m))[:600], "sender_name": m.get("sender_name") or "", "by": a["employee_id"], "by_name": who, "at": _iso()}
+    await db[ROOMS].update_one({"room_id": room["room_id"]}, {"$set": {"pinned": pin}})
+    await _system(room["room_id"], f"{who} pinned a message")
+    return {"ok": True, "pinned": pin}
 
 
 @router.get("/messages/{message_id}/info")
@@ -634,7 +666,9 @@ async def get_file(file_id: str, request: Request):
 @router.get("/settings")
 async def read_settings(request: Request):
     a = _me(request)
-    return {"settings": await get_settings(), "creators": CREATORS, "access": ACCESS, "can_edit": _is_sa(a)}
+    if not _is_sa(a):   # pt.609 — the chat rules (who creates groups, who else can read) are shown to Super Admin / 007 only
+        raise HTTPException(status_code=403, detail="Only Super Admin / 007")
+    return {"settings": await get_settings(), "creators": CREATORS, "access": ACCESS, "can_edit": True}
 
 
 class SettingsIn(BaseModel):

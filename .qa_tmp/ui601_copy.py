@@ -30,7 +30,7 @@ async def main():
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.on("dialog", lambda d: (DIALOGS.append(d.message), print("DIALOG:", d.message[:600]), asyncio.ensure_future(d.accept())))
         await pg.goto(f"{BASE_URL}/api/portal", wait_until="domcontentloaded")
-        await pg.evaluate("([t,u]) => { localStorage.setItem('portal_token', t); localStorage.setItem('portal_user', u); }", [lr["access_token"], json.dumps(lr.get("user") or {})])
+        await pg.context.add_cookies([{"name": "nishka_portal_session", "value": lr["access_token"], "domain": pg.url.split("/")[2], "path": "/api", "httpOnly": True, "secure": True, "sameSite": "Strict"}]); await pg.evaluate("(u) => localStorage.setItem('portal_user', u)", json.dumps(lr.get("user") or {}))   # pt.609 — the portal session is an HttpOnly cookie
         await pg.goto(f"{BASE_URL}/api/portal", wait_until="domcontentloaded")
         await pg.wait_for_function("typeof navigate === 'function'", timeout=90000)
         await pg.wait_for_timeout(3000)

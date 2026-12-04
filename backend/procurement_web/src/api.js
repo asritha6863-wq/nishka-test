@@ -1,5 +1,5 @@
 // pt.274 — EMBED mode: the app runs inside the Nishka One portal shell (iframe,
-// same origin) and rides on the portal's own session (portal_token / portal_user).
+// same origin) and rides on the portal's own session (pt.609 — an HttpOnly cookie no script can read; portal_user = who is signed in).
 export const EMBED = (() => {
   try {
     if (new URLSearchParams(window.location.search).get('embed') === '1') return true;
@@ -8,17 +8,12 @@ export const EMBED = (() => {
 })();
 
 // pt.502 — ONE Nishka One sign-in: standalone or embedded, these screens use the portal's own session (same origin).
-const TOKEN_KEY = 'portal_token';
 const USER_KEY = 'portal_user';
 const ME_KEY = 'proc_me_cache';
-try {  // carry over a session signed in on the old standalone page
-  const oldTok = localStorage.getItem('nishka_proc_token');
-  if (oldTok && !localStorage.getItem(TOKEN_KEY)) {
-    localStorage.setItem(TOKEN_KEY, oldTok);
-    const oldUser = localStorage.getItem('nishka_proc_user');
-    if (oldUser) localStorage.setItem(USER_KEY, oldUser);
-  }
-  localStorage.removeItem('nishka_proc_token'); localStorage.removeItem('nishka_proc_user');
+export const SESSION_HEADERS = { 'X-Portal-Session': '1' };   // tells the server to use the portal's session cookie
+try {  // sign-ins kept the old way (readable by the page) are dropped
+  if (localStorage.getItem('portal_token')) localStorage.removeItem(USER_KEY);
+  ['portal_token', 'nishka_proc_token', 'nishka_proc_user'].forEach((k) => localStorage.removeItem(k));
 } catch { /* ignore */ }
 
 export const API_BASE = window.location.origin;
@@ -29,9 +24,7 @@ export function postToPortal(msg) {
 }
 
 export const tokenStore = {
-  get: () => localStorage.getItem(TOKEN_KEY),
-  set: (t) => localStorage.setItem(TOKEN_KEY, t),
-  clear: () => { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(USER_KEY); localStorage.removeItem(ME_KEY); },
+  clear: () => { localStorage.removeItem(USER_KEY); localStorage.removeItem(ME_KEY); },
   getUser: () => { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; } },
   setUser: (u) => localStorage.setItem(USER_KEY, JSON.stringify(u)),
 };
@@ -75,13 +68,9 @@ let onUnauthorized = () => {};
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 
 export async function api(path, { method = 'GET', body, raw = false, auth = true } = {}) {
-  const headers = {};
+  const headers = { ...SESSION_HEADERS };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const tok = tokenStore.get();
-  if (auth && tok) headers['Authorization'] = `Bearer ${tok}`;
-  const res = await fetch(`${API_BASE}${path}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
-  const fresh = res.headers.get('X-Refreshed-Token');
-  if (fresh) tokenStore.set(fresh);
+  const res = await fetch(`${API_BASE}${path}`, { method, headers, credentials: 'same-origin', body: body !== undefined ? JSON.stringify(body) : undefined });
   if (res.status === 401 && auth) { onUnauthorized(); }
   if (raw) return res;
   const text = await res.text();
@@ -115,10 +104,7 @@ export async function openPdf(path) {
 export async function upload(path, file) {
   const fd = new FormData();
   fd.append('file', file, file.name);
-  const headers = {};
-  const tok = tokenStore.get();
-  if (tok) headers['Authorization'] = `Bearer ${tok}`;
-  const res = await fetch(`${API_BASE}${path}`, { method: 'POST', headers, body: fd });
+  const res = await fetch(`${API_BASE}${path}`, { method: 'POST', headers: SESSION_HEADERS, credentials: 'same-origin', body: fd });
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -132,10 +118,7 @@ export async function uploadForm(path, fields = {}, file = null) {
   const fd = new FormData();
   Object.entries(fields).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') fd.append(k, v); });
   if (file) fd.append('file', file, file.name);
-  const headers = {};
-  const tok = tokenStore.get();
-  if (tok) headers['Authorization'] = `Bearer ${tok}`;
-  const res = await fetch(`${API_BASE}${path}`, { method: 'POST', headers, body: fd });
+  const res = await fetch(`${API_BASE}${path}`, { method: 'POST', headers: SESSION_HEADERS, credentials: 'same-origin', body: fd });
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }

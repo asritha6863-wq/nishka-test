@@ -340,12 +340,12 @@ textarea:not([id*="email"]) {
 <script>
 const API = window.location.origin + '/api';
 
-// ── Session token (JWT) ────────────────────────────────────────────────────
-// The backend issues a signed token at login and requires it on every /api call
-// (Authorization: Bearer). One wrapper here covers all 40+ portal modules:
-//  • window.fetch → adds the header + stores server-refreshed tokens + handles 401
-//  • window.open / <a href> to /api/… (PDF/Excel downloads) → appends ?_tk=
-const _TOKEN_KEY = 'portal_token';
+// ── Session (pt.609) ───────────────────────────────────────────────────────
+// The sign-in lives in an HttpOnly cookie the server sets — no script on this page can read it,
+// and nothing about it is kept in page storage. One wrapper here covers all 40+ portal modules:
+//  • window.fetch → marks the call as the portal's (X-Portal-Session) so the server uses the cookie + handles 401
+//  • window.open / <a href> to /api/… (PDF/Excel downloads) → appends ?_tk= (5-minute, download-only)
+try { if (localStorage.getItem('portal_token')) { localStorage.removeItem('portal_token'); localStorage.removeItem('portal_user'); } } catch (e) {}   // a sign-in kept the old way is dropped → sign in once more
 const _SESSION_REASON_EXPIRED = 'expired';
 const _PORTAL_DEVICE_ID = (function () {
   try {
@@ -363,8 +363,9 @@ const _PORTAL_DEVICE_LABEL = (function () {
   } catch (e) { return 'Admin Portal'; }
 })();
 const _AUTH_CODES = ['auth_required', 'token_expired', 'token_invalid', 'session_revoked', 'account_inactive', 'password_change_required'];
-function getAuthToken() { try { return localStorage.getItem(_TOKEN_KEY) || ''; } catch (e) { return ''; } }
-function setAuthToken(t) { try { if (t) localStorage.setItem(_TOKEN_KEY, t); else localStorage.removeItem(_TOKEN_KEY); } catch (e) {} }
+let _sessionGen = 0;   // bumps on every sign-in / sign-out: the answer to an older session's request never signs the new one out
+function isSignedIn() { try { return !!localStorage.getItem('portal_user'); } catch (e) { return false; } }
+function _serverSignOut() { fetch(API + '/auth/logout', { method: 'POST' }).catch(function () {}); _sessionGen += 1; }   // revokes the session; the server removes the cookie
 function _isApiUrl(u) {
   if (!u) return false;
   const s = String(u);
@@ -376,7 +377,7 @@ let _dlToken = '';
 let _dlTokenAt = 0;
 let _dlTimer = null;
 function _refreshDownloadToken() {
-  if (!getAuthToken()) return Promise.resolve();
+  if (!isSignedIn()) return Promise.resolve();
   return fetch(API + '/auth/download-token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path_prefix: '/api/' }) })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (d) { if (d && d.download_token) { _dlToken = d.download_token; _dlTokenAt = Date.now(); } })
@@ -407,12 +408,12 @@ function _openWithFreshToken(u, args) {
   return win;
 }
 let _rawOpenRef = window.open.bind(window);
-document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && typeof getAuthToken === 'function' && getAuthToken() && _dlStale()) _refreshDownloadToken(); });
-window.addEventListener('focus', function () { if (typeof getAuthToken === 'function' && getAuthToken() && _dlStale()) _refreshDownloadToken(); });
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && isSignedIn() && _dlStale()) _refreshDownloadToken(); });
+window.addEventListener('focus', function () { if (isSignedIn() && _dlStale()) _refreshDownloadToken(); });
 function _sessionExpired(code) {
   if (typeof currentUser === 'undefined' || !currentUser) return;
   try { localStorage.setItem('portal_logout_reason', code === 'account_inactive' ? 'forced' : _SESSION_REASON_EXPIRED); } catch (e) {}
-  setAuthToken('');
+  _sessionGen += 1;
   _stopDownloadTokenLoop();
   localStorage.removeItem('portal_user');
   currentUser = null;
@@ -422,7 +423,7 @@ function _sessionExpired(code) {
 // impersonation attempts in the last 24h (admins/leadership only; 403 → no badge).
 function _loadSecurityNavBadge() {
   const item = document.querySelector('.nav-item[data-nav="security-log"]');
-  if (!item || !getAuthToken()) return;
+  if (!item || !isSignedIn()) return;
   fetch(API + '/security/blocked-attempts/summary').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
     const el = document.querySelector('.nav-item[data-nav="security-log"]');
     if (!el) return;
@@ -439,24 +440,24 @@ function _loadSecurityNavBadge() {
   }).catch(function () {});
 }
 // Cross-tab safety: if another tab signs in/out (different user), this tab's
-// in-memory user would no longer match the shared token → reload to follow it.
+// in-memory user would no longer match the shared session → reload to follow it.
 window.addEventListener('storage', function (e) {
-  if (e && (e.key === 'portal_user' || e.key === 'portal_token') && e.oldValue !== e.newValue) {
+  if (e && e.key === 'portal_user' && e.oldValue !== e.newValue) {
     setTimeout(function () { location.reload(); }, 150);
   }
 });
 (function installSessionWrappers() {
   const _rawFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
-    let url = '', sentTok = '';
+    let url = '';
+    const gen = _sessionGen;
     try {
       url = (typeof input === 'string') ? input : ((input && input.url) || '');
       if (_isApiUrl(url)) {
-        const t = getAuthToken();
         init = init ? Object.assign({}, init) : {};
         const h = new Headers(init.headers || ((typeof input !== 'string' && input && input.headers) || undefined));
-        if (t && !h.has('Authorization')) h.set('Authorization', 'Bearer ' + t);
-        sentTok = (h.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+        h.set('X-Portal-Session', '1');
+        init.credentials = 'same-origin';
         if (!h.has('X-Device-Label')) { h.set('X-Device-Label', _PORTAL_DEVICE_LABEL); h.set('X-Device-Platform', 'web'); }
         if (_PORTAL_DEVICE_ID && !h.has('X-Device-Id')) h.set('X-Device-Id', _PORTAL_DEVICE_ID);
         init.headers = h;
@@ -465,10 +466,8 @@ window.addEventListener('storage', function (e) {
     return _rawFetch(input, init).then(function (res) {
       try {
         if (_isApiUrl(url)) {
-          const nt = res.headers.get('X-Refreshed-Token');
-          if (nt && sentTok && sentTok === getAuthToken()) setAuthToken(nt);
           // a 401 for a request sent with an older session (logout → new login in this tab) must not log out the new user
-          if (res.status === 401 && sentTok && sentTok === getAuthToken()) {
+          if (res.status === 401 && gen === _sessionGen && isSignedIn()) {
             res.clone().json().then(function (d) { if (d && _AUTH_CODES.indexOf(d.code) >= 0) _sessionExpired(d.code); }).catch(function () {});
           }
         }
@@ -480,7 +479,7 @@ window.addEventListener('storage', function (e) {
   _rawOpenRef = _rawOpen;
   window.open = function (u) {
     const args = Array.prototype.slice.call(arguments, 1);
-    if (_isApiUrl(u) && !/[?&]_tk=/.test(String(u)) && _dlStale() && getAuthToken()) return _openWithFreshToken(u, args);   // pt.349
+    if (_isApiUrl(u) && !/[?&]_tk=/.test(String(u)) && _dlStale() && isSignedIn()) return _openWithFreshToken(u, args);   // pt.349
     return _rawOpen.apply(window, [authUrl(u)].concat(args));
   };
   document.addEventListener('click', function (e) {
@@ -488,7 +487,7 @@ window.addEventListener('storage', function (e) {
     if (!a) return;
     const href = a.getAttribute('href') || '';
     if (!_isApiUrl(href) || /[?&]_tk=/.test(href)) return;
-    if (_dlStale() && getAuthToken()) { e.preventDefault(); _openWithFreshToken(href, [a.getAttribute('target') || '_blank']); return; }   // pt.349
+    if (_dlStale() && isSignedIn()) { e.preventDefault(); _openWithFreshToken(href, [a.getAttribute('target') || '_blank']); return; }   // pt.349
     a.setAttribute('href', authUrl(href));
   }, true);
 })();
@@ -1343,11 +1342,7 @@ document.addEventListener('keydown', function(e) {
 });
 function checkAuth() {
   const user = localStorage.getItem('portal_user');
-  if (user && !getAuthToken()) {
-    // Pre-upgrade session without a server token → sign in again.
-    localStorage.removeItem('portal_user');
-    currentUser = null;
-  } else if (user) {
+  if (user) {
     currentUser = JSON.parse(user);
     _startDownloadTokenLoop();
     if (!canAccessPortal(currentUser)) {
@@ -1439,8 +1434,7 @@ function _markActivity() {
 }
 function _idleLogout() {
   try { localStorage.setItem(_LOGOUT_REASON_KEY, 'inactivity'); } catch (e) {}
-  fetch(API + '/auth/logout', { method: 'POST' }).catch(function () {});
-  setAuthToken('');
+  _serverSignOut();
   _stopDownloadTokenLoop();
   localStorage.removeItem('portal_user');
   currentUser = null;
@@ -1622,19 +1616,18 @@ function _portalEsc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c
 // Shared tail of a successful password (QA) or password + code sign-in
 function _portalAfterAuth(data) {
   if (!canAccessPortal(data.user)) {
-    setAuthToken('');
+    _serverSignOut();
     _portalOtpHide();
     return _loginErr('Access Denied. Portal is only accessible to HR, COO, Chairman, Super Admin, IT, or users with Admin access.');
   }
   _portalOtpHide();
   if (data.must_change_password) {
     // pt.457 / pt.528 — default, reset or never-changed password: the server blocks everything but /password/change until a new one is set
-    setAuthToken(data.access_token || '');
     window._pendingPwUser = data.user;
     _portalForcedShow(true);
     return;
   }
-  _portalEnter(data.user, data.access_token);
+  _portalEnter(data.user);
 }
 function _portalPwForm(on) {
   document.querySelectorAll('#login-screen .form-group').forEach(function (g) { if (!document.getElementById('login-change-pw').contains(g)) g.style.display = on ? '' : 'none'; });
@@ -1691,9 +1684,9 @@ async function portalOtpResend() {
 }
 
 // pt.457 — common tail of a successful sign-in (also used after the forced password change)
-function _portalEnter(user, token) {
+function _portalEnter(user) {
   currentUser = user;
-  if (token) setAuthToken(token);
+  _sessionGen += 1;
   _startDownloadTokenLoop();
   localStorage.setItem('portal_user', JSON.stringify(user));
   try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
@@ -1711,7 +1704,7 @@ function _portalForcedShow(on) {
   if (on) { document.getElementById('login-new-pwd').value = ''; document.getElementById('login-new-pwd2').value = ''; setTimeout(function () { document.getElementById('login-new-pwd').focus(); }, 50); }
 }
 function portalForcedCancel() {
-  setAuthToken('');
+  _serverSignOut();
   window._pendingPwUser = null;
   _portalForcedShow(false);
   document.getElementById('login-pwd').value = '';
@@ -1738,7 +1731,7 @@ async function portalForcedChange() {
     window._pendingPwUser = null;
     _portalForcedShow(false);
     btn.disabled = false; btn.textContent = 'Set new password';
-    _portalEnter(user, d.access_token || getAuthToken());
+    _portalEnter(user);
   } catch (e) { fail('Connection error: ' + e.message); }
 }
 
@@ -1793,8 +1786,7 @@ function togglePortalPw() {  // pt.344 — show / hide the password on the login
 
 function logout() {
   try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
-  if (getAuthToken()) fetch(API + '/auth/logout', { method: 'POST' }).catch(function () {});
-  setAuthToken('');
+  _serverSignOut();
   _stopDownloadTokenLoop();
   localStorage.removeItem('portal_user');
   currentUser = null;
@@ -1811,7 +1803,7 @@ function toggleMenu(id) {
 // ==================== pt.274 — PROCUREMENT (ERP) inside the portal shell ====================
 // The React procurement app (/api/procurement-portal) is embedded as an iframe under
 // the portal's own sidebar/topbar and rides on the portal session (same origin →
-// it reads portal_token directly). One module key ('procurement') gates the whole
+// its calls carry the same session cookie). One module key ('procurement') gates the whole
 // group; the sections below are routes inside the app, not separate modules.
 const PROC_SECTIONS = [
   {route: '/', label: 'Dashboard'},
@@ -1936,7 +1928,7 @@ function _travelLoadSidebarMeta() {   // pt.601 — Travel → Settings only for
   }).catch(function () {});
 }
 function _procLoadSidebarMeta() {
-  if (!document.getElementById('menu-procurement') || !getAuthToken()) return;
+  if (!document.getElementById('menu-procurement') || !isSignedIn()) return;
   fetch(API + '/procurement/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
     const caps = (me && me.caps) || {};
     if (me && Array.isArray(me.pages)) {   // pt.564 — the server decides: job defaults or the person's own ticked list

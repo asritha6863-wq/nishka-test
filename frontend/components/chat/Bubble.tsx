@@ -68,7 +68,7 @@ export function Bubble({ m, mine, me, showName, channel, onLongPress }: { m: Msg
                 <Ionicons name="chevron-forward" size={16} color={mine ? '#fff' : Colors.textSecondary} />
               </TouchableOpacity>
             )}
-            {!!m.text && <MentionText text={m.text} mentions={m.mentions} me={me} mine={mine} style={[s.text, { color: tc }]} />}
+            {!!m.text && <MentionText text={m.text} mentions={m.mentions} all={m.mention_all} me={me} mine={mine} style={[s.text, { color: tc }]} />}
           </>
         )}
         <View style={s.meta}>

@@ -14,9 +14,9 @@ import { MentionList, useMentions } from './Mentions';
 const DOC_TYPES = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel', 'text/plain', 'text/csv'];
 
-interface Props { roomId: string; replyTo: Msg | null; onClearReply: () => void; onSent: (m: Msg) => void; onError: (e: string) => void; members?: Person[] }
+interface Props { roomId: string; replyTo: Msg | null; onClearReply: () => void; onSent: (m: Msg) => void; onError: (e: string) => void; members?: Person[]; canAll?: boolean }
 
-export function Composer({ roomId, replyTo, onClearReply, onSent, onError, members }: Props) {
+export function Composer({ roomId, replyTo, onClearReply, onSent, onError, members, canAll }: Props) {
   const [text, setText] = useState('');
   const [important, setImportant] = useState(false);
   const [busy, setBusy] = useState('');
@@ -26,11 +26,11 @@ export function Composer({ roomId, replyTo, onClearReply, onSent, onError, membe
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const timer = useRef<any>(null);
   useEffect(() => () => clearInterval(timer.current), []);
-  const mention = useMentions(text, setText, members || []);
+  const mention = useMentions(text, setText, members || [], canAll);
 
   const post = async (extra: { file_ids?: string[]; share?: Share }, withText = true) => {
     const r = await api.post(`/chat/rooms/${roomId}/messages`, { text: withText ? text.trim() : '', reply_to: replyTo?.message_id || null, important,
-      mention_ids: withText ? mention.ids() : [], ...extra });
+      mention_ids: withText ? mention.ids() : [], mention_all: withText && mention.all(), ...extra });
     onSent(r.data.message);
     if (withText) { setText(''); mention.clear(); }
     setImportant(false); onClearReply();

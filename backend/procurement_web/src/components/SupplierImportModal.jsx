@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Upload, FileSpreadsheet, Download, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { uploadForm, API_BASE, tokenStore } from '../api';
+import { uploadForm, API_BASE, SESSION_HEADERS } from '../api';
 import { Modal, Notice, useToast } from '../ui';
 import { useAuth } from '../auth';
 
@@ -29,7 +29,7 @@ export function SupplierImportModal({ open, onClose, onDone }) {
     finally { setBusy(false); }
   };
   const template = async () => {
-    const res = await fetch(`${API_BASE}/api/procurement/suppliers/import-template.xlsx`, { headers: { Authorization: `Bearer ${tokenStore.get()}` } });
+    const res = await fetch(`${API_BASE}/api/procurement/suppliers/import-template.xlsx`, { headers: SESSION_HEADERS, credentials: 'same-origin' });
     if (!res.ok) { toast('Could not download the template', 'error'); return; }
     const blob = await res.blob();
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'supplier-import-template.xlsx'; a.click(); URL.revokeObjectURL(a.href);

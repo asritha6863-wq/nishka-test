@@ -25,6 +25,7 @@ from fastapi import Request, HTTPException
 from fastapi.responses import JSONResponse
 
 from database import db
+from helpers import portal_cookie
 from helpers.org import ROLE_RANK
 from helpers.permissions import is_full_access, verify_permission
 
@@ -448,6 +449,10 @@ def _extract_token(request: Request) -> tuple:
         q = request.query_params.get("_tk")
         if q:
             return q, True
+    tok = portal_cookie.read(request)   # pt.609 — admin portal: the HttpOnly session cookie (same-origin calls only)
+    if tok:
+        request.state.portal_cookie = True
+        return tok, False
     return None, False
 
 
@@ -543,6 +548,10 @@ async def _log_security_event(actor: dict, request: Request, reason: str, claime
 
 
 async def session_auth_middleware(request: Request, call_next):
+    return await portal_cookie.after(request, await _session_gate(request, call_next), int(ACCESS_HOURS * 3600))
+
+
+async def _session_gate(request: Request, call_next):
     path = request.url.path or ""
     method = request.method.upper()
     if method == "OPTIONS" or not path.startswith("/api/") or is_public(method, path):
@@ -608,7 +617,10 @@ async def session_auth_middleware(request: Request, call_next):
         return response
     if time.time() - int(claims.get("iat") or 0) > REFRESH_AFTER_SECONDS:
         fresh = create_access_token(eid, user.get("session_epoch", 0), claims.get("sid"))
-        response.headers[REFRESH_HEADER] = fresh
+        if getattr(request.state, "portal_cookie", False):
+            portal_cookie.set_cookie(response, fresh, request, int(ACCESS_HOURS * 3600))   # the page never sees the token
+        else:
+            response.headers[REFRESH_HEADER] = fresh
         await _touch_session(claims.get("sid", ""), int(time.time() + ACCESS_HOURS * 3600))
     else:
         await _touch_session(claims.get("sid", ""))

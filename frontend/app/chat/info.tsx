@@ -1,4 +1,4 @@
-/** pt.606 — chat info: members, who can read it, mute, leave, and (group admins / channel posters) rename and add / remove people. */
+/** pt.606 — chat info: members, mute, leave, and (group admins / channel posters) rename and add / remove people. */
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, TextInput, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,7 +10,7 @@ import { api } from '../../services/api';
 import { Person, initials } from '../../services/chat';
 import { confirmDialog } from '../../utils/dialog';
 
-interface Detail { room_id: string; kind: string; name: string; subtitle: string; description: string; privacy: string; muted: boolean; can_manage: boolean; mode: string;
+interface Detail { room_id: string; kind: string; name: string; subtitle: string; description: string; muted: boolean; can_manage: boolean; mode: string;
   members: { employee_id: string; name: string; admin: boolean }[] }
 
 export default function ChatInfo() {
@@ -48,7 +48,6 @@ export default function ChatInfo() {
         <View style={s.card}>
           <Text style={s.kind}>{({ dm: 'One-to-one chat', group: 'Group', auto: 'Automatic group — follows the staff records', channel: 'Announcement channel' } as any)[d.kind]}</Text>
           {!!d.description && <Text style={s.desc}>{d.description}</Text>}
-          <Text style={s.privacy} testID="chat-info-privacy"><Ionicons name="lock-closed-outline" size={12} /> {d.privacy}</Text>
         </View>
         {manage && (
           <View style={s.card}>
@@ -99,7 +98,6 @@ const s = StyleSheet.create({
   card: { backgroundColor: '#fff', borderRadius: 14, padding: 12, gap: 8 },
   kind: { fontSize: 13, fontWeight: '800', color: Colors.primary },
   desc: { fontSize: 13.5, color: Colors.textPrimary },
-  privacy: { fontSize: 12, color: '#92400E', backgroundColor: '#FFFBEB', borderRadius: 8, padding: 8 },
   label: { fontSize: 13.5, fontWeight: '800', color: Colors.textPrimary },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   input: { borderWidth: 1, borderColor: Colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, color: Colors.textPrimary },

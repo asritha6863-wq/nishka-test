@@ -30,7 +30,7 @@ async def main():
         trans_posts = []
         pg.on("request", lambda r: trans_posts.append(r.url) if "/tutorials/admin/translate" in r.url else None)
         await pg.goto(f"{BASE_URL}/api/portal", wait_until="domcontentloaded")
-        await pg.evaluate("([t,u]) => { localStorage.setItem('portal_token', t); localStorage.setItem('portal_user', u); }", [lr["access_token"], json.dumps(lr.get("user") or {})])
+        await pg.context.add_cookies([{"name": "nishka_portal_session", "value": lr["access_token"], "domain": pg.url.split("/")[2], "path": "/api", "httpOnly": True, "secure": True, "sameSite": "Strict"}]); await pg.evaluate("(u) => localStorage.setItem('portal_user', u)", json.dumps(lr.get("user") or {}))   # pt.609 — the portal session is an HttpOnly cookie
         await pg.goto(f"{BASE_URL}/api/portal", wait_until="domcontentloaded")
         await pg.wait_for_selector('[data-testid="nav-tutorials"]', timeout=90000)
         nav = await pg.locator('[data-testid="nav-tutorials"]').inner_text()

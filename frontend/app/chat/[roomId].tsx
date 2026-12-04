@@ -10,9 +10,10 @@ import { api, refreshDownloadToken } from '../../services/api';
 import { Msg, Person, KIND_ICON, initials, dayLabel } from '../../services/chat';
 import { Bubble } from '../../components/chat/Bubble';
 import { Composer } from '../../components/chat/Composer';
+import { PinnedBar, Pin } from '../../components/chat/PinnedBar';
 import { confirmDialog } from '../../utils/dialog';
 
-interface Room { room_id: string; kind: 'dm' | 'group' | 'auto' | 'channel'; name: string; subtitle: string; mode: string; can_post: boolean; privacy: string; members: Person[] }
+interface Room { room_id: string; kind: 'dm' | 'group' | 'auto' | 'channel'; name: string; subtitle: string; mode: string; can_post: boolean; members: Person[]; can_mention_all?: boolean; can_pin?: boolean }
 
 const merge = (a: Msg[], b: Msg[]) => {
   const m = new Map(a.map((x) => [x.message_id, x]));
@@ -30,12 +31,13 @@ export default function ChatRoom() {
   const [reply, setReply] = useState<Msg | null>(null);
   const [act, setAct] = useState<Msg | null>(null);
   const [info, setInfo] = useState<{ read: any[]; not_read: any[] } | null>(null);
+  const [pinned, setPinned] = useState<Pin | null>(null);
   const loadingOlder = useRef(false);
 
   const latest = useCallback(async () => {
     try {
       const r = (await api.get(`/chat/rooms/${roomId}/messages`, { params: { limit: 40 } })).data;
-      setMe(r.me); setMsgs((p) => merge(p, r.messages)); setMore((m) => m || r.has_more); setErr('');
+      setMe(r.me); setMsgs((p) => merge(p, r.messages)); setMore((m) => m || r.has_more); setPinned(r.pinned || null); setErr('');
     } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load messages'); }
   }, [roomId]);
   useEffect(() => {
@@ -59,6 +61,11 @@ export default function ChatRoom() {
     if (!(await confirmDialog('Delete this message?', 'Everyone in the chat will see "This message was deleted".', 'Delete'))) return;
     try { await api.post(`/chat/messages/${m.message_id}/delete`); latest(); } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not delete'); }
   };
+  const pin = async (id: string | undefined, on: boolean) => {
+    setAct(null);
+    if (!id) return;
+    try { setPinned((await api.post(`/chat/messages/${id}/pin`, { pinned: on })).data.pinned); latest(); } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not pin the message'); }
+  };
   const showInfo = async (m: Msg) => {
     setAct(null);
     try { setInfo((await api.get(`/chat/messages/${m.message_id}/info`)).data); } catch { setErr('Could not load who read it'); }
@@ -81,10 +88,11 @@ export default function ChatRoom() {
       {room && room.mode !== 'member' && (
         <Text style={s.banner} testID="chat-room-mode-banner">{room.mode === 'review' ? 'You are reviewing this chat — this is logged and the members were told.' : 'Reading as Super Admin / 007 — you are not a member.'}</Text>
       )}
+      {pinned && <PinnedBar pin={pinned} canUnpin={!!room?.can_pin} onUnpin={() => pin(pinned.message_id, false)} />}
       {!!err && <Text style={s.err} testID="chat-room-error">{err}</Text>}
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
         <FlatList inverted data={data} keyExtractor={(m) => m.message_id} onEndReached={older} onEndReachedThreshold={0.3} contentContainerStyle={{ paddingVertical: 8 }}
-          ListFooterComponent={<>{more ? <ActivityIndicator color={Colors.primary} style={{ margin: 10 }} /> : null}{room ? <Text style={s.privacy} testID="chat-privacy-note"><Ionicons name="lock-closed-outline" size={11} /> {room.privacy}</Text> : null}</>}
+          ListFooterComponent={more ? <ActivityIndicator color={Colors.primary} style={{ margin: 10 }} /> : undefined}
           renderItem={({ item, index }) => {
             const prev = data[index + 1];
             const day = dayLabel(item.created_at);
@@ -98,13 +106,14 @@ export default function ChatRoom() {
           }} />
         {room?.can_post ? (
           <Composer roomId={String(roomId)} replyTo={reply} onClearReply={() => setReply(null)} onSent={(m) => setMsgs((p) => merge(p, [m]))} onError={setErr}
-            members={room.kind === 'dm' ? [] : (room.members || []).filter((p) => p.employee_id !== me)} />
+            members={room.kind === 'dm' ? [] : (room.members || []).filter((p) => p.employee_id !== me)} canAll={!!room.can_mention_all} />
         ) : room ? <Text style={s.readOnly} testID="chat-read-only">{room.kind === 'channel' ? 'Only the channel’s posters can write here.' : 'You can read this chat but not write in it.'}</Text> : null}
       </KeyboardAvoidingView>
       <Modal visible={!!act} transparent animationType="fade" onRequestClose={() => setAct(null)}>
         <TouchableOpacity style={s.overlay} activeOpacity={1} onPress={() => setAct(null)}>
           <View style={s.sheet} testID="chat-msg-actions">
             {room?.can_post && !act?.deleted && <Item icon="arrow-undo-outline" label="Reply" onPress={() => { setReply(act); setAct(null); }} id="reply" />}
+            {room?.can_pin && !act?.deleted && <Item icon="pin-outline" label={pinned?.message_id === act?.message_id ? 'Unpin' : 'Pin to the top'} onPress={() => pin(act?.message_id, pinned?.message_id !== act?.message_id)} id="pin" />}
             {act?.sender_id === me && <Item icon="information-circle-outline" label="Message info" onPress={() => act && showInfo(act)} id="info" />}
             {act?.sender_id === me && !act?.deleted && <Item icon="trash-outline" label="Delete for everyone" danger onPress={() => act && remove(act)} id="delete" />}
           </View>
@@ -143,7 +152,6 @@ const s = StyleSheet.create({
   banner: { backgroundColor: '#FEF3C7', color: '#92400E', fontSize: 12, fontWeight: '700', padding: 8, textAlign: 'center' },
   err: { color: '#B91C1C', fontSize: 12.5, paddingHorizontal: 12, paddingTop: 6 },
   day: { alignSelf: 'center', fontSize: 11, fontWeight: '700', color: Colors.textSecondary, backgroundColor: '#fff', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 3, marginVertical: 8 },
-  privacy: { alignSelf: 'center', textAlign: 'center', fontSize: 11, color: '#92400E', backgroundColor: '#FFFBEB', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 6, margin: 12, maxWidth: 320 },
   readOnly: { textAlign: 'center', padding: 14, color: Colors.textSecondary, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: Colors.border },
   overlay: { flex: 1, backgroundColor: 'rgba(54,18,27,0.3)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 14, gap: 2, maxHeight: '70%' },

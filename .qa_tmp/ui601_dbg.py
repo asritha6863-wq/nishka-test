@@ -21,7 +21,7 @@ async def main():
             pg.on("console", lambda m: logs.append(m.text))
             pg.on("response", lambda r: logs.append(f"{r.status} {r.url}") if "/api/travel" in r.url else None)
             await pg.goto(f"{BASE_URL}/api/portal", wait_until="domcontentloaded")
-            await pg.evaluate("([t,u]) => { localStorage.setItem('portal_token', t); localStorage.setItem('portal_user', u); }", [tok, json.dumps(lr.get("user") or {})])
+            await pg.context.add_cookies([{"name": "nishka_portal_session", "value": tok, "domain": pg.url.split("/")[2], "path": "/api", "httpOnly": True, "secure": True, "sameSite": "Strict"}]); await pg.evaluate("(u) => localStorage.setItem('portal_user', u)", json.dumps(lr.get("user") or {}))   # pt.609 — the portal session is an HttpOnly cookie
             await pg.goto(f"{BASE_URL}/api/portal", wait_until="domcontentloaded")
             await pg.wait_for_timeout(15000)
             info = await pg.evaluate("() => { const n=document.querySelector('[data-testid=nav-travel]'); const s=document.getElementById('travel-sub-settings'); const m=document.getElementById('menu-travel'); return {nav: !!n, navVis: n? !!n.offsetParent:null, sub: s? s.style.display: 'none-el', menuCls: m? m.className: null, menuDisp: m? getComputedStyle(m).display:null}; }")
