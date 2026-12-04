@@ -1,3 +1,10 @@
+## pt.609 — 2026-12-04
+- Chat: removed every 'who can read this chat' line / key shown to staff; chat rules endpoint is Super Admin / 007 only.
+- Chat: `@all` for group admins, channel posters and (store / department groups) managers, HR, directors, management, admins — bell + phone push to every member, never WhatsApp.
+- Chat: one pinned message per chat at the top (pin / replace / unpin by the same people).
+- Admin portal + embedded Procurement / Travel screens: session moved from localStorage to an HttpOnly, Secure, SameSite=Strict cookie; mobile app Bearer sign-in unchanged.
+- Tests: t609 (71), ui609_portal_cookie (17), ui609_chat (19), independent (47); regressions t608, sec_review_dec2026, ui608, ui_sec_review_tasks all green.
+
 ## pt.608 — 2026-12-04
 - **Nishka Chat — @mentions**: type `@` in a group / channel, pick a member; they get their own "mentioned you" bell + phone alert (even if they muted the chat), an amber '@' in the chat list, and the name is highlighted in the message. Not in one-to-one chats; never WhatsApp.
 - **Nishka Chat — privacy**: colleagues appear by name + employee ID only (people search, member lists, chat header); search works by name or ID only.
