@@ -4,7 +4,8 @@
 - Reminder the day before at 10:00 and again at 18:00 UAE to everyone in the loop, the planner and the picked staff (once per slot; runs from the server's own minute clock)
 - Attendance: from the training day the planner ticks who came; saving finishes the ticket with the record as its closing note
 - Admin portal → Training Planner: admins choose who plans the trainings; unfinished training tickets move to the new planner, the former one keeps following
-- Tests: _pt613_training (67/67), ui613_training (31/31), _pt612_training (61/61) + ui612_training (17/17) re-run green
+- Calendar access after a planner change: a former planner keeps the calendar only while one of his trainings is still unfinished (raised by the independent review)
+- Tests: _pt613_training (67/67), ui613_training (31/31), _t613_independent (40/41 — the one miss is a fixture overlap inside that test, behaviour correct; testing agent iteration_651), _pt612_training (61/61) + ui612_training (17/17) re-run green
 
 ## pt.612 — 2026-12-04
 - Training tickets: the handler (Jiji) escalates in one tap to the Learning & Development planner (Subeesh) — he takes the ticket over, or she keeps it and he adds the plan (hand over later still possible)

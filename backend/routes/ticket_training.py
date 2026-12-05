@@ -104,14 +104,14 @@ async def planner_for(t: dict) -> Optional[dict]:
 
 
 async def can_calendar(actor: dict) -> bool:
-    """The training calendar: HR and admins, the planner, and anyone who planned a training before."""
+    """The training calendar: HR and admins, the planner, and a former planner while a training of his is still unfinished."""
     from routes.message_log import can_open as hr_admin
     me = str(actor.get("employee_id") or "")
     if not me:
         return False
     if hr_admin(actor) or me == ((await current_planner(await _qa(me))) or {}).get("employee_id"):
         return True
-    return bool(await db.tickets.find_one({"training.planner_id": me}, {"_id": 1}))
+    return bool(await db.tickets.find_one({"training.planner_id": me, "status": {"$in": list(OPEN)}}, {"_id": 1}))
 
 
 async def _hr_first() -> str:
