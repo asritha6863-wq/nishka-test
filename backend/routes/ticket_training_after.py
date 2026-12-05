@@ -89,6 +89,8 @@ async def give_feedback(ticket_id: str, body: FeedbackIn, request: Request):
     person = next((x for x in asked if x["employee_id"] == me), None)
     if not person:
         raise HTTPException(403, "Only the staff who attended this training can rate it")
+    if len((body.comment or "").strip()) > 500:
+        raise HTTPException(400, "Please keep the comment under 500 characters")
     if not _indexed:
         await db[FEEDBACK].create_index([("ticket_id", 1), ("employee_id", 1)], unique=True)
         _indexed = True

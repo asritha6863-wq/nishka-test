@@ -4,7 +4,8 @@
 - Training feedback: everyone who attended is asked for 1–5 stars and a comment; the planner, HR and admins see each answer with the name, the average and who has not answered
 - Attendance report: a month's trainings — who attended, who missed, where they were rebooked, ratings, count per employee — with Excel and PDF downloads
 - Rebook: the planner puts the staff who missed onto one of his trainings still to come, or opens a follow-up training for them, in one tap
-- Tests: _pt614_training (71/71), ui614_training, pt.612 / pt.613 suites re-run green
+- Tests: _pt614_training (71/71), ui614_training (46), independent _t614_independent (73/73, iteration_652), pt.612 / pt.613 suites re-run green
+- After the independent review: a feedback comment over 500 characters is refused with a clear message instead of being cut silently
 
 ## pt.613 — 2026-12-05
 - Training plan now carries the staff who attend (picked by the planner by name / employee ID); they get the plan, changes and the reminders
