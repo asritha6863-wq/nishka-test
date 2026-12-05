@@ -1,3 +1,11 @@
+## pt.614 — 2026-12-05
+- Employee Management: the last (second) name is optional — portal create / edit and the app's create forms; first name, date of birth and a mobile stay mandatory
+- Training plan: start and end time (or start + a length), place (stores offered) and trainer; the calendar and the plan form warn only when two sessions truly overlap — same time AND the same trainer or the same place
+- Training feedback: everyone who attended is asked for 1–5 stars and a comment; the planner, HR and admins see each answer with the name, the average and who has not answered
+- Attendance report: a month's trainings — who attended, who missed, where they were rebooked, ratings, count per employee — with Excel and PDF downloads
+- Rebook: the planner puts the staff who missed onto one of his trainings still to come, or opens a follow-up training for them, in one tap
+- Tests: _pt614_training (71/71), ui614_training, pt.612 / pt.613 suites re-run green
+
 ## pt.613 — 2026-12-05
 - Training plan now carries the staff who attend (picked by the planner by name / employee ID); they get the plan, changes and the reminders
 - Training calendar for the planner, HR and admins: every planned training by date, a day with more than one training marked as a clash (also warned in the plan form before saving), tickets still waiting for a plan, last 30 days

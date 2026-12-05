@@ -1,5 +1,7 @@
 // pt.613 — Training calendar: every planned training by date for the planner, HR and admins. A day with more than one training is
 // marked as a clash; tickets still waiting for a plan and the last 30 days (attendance to mark / done) are listed too.
+// pt.614 — time, place and trainer on every row; sessions clash only when their times overlap and they share the trainer or the place;
+// rating and staff left to rebook on finished trainings; a link to the monthly attendance report.
 import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,7 +12,8 @@ import { trainingDay } from '../../components/tickets/TrainingPanel';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 
-type Item = { ticket_id: string; title?: string; requester?: string; store?: string; planner_name: string; mine: boolean; note?: string; staff?: number; state?: string; attended?: number | null; invited?: number | null };
+type Item = { ticket_id: string; title?: string; requester?: string; store?: string; planner_name: string; mine: boolean; note?: string; staff?: number; state?: string; attended?: number | null; invited?: number | null;
+  time?: string; place?: string; trainer_name?: string; clash?: { ticket_id: string; why: string }[]; rating?: number | null; answers?: number; to_rebook?: number };
 type Day = { date: string; clash: boolean; items: Item[] };
 type Data = { today: string; days: Day[]; earlier: Day[]; waiting: Item[] };
 
@@ -36,10 +39,15 @@ export default function TrainingCalendarScreen() {
       <View style={{ flex: 1 }}>
         <Text style={s.itemTitle} numberOfLines={2}>{it.title}</Text>
         <Text style={s.meta} numberOfLines={1}>{it.requester}{it.store ? ` · ${it.store}` : ''} · {it.ticket_id}</Text>
+        {!!(it.time || it.place) && <Text style={s.when} testID={`training-cal-when-${it.ticket_id}`}>{[it.time, it.place].filter(Boolean).join(' · ')}</Text>}
         {!!it.note && <Text style={s.note} numberOfLines={2}>{it.note}</Text>}
         <View style={s.tags}>
           {extra}
+          {!!it.clash?.length && <Text style={[s.tag, s.alert]} testID={`training-cal-overlap-${it.ticket_id}`}>Overlaps — same {it.clash[0].why}</Text>}
           {!!it.staff && it.state !== 'done' && <Text style={s.tag}>{it.staff} staff</Text>}
+          {it.rating != null && <Text style={s.tag} testID={`training-cal-rating-${it.ticket_id}`}>★ {it.rating} ({it.answers})</Text>}
+          {!!it.to_rebook && <Text style={[s.tag, s.alert]} testID={`training-cal-missed-${it.ticket_id}`}>{it.to_rebook} to rebook</Text>}
+          {!!it.trainer_name && it.trainer_name !== it.planner_name && <Text style={s.tag}>Trainer: {it.trainer_name.split(' ')[0]}</Text>}
           {!it.mine && <Text style={s.tag}>Planner: {it.planner_name.split(' ')[0]}</Text>}
         </View>
       </View>
@@ -57,7 +65,7 @@ export default function TrainingCalendarScreen() {
         <Text style={s.dayTitle}>{trainingDay(d.date)}{d.date === data?.today ? ' · Today' : d.date === nextDay(data?.today || '') ? ' · Tomorrow' : ''}</Text>
         {d.clash && (
           <View style={s.clash} testID={`training-cal-clash-${d.date}`}>
-            <Ionicons name="warning-outline" size={13} color="#B45309" /><Text style={s.clashTxt}>{d.items.filter((i) => i.state === 'planned').length} trainings on this day</Text>
+            <Ionicons name="warning-outline" size={13} color="#B45309" /><Text style={s.clashTxt}>{d.items.filter((i) => i.clash?.length).length} sessions overlap</Text>
           </View>
         )}
       </View>
@@ -71,6 +79,9 @@ export default function TrainingCalendarScreen() {
       <View style={s.header}>
         <BackButton />
         <Text style={s.title}>Training calendar</Text>
+        <TouchableOpacity style={s.report} onPress={() => router.push('/tickets/training-report' as any)} testID="training-report-link">
+          <Ionicons name="bar-chart-outline" size={15} color={Colors.primary} /><Text style={s.reportTxt}>Attendance report</Text>
+        </TouchableOpacity>
       </View>
       <ScrollView contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />} testID="training-calendar">
         {!data && !error && <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />}
@@ -94,7 +105,11 @@ export default function TrainingCalendarScreen() {
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: Colors.background },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: Colors.border },
-  title: { fontSize: 18, fontWeight: '800', color: Colors.textPrimary },
+  title: { flex: 1, fontSize: 18, fontWeight: '800', color: Colors.textPrimary },
+  report: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: Colors.border, borderRadius: 999, paddingVertical: 6, paddingHorizontal: 10 },
+  reportTxt: { fontSize: 12, fontWeight: '800', color: Colors.primary },
+  when: { fontSize: 12.5, fontWeight: '800', color: '#92400E', marginTop: 3 },
+  alert: { color: '#B91C1C', backgroundColor: '#FEE2E2' },
   body: { padding: 16, paddingBottom: 40 },
   section: { fontSize: 12, fontWeight: '800', color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 14, marginBottom: 8 },
   day: { marginBottom: 12 },

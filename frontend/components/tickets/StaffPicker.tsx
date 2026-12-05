@@ -6,9 +6,9 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 export type Staff = { employee_id: string; name: string };
-interface Props { value: Staff[]; onChange: (v: Staff[]) => void; testID: string; chips?: boolean }
+interface Props { value: Staff[]; onChange: (v: Staff[]) => void; testID: string; chips?: boolean; placeholder?: string }
 
-export function StaffPicker({ value, onChange, testID, chips = true }: Props) {
+export function StaffPicker({ value, onChange, testID, chips = true, placeholder = 'Add staff — type a name or employee ID' }: Props) {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<Staff[]>([]);
   useEffect(() => {
@@ -36,7 +36,7 @@ export function StaffPicker({ value, onChange, testID, chips = true }: Props) {
       )}
       <View style={s.search}>
         <Ionicons name="search-outline" size={16} color={Colors.textSecondary} />
-        <TextInput value={q} onChangeText={setQ} style={s.input} placeholder="Add staff — type a name or employee ID" placeholderTextColor="#94A3B8" autoCapitalize="none" testID={`${testID}-search`} />
+        <TextInput value={q} onChangeText={setQ} style={s.input} placeholder={placeholder} placeholderTextColor="#94A3B8" autoCapitalize="none" testID={`${testID}-search`} />
       </View>
       {found.map((p) => (
         <TouchableOpacity key={p.employee_id} style={s.row} onPress={() => { onChange([...value, p]); setQ(''); }} testID={`${testID}-add-${p.employee_id}`}>

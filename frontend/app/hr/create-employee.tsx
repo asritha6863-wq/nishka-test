@@ -662,7 +662,6 @@ export default function CreateEmployeePage() {
     if (!formData.employee_id) return 'Employee ID is required';
     if (!formData.password) return 'Password is required';
     if (!formData.first_name) return 'First name is required';
-    if (!formData.last_name) return 'Last name is required';
     if (!formData.date_of_birth) return 'Date of birth is required';
     if (!formData.official_mobile && !formData.personal_mobile) return 'At least one mobile (Official or Personal) is required';
     if (formData.official_mobile && !validatePhoneNumber(formData.official_mobile, formData.official_mobile_country_code)) {
@@ -1059,7 +1058,7 @@ export default function CreateEmployeePage() {
         <View style={styles.col}>{renderInput('Middle Name', 'middle_name')}</View>
       </View>
       
-      {renderInput('Last Name', 'last_name', { required: true })}
+      {renderInput('Last Name', 'last_name')}
       {renderInput('Official Email', 'work_email', { keyboardType: 'email-address' })}
       {renderInput('Personal Email', 'personal_email', { keyboardType: 'email-address' })}
       

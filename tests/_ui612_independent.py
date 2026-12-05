@@ -149,6 +149,10 @@ async def main():
                 (UAE_TODAY + timedelta(days=2)).strftime("%d/%m/%Y"))
             await pg.locator(T("training-plan-text")).first.fill(
                 "QA-IND: product training at HO, 10:00–13:00")
+            await pg.locator(T("training-plan-time-start")).first.click()   # pt.614 — time and place are part of the plan
+            await pg.locator(T("training-plan-time-h-10")).first.click()
+            await pg.locator(T("training-plan-time-len-2")).first.click()
+            await pg.locator(T("training-plan-place")).first.fill("HO")
             await pg.locator(T("training-plan-save")).first.click()
             await pg.wait_for_timeout(4000)
             await check_in_viewport(pg, "training-plan", "training-plan (after save)")

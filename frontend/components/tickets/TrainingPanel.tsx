@@ -1,6 +1,7 @@
 /** pt.612 — Training tickets: the handler escalates to the Learning & Development planner (he takes the ticket over, or she keeps it and he
  *  adds the plan); the planner records the training date + a short plan; everyone in the loop sees it here.
- *  pt.613 — the staff who attend, the attendance record that finishes the ticket, and a link to the training calendar. */
+ *  pt.613 — the staff who attend, the attendance record that finishes the ticket, and a link to the training calendar.
+ *  pt.614 — time, place and trainer of the session · feedback from the staff who attended · rebooking the staff who missed. */
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TextInput, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -11,12 +12,17 @@ import Colors from '../../constants/Colors';
 import { Staff } from './StaffPicker';
 import { TrainingPlanForm, Plan } from './TrainingPlanForm';
 import { TrainingAttendance } from './TrainingAttendance';
+import { TrainingFeedback, Feedback } from './TrainingFeedback';
+import { TrainingRebook } from './TrainingRebook';
+import { time12 } from './TimeRange';
 
 type Mode = 'hand_over' | 'keep';
 type Person = { employee_id: string; name: string; department?: string; role?: string };
 type Attendance = { attended: Staff[]; absent: Staff[]; invited?: number; by_name?: string; at?: string };
-export type Training = { planner_id: string; planner_name: string; planner_department?: string; mode: Mode; note?: string; escalated_by_name?: string; loop?: Person[]; plan?: Plan | null; attendance?: Attendance | null };
-export type TrainingState = { planner?: Person | null; can_escalate: boolean; can_hand_over: boolean; can_plan: boolean; can_attend?: boolean; can_calendar?: boolean };
+type Rebooked = { employee_id: string; name: string; to?: string | null };
+export type Training = { planner_id: string; planner_name: string; planner_department?: string; mode: Mode; note?: string; escalated_by_name?: string; loop?: Person[]; plan?: Plan | null;
+  attendance?: Attendance | null; rebooked?: Rebooked[]; rebook_staff?: Staff[]; follow_up_of?: string };
+export type TrainingState = { planner?: Person | null; can_escalate: boolean; can_hand_over: boolean; can_plan: boolean; can_attend?: boolean; can_calendar?: boolean; can_rebook?: boolean; feedback?: Feedback | null };
 interface Props { ticketId: string; handlerName?: string; training?: Training | null; state?: TrainingState | null; onChanged: () => void }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -59,6 +65,9 @@ export function TrainingPanel({ ticketId, handlerName, training: tr, state: st, 
   );
   const att = tr?.attendance;
   const staff = tr?.plan?.staff || [];
+  const pl = tr?.plan;
+  const slot = pl ? [pl.start && pl.end ? `${time12(pl.start)} – ${time12(pl.end)}` : '', pl.place, pl.trainer ? `Trainer: ${short(pl.trainer.name)}` : ''].filter(Boolean).join(' · ') : '';
+  const toRebook = (att?.absent || []).filter((a) => !(tr?.rebooked || []).some((r) => r.employee_id === a.employee_id)).length;
 
   return (
     <>
@@ -85,18 +94,23 @@ export function TrainingPanel({ ticketId, handlerName, training: tr, state: st, 
           {tr.plan ? (
             <View style={s.plan} testID="training-plan">
               <Text style={s.date} testID="training-plan-date">{trainingDay(tr.plan.date)}</Text>
+              {!!slot && <Text style={s.slot} testID="training-plan-when">{slot}</Text>}
               <Text style={s.planTxt} testID="training-plan-note">{tr.plan.note}</Text>
               {staff.length > 0 && !att && <Text style={s.staff} testID="training-staff">Staff to attend ({staff.length}): {list(staff)}</Text>}
               <Text style={s.sub}>Updated {when(tr.plan.at)} by {short(tr.plan.by_name)}</Text>
             </View>
           ) : <Text style={s.waiting} testID="training-plan-waiting">Waiting for {name} to add the training date and plan</Text>}
+          {!tr.plan && !!tr.rebook_staff?.length && <Text style={s.staff} testID="training-follow-up-staff">For the staff who missed {tr.follow_up_of}: {list(tr.rebook_staff)}</Text>}
           {att && (
             <View style={s.att} testID="training-attendance">
               <Text style={s.attHead} testID="training-attended">Attended ({att.attended.length}{att.invited ? ` of ${att.invited} invited` : ''}): <Text style={s.attTxt}>{list(att.attended)}</Text></Text>
               {att.absent.length > 0 && <Text style={s.absent} testID="training-absent">Did not attend: <Text style={s.attTxt}>{list(att.absent)}</Text></Text>}
+              {!!tr.rebooked?.length && <Text style={s.rebooked} testID="training-rebooked">Rebooked: {tr.rebooked.map((r) => `${short(r.name)} → ${r.to || '…'}`).join(' · ')}</Text>}
               <Text style={s.sub}>Marked {when(att.at)} by {short(att.by_name)}</Text>
             </View>
           )}
+          {att && st?.can_rebook && toRebook > 0 && <TrainingRebook ticketId={ticketId} count={toRebook} onDone={onChanged} />}
+          {att && !!st?.feedback && <TrainingFeedback ticketId={ticketId} feedback={st.feedback} onSaved={onChanged} />}
           {!!tr.loop?.length && <Text style={s.loop} testID="training-loop">In the loop: {tr.loop.map((p) => `${short(p.name)} (${p.role})`).join(' · ')}</Text>}
           {form === '' && (st?.can_plan || st?.can_attend) && (
             <View style={s.actions}>
@@ -113,7 +127,7 @@ export function TrainingPanel({ ticketId, handlerName, training: tr, state: st, 
               )}
             </View>
           )}
-          {form === 'plan' && st?.can_plan && <TrainingPlanForm ticketId={ticketId} plan={tr.plan} onSaved={done} onCancel={() => setForm('')} />}
+          {form === 'plan' && st?.can_plan && <TrainingPlanForm ticketId={ticketId} plan={tr.plan} invite={tr.rebook_staff} onSaved={done} onCancel={() => setForm('')} />}
           {form === 'attendance' && st?.can_attend && <TrainingAttendance ticketId={ticketId} invited={staff} onSaved={done} onCancel={() => setForm('')} />}
           {st?.can_hand_over && tr.mode === 'keep' && (
             <TouchableOpacity disabled={busy} onPress={handOverLater} style={s.later} testID="training-handover-later">
@@ -155,6 +169,8 @@ const s = StyleSheet.create({
   note: { fontSize: 12.5, color: '#78350F', fontStyle: 'italic', marginTop: 4 },
   plan: { backgroundColor: '#fff', borderRadius: 10, padding: 10, marginTop: 8 },
   date: { fontSize: 16, fontWeight: '800', color: '#1E293B' },
+  slot: { fontSize: 13, fontWeight: '700', color: '#92400E', marginTop: 2, lineHeight: 18 },
+  rebooked: { fontSize: 12.5, fontWeight: '600', color: '#334155', lineHeight: 18, marginTop: 4 },
   planTxt: { fontSize: 13.5, color: '#334155', lineHeight: 19, marginTop: 3 },
   staff: { fontSize: 12.5, color: '#334155', lineHeight: 18, marginTop: 6 },
   att: { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 10, padding: 10, marginTop: 8 },

@@ -242,15 +242,15 @@ export default function CreateUser() {
   };
 
   const autoGenerateEmail = () => {
-    if (form.first_name && form.last_name) {
-      const email = `${form.first_name.toLowerCase().trim()}.${form.last_name.toLowerCase().trim()}@nishkajewellery.com`;
+    if (form.first_name) {
+      const email = `${[form.first_name, form.last_name].map((n) => n.toLowerCase().trim()).filter(Boolean).join('.')}@nishkajewellery.com`;
       updateForm('work_email', email);
     }
   };
 
   const handleCreate = async () => {
-    if (!form.employee_id || !form.first_name || !form.last_name) {
-      Alert.alert('Error', 'Fill required fields: Employee ID, First Name, Last Name');
+    if (!form.employee_id || !form.first_name) {
+      Alert.alert('Error', 'Fill required fields: Employee ID, First Name');
       return;
     }
     if (!form.date_of_birth) { Alert.alert('Error', 'Date of birth is required'); return; }
@@ -396,9 +396,9 @@ export default function CreateUser() {
       <FieldInput value={form.middle_name} onChangeText={(t: string) => updateForm('middle_name', t.replace(/[^A-Za-z\s.'-]/g, ''))}
         placeholder="Middle name (optional)" autoCapitalize="characters" />
 
-      <FieldLabel label="Last Name" required />
+      <FieldLabel label="Last Name" />
       <FieldInput value={form.last_name} onChangeText={(t: string) => updateForm('last_name', t.replace(/[^A-Za-z\s.'-]/g, ''))}
-        placeholder="Last name" autoCapitalize="characters" />
+        placeholder="Last name (leave empty if none)" autoCapitalize="characters" />
 
       <FieldLabel label="Work Email" required />
       <View style={styles.rowFlex}>

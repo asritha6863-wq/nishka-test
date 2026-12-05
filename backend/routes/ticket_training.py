@@ -3,7 +3,9 @@ planner (Subeesh). She chooses each time: he TAKES THE TICKET OVER (she keeps fo
 planned training date + a short plan; every step goes to everyone in the loop — the requester, the handler, the requester's store head /
 manager and the department's second level — and the ticket shows up in their My Tickets.
 pt.613 — the planner picks the staff who attend · a training calendar for the planner, HR and admins (same-day clashes) · a reminder to
-everyone the day before at 10:00 and 18:00 UAE · attendance ticks that finish the ticket · admins choose the planner (unfinished tickets move)."""
+everyone the day before at 10:00 and 18:00 UAE · attendance ticks that finish the ticket · admins choose the planner (unfinished tickets move).
+pt.614 — a plan also carries the place, start and end time and (when it is not the planner) the trainer; two sessions clash only when their
+times overlap AND they share the trainer or the place. Feedback, the attendance report and rebooking live in ticket_training_after.py."""
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -26,6 +28,7 @@ UAE = timedelta(hours=4)
 MODES = {"hand_over": "takes the ticket over", "keep": "adds the training plan"}
 SLOTS = (("am", 10), ("pm", 18))        # the day-before reminders, UAE clock
 MAX_STAFF = 60
+TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")   # 24-hour HH:MM, UAE clock
 _indexed = False
 
 
@@ -38,6 +41,10 @@ class PlanIn(BaseModel):
     date: str   # YYYY-MM-DD
     plan: str
     staff: List[str] = Field(default_factory=list, max_length=MAX_STAFF)   # employee IDs of the staff who attend
+    place: Optional[str] = ""     # where the session is held
+    start: Optional[str] = ""     # HH:MM — without times the training counts as the whole day
+    end: Optional[str] = ""
+    trainer: Optional[str] = ""   # employee ID of who holds the session (empty = the planner himself)
 
 
 class AttendanceIn(BaseModel):
@@ -54,6 +61,37 @@ def is_training(t: dict) -> bool:
 
 def _day(iso: str) -> str:
     return date.fromisoformat(iso).strftime("%a %d/%m/%Y")
+
+
+def _hm(t: str) -> str:
+    """'13:30' → '1:30 pm'."""
+    h = int(t[:2])
+    return f"{h % 12 or 12}:{t[3:]} {'am' if h < 12 else 'pm'}"
+
+
+def _time(pl: dict) -> str:
+    return f"{_hm(pl['start'])} – {_hm(pl['end'])}" if pl.get("start") and pl.get("end") else ""
+
+
+def _when(pl: dict) -> str:
+    """Day, time and place of a plan, as far as they are set."""
+    return _day(pl["date"]) + (f", {_time(pl)}" if _time(pl) else "") + (f" at {pl['place']}" if pl.get("place") else "")
+
+
+def trainer_of(tr: dict) -> dict:
+    """Who holds the session — the planner unless he named another trainer."""
+    return (tr.get("plan") or {}).get("trainer") or {"employee_id": tr["planner_id"], "name": tr["planner_name"]}
+
+
+def _slot(pl: dict, trainer_id: str) -> dict:
+    return {"start": pl.get("start") or "00:00", "end": pl.get("end") or "24:00", "place": re.sub(r"\s+", " ", (pl.get("place") or "").strip().casefold()), "trainer": trainer_id}
+
+
+def overlap(a: dict, b: dict) -> str:
+    """Why two sessions of the same day clash: their times overlap AND they share the trainer or the place ('' = no clash)."""
+    if not (a["start"] < b["end"] and b["start"] < a["end"]):
+        return ""
+    return " and ".join(w for w, hit in (("trainer", a["trainer"] == b["trainer"]), ("place", bool(a["place"]) and a["place"] == b["place"])) if hit)
 
 
 def _today() -> date:
@@ -173,7 +211,10 @@ async def training_state(t: dict, request: Request) -> dict:
     mine, pl = bool(tr) and tr["planner_id"] == me, tr.get("plan") or {}
     out = {"planner": planner, "can_escalate": False, "can_hand_over": False, "can_plan": mine and t.get("status") not in DONE and not _sealed(t),
            "can_attend": mine and bool(pl) and pl["date"] <= _today().isoformat() and t.get("status") in FINISHABLE,
-           "can_calendar": bool(tr) and await can_calendar(actor)}
+           "can_calendar": bool(tr) and await can_calendar(actor), "can_rebook": False, "feedback": None}
+    if tr.get("attendance"):
+        from routes import ticket_training_after as after
+        out.update({"can_rebook": await after.can_rebook(t, me), "feedback": await after.feedback_view(t, actor)})
     if not planner or t.get("status") not in OPEN or planner["employee_id"] in (me, str(t.get("assigned_to") or "")) or (tr and tr.get("mode") != "keep"):
         return out
     if not is_training(t) and (not t.get("assigned_to") or str(t["assigned_to"]) != await _hr_first()):
@@ -265,8 +306,8 @@ async def _planned_ticket(ticket_id: str, me: str, what: str) -> tuple:
 
 @router.post("/{ticket_id}/training/plan")
 async def save_plan(ticket_id: str, body: PlanIn, request: Request):
-    """The planner sets (or changes) the training date, a short plan and the staff who attend — on the ticket for everyone, an alert to the
-    whole loop and to the staff."""
+    """The planner sets (or changes) the training date, time, place, trainer, a short plan and the staff who attend — on the ticket for
+    everyone, an alert to the whole loop, the trainer and the staff."""
     actor = _actor(request)
     me = actor["employee_id"]
     t, tr = await _planned_ticket(ticket_id, me, "sets the training plan")
@@ -284,38 +325,57 @@ async def save_plan(ticket_id: str, body: PlanIn, request: Request):
     plan = (body.plan or "").strip()[:600]
     if len(plan) < 5:
         raise HTTPException(400, "Write a short plan — what the training covers, where and for whom")
-    staff = await _staff(body.staff, await _qa(str(t.get("created_by") or "")))
+    place = re.sub(r"\s+", " ", (body.place or "").strip())[:80]
+    start, end = (body.start or "").strip(), (body.end or "").strip()
+    if start or end:
+        if not (TIME.match(start) and TIME.match(end)):
+            raise HTTPException(400, "Give both the start and the end time of the training")
+        if end <= start:
+            raise HTTPException(400, "The training has to end after it starts")
+    qa = await _qa(str(t.get("created_by") or ""))
+    staff = await _staff(body.staff, qa)
+    other = (body.trainer or "").strip()
+    trainer = (await _staff([other], qa))[0] if other and other != me else None
     prev = tr.get("plan") or {}
     was, ids = [x["employee_id"] for x in prev.get("staff") or []], [x["employee_id"] for x in staff]
-    if prev.get("date") == d.isoformat() and prev.get("note") == plan and was == ids:
-        raise HTTPException(400, "This is already the plan — change the date, the text or the staff")
+    was_t, now_t = (prev.get("trainer") or {}).get("employee_id"), (trainer or {}).get("employee_id")
+    same_slot = all((prev.get(k) or "") == v for k, v in (("start", start), ("end", end), ("place", place)))
+    if prev.get("date") == d.isoformat() and prev.get("note") == plan and was == ids and same_slot and was_t == now_t:
+        raise HTTPException(400, "This is already the plan — change the date, the time, the place, the text or the staff")
     now, name = datetime.now(timezone.utc), tr["planner_name"]
-    entry = {"date": d.isoformat(), "note": plan, "staff": staff, "by": me, "by_name": name, "at": now.isoformat()}
+    entry = {"date": d.isoformat(), "start": start, "end": end, "place": place, "trainer": trainer, "note": plan, "staff": staff, "by": me, "by_name": name, "at": now.isoformat()}
     sets = {"training.plan": entry, "training.staff_ids": ids, "updated_at": now}
     idx = next((i for i, x in enumerate(t.get("looped_in") or []) if x.get("employee_id") == me), None)
     if idx is not None:   # escalated as 'keep': his plan is his answer in the looped-in list
-        sets.update({f"looped_in.{idx}.done_at": (t["looped_in"][idx].get("done_at") or now.isoformat()), f"looped_in.{idx}.done_note": f"Training on {_day(entry['date'])}: {plan[:200]}"})
+        sets.update({f"looped_in.{idx}.done_at": (t["looped_in"][idx].get("done_at") or now.isoformat()), f"looped_in.{idx}.done_note": f"Training on {_when(entry)}: {plan[:200]}"})
     await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": sets, "$push": {"training.history": {"$each": [entry], "$slice": -30}}})
     changed, moved = bool(prev), bool(prev) and prev["date"] != entry["date"]
-    text = (f"🎓 Training plan changed — now {_day(entry['date'])} (was {_day(prev['date'])}): {plan}" if moved
-            else f"🎓 Training plan updated — {_day(entry['date'])}: {plan}" if changed else f"🎓 Training planned for {_day(entry['date'])}: {plan}")
+    retold = moved or (changed and not same_slot) or prev.get("note") != plan   # day, time, place or text differ → the staff hear it again
+    text = (f"🎓 Training plan changed — now {_when(entry)} (was {_when(prev)}): {plan}" if moved
+            else f"🎓 Training plan updated — {_when(entry)}: {plan}" if changed else f"🎓 Training planned for {_when(entry)}: {plan}")
+    text += f" · Trainer: {trainer['name']}" if trainer else ""
     text += f" · {len(staff)} staff to attend" if staff else ""
     await db.ticket_comments.insert_one({"comment_id": f"CMT-{str(uuid.uuid4())[:8]}", "ticket_id": ticket_id, "comment": text, "comment_type": "update", "created_by": me, "created_by_name": name,
                                          "created_by_role": actor.get("role", ""), "is_internal": False, "attachments": [], "created_at": now})
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "training_plan", "old_value": prev.get("date"), "new_value": entry["date"], "performed_by": me,
                                          "performed_by_name": name, "details": text, "created_at": now})
     first, title = name.split(" ")[0].title(), f"🎓 Training {'plan changed' if changed else 'planned'} · {ticket_id}"
-    rows = await _tell(t, tr, {me}, title, f"Your training is {'now ' if changed else ''}planned for {_day(entry['date'])}. {first}: {plan[:300]}",
-                       f"{first} {'changed the plan' if changed else 'planned the training'} for {t.get('created_by_name') or 'the requester'} ({t.get('title')}): {_day(entry['date'])} — {plan[:300]}",
+    rows = await _tell(t, tr, {me}, title, f"Your training is {'now ' if changed else ''}planned for {_when(entry)}. {first}: {plan[:300]}",
+                       f"{first} {'changed the plan' if changed else 'planned the training'} for {t.get('created_by_name') or 'the requester'} ({t.get('title')}): {_when(entry)} — {plan[:300]}",
                        "ticket_training_plan", requester_whatsapp=True)
-    # the staff who attend (those in the loop were told above): new names are invited, the rest hear of a new date / text, removed names are told
+    # the staff who attend (those in the loop were told above): new names are invited, the rest hear of a new day / time / place / text, removed names are told
     loop = set(tr.get("loop_ids") or [])
     new = [i for i in ids if i not in was and i not in loop]
-    kept = [i for i in ids if i in was and i not in loop] if moved or prev.get("note") != plan else []
+    kept = [i for i in ids if i in was and i not in loop] if retold else []
     gone = [i for i in was if i not in ids and i not in loop]
-    rows += await _bell(t, new, f"🎓 You are on a training · {ticket_id}", f"You are expected at a training on {_day(entry['date'])}. {first}: {plan[:300]}", "ticket_training_invite")
-    rows += await _bell(t, kept, title, f"The training you attend is {'now ' if moved else ''}on {_day(entry['date'])}. {first}: {plan[:300]}", "ticket_training_invite")
+    rows += await _bell(t, new, f"🎓 You are on a training · {ticket_id}", f"You are expected at a training on {_when(entry)}. {first}: {plan[:300]}", "ticket_training_invite")
+    rows += await _bell(t, kept, title, f"The training you attend is {'now ' if moved else ''}on {_when(entry)}. {first}: {plan[:300]}", "ticket_training_invite")
     rows += await _bell(t, gone, f"🎓 Training list changed · {ticket_id}", f"You are no longer on the list for the training on {_day(prev['date'])}." if prev else "", "ticket_training_invite")
+    told = loop | set(ids)   # a trainer who is not the planner is told like the staff
+    if now_t and now_t not in told and (now_t != was_t or retold):
+        rows += await _bell(t, [now_t], f"🎓 You hold a training · {ticket_id}", f"You are the trainer for {t.get('title')} on {_when(entry)}. {first}: {plan[:300]}", "ticket_training_invite")
+    if was_t and was_t != now_t and was_t not in told:
+        rows += await _bell(t, [was_t], f"🎓 Training list changed · {ticket_id}", f"You are no longer the trainer for the training on {_day(prev['date'])}.", "ticket_training_invite")
     return {"success": True, "plan": entry, "notified": rows}
 
 
@@ -353,6 +413,8 @@ async def save_attendance(ticket_id: str, body: AttendanceIn, request: Request):
     rows = await _tell(t, tr, {me, str(t.get("created_by") or "")}, f"🎓 Training done · {ticket_id}", "",
                        f"{first} marked the attendance for {t.get('created_by_name') or 'the requester'}'s training ({t.get('title')}): {count}. The ticket is finished and waits for the requester to confirm.",
                        "ticket_training_done")
+    from routes.ticket_training_after import ask_feedback
+    rows += await ask_feedback(t, {**tr, "attendance": att})
     return {"success": True, "attendance": att, "message": res.get("message"), "notified": rows}
 
 
@@ -360,11 +422,12 @@ async def save_attendance(ticket_id: str, body: AttendanceIn, request: Request):
 async def _remind(t: dict) -> list:
     tr, tid, req = t["training"], t["ticket_id"], str(t.get("created_by") or "")
     pl = tr["plan"]
-    staff = [x["employee_id"] for x in pl.get("staff") or []]
-    title, when = f"⏰ Training tomorrow · {tid}", f"tomorrow, {_day(pl['date'])}. {pl['note'][:300]}"
+    staff, trainer = [x["employee_id"] for x in pl.get("staff") or []], (pl.get("trainer") or {}).get("employee_id")
+    title, when = f"⏰ Training tomorrow · {tid}", f"tomorrow, {_when(pl)}. {pl['note'][:300]}"
     rows = []
-    for eid in dict.fromkeys((tr.get("loop_ids") or []) + staff):
-        msg = (f"Reminder: your training is {when}" if eid == req else f"Reminder: you are expected at a training {when}" if eid in staff
+    for eid in dict.fromkeys((tr.get("loop_ids") or []) + staff + ([trainer] if trainer else [])):
+        msg = (f"Reminder: your training is {when}" if eid == req else f"Reminder: you hold a training {when}" if eid == trainer
+               else f"Reminder: you are expected at a training {when}" if eid in staff
                else f"Reminder: the training for {t.get('created_by_name') or 'the requester'} ({t.get('title')}) is {when}")
         rows.append(await _ping(eid, title, msg, f"{title} | {msg} | Open: {ticket_link(tid)}", "ticket_training_reminder", tid, whatsapp=eid == req))
     return rows
@@ -419,11 +482,13 @@ async def people(request: Request, q: str = ""):
 
 @router.get("/training/calendar")
 async def calendar(request: Request):
-    """Every planned training by date — days still to come (a day with more than one training is a clash), the last 30 days, and the
-    tickets still waiting for a plan. QA test tickets are only shown to QA accounts."""
+    """Every planned training by date — days still to come (sessions clash when their times overlap and they share the trainer or the
+    place), the last 30 days with attendance, rating and who is left to rebook, and the tickets still waiting for a plan. QA test tickets
+    are only shown to QA accounts."""
     actor = _actor(request)
     if not await can_calendar(actor):
         raise HTTPException(403, "The training calendar is for the training planner, HR and admins")
+    from routes import ticket_training_after as after
     me = actor["employee_id"]
     qa_ids = await db.users.distinct("employee_id", {"is_test_account": True})
     today = _today().isoformat()
@@ -443,12 +508,64 @@ async def calendar(request: Request):
             continue
         live = t["status"] in OPEN
         state = "done" if att and not live else "to_mark" if live and pl["date"] < today else "planned" if live else "closed"
+        who = trainer_of(tr)
         days.setdefault(pl["date"], []).append({**row, "note": pl["note"], "staff": len(pl.get("staff") or []), "state": state,
-                                                "attended": len(att["attended"]) if att else None, "invited": att.get("invited") if att else None})
-    out = [{"date": d, "items": sorted(items, key=lambda x: x["ticket_id"]), "clash": d >= today and sum(1 for x in items if x["state"] == "planned") > 1} for d, items in days.items()]
+                                                "attended": len(att["attended"]) if att else None, "invited": att.get("invited") if att else None,
+                                                "start": pl.get("start") or "", "end": pl.get("end") or "", "time": _time(pl), "place": pl.get("place") or "",
+                                                "trainer_id": who["employee_id"], "trainer_name": who["name"], "clash": [], "rating": None, "answers": 0,
+                                                "missed": len(att["absent"]) if att else 0, "to_rebook": len(after.pending(tr)) if att else 0, "_asked": after.asked_ids(tr) if att else []})
+    marks = {}
+    async for r in db[after.FEEDBACK].find({"ticket_id": {"$in": [x["ticket_id"] for items in days.values() for x in items if x["_asked"]]}}, {"_id": 0, "ticket_id": 1, "employee_id": 1, "stars": 1}):
+        marks.setdefault(r["ticket_id"], {})[r["employee_id"]] = r["stars"]
+    for d, items in days.items():
+        live = [x for x in items if x["state"] == "planned"] if d >= today else []
+        for i, a in enumerate(live):
+            for b in live[i + 1:]:
+                why = overlap(_slot(a, a["trainer_id"]), _slot(b, b["trainer_id"]))
+                if why:
+                    a["clash"].append({"ticket_id": b["ticket_id"], "why": why})
+                    b["clash"].append({"ticket_id": a["ticket_id"], "why": why})
+        for x in items:
+            asked = x.pop("_asked")
+            stars = [v for e, v in marks.get(x["ticket_id"], {}).items() if e in asked]
+            x.update({"rating": round(sum(stars) / len(stars), 1), "answers": len(stars)} if stars else {})
+    out = [{"date": d, "items": sorted(items, key=lambda x: (x["start"] or "00:00", x["ticket_id"])), "clash": any(x["clash"] for x in items)} for d, items in days.items()]
     return {"today": today, "days": sorted((d for d in out if d["date"] >= today), key=lambda d: d["date"]),
             "earlier": sorted((d for d in out if d["date"] < today), key=lambda d: d["date"], reverse=True),
             "waiting": sorted(waiting, key=lambda x: x.get("escalated_at") or "")}
+
+
+@router.get("/training/places")
+async def places(request: Request):
+    """Suggestions for the place of a training: the stores and the places used before."""
+    if not await can_calendar(_actor(request)):
+        raise HTTPException(403, "Only the training planner, HR and admins can open this")
+    names = sorted(str(n) for n in await db.branches.distinct("name", {"status": {"$ne": "inactive"}}) if n)
+    used = sorted(str(n) for n in await db.tickets.distinct("training.plan.place") if n)
+    return {"places": list({n.casefold(): n for n in used + names}.values())[:40]}
+
+
+@router.get("/training/clashes")
+async def clashes(request: Request, date: str, ticket_id: str = "", start: str = "", end: str = "", place: str = "", trainer: str = ""):
+    """Before the planner saves: the planned trainings of that day that truly overlap this one — same time AND the same trainer or place —
+    and how many others there are that day."""
+    actor = _actor(request)
+    if not await can_calendar(actor):
+        raise HTTPException(403, "Only the training planner, HR and admins can open this")
+    me = actor["employee_id"]
+    qa_ids = await db.users.distinct("employee_id", {"is_test_account": True})
+    timed = bool(TIME.match(start) and TIME.match(end))
+    mine = _slot({"start": start if timed else "", "end": end if timed else "", "place": place}, trainer.strip() or me)
+    q = {"training.plan.date": date.strip()[:10], "status": {"$in": list(OPEN)}, "ticket_id": {"$ne": ticket_id}, "created_by": {"$in" if me in qa_ids else "$nin": qa_ids}}
+    found, others = [], 0
+    async for t in db.tickets.find(q, {"_id": 0, "ticket_id": 1, "title": 1, "store_name": 1, "training": 1}).sort("training.plan.start", 1):
+        pl, who = t["training"]["plan"], trainer_of(t["training"])
+        why = overlap(mine, _slot(pl, who["employee_id"]))
+        if why:
+            found.append({"ticket_id": t["ticket_id"], "title": t.get("title"), "time": _time(pl) or "whole day", "place": pl.get("place") or "", "trainer_name": who["name"], "why": why})
+        else:
+            others += 1
+    return {"clashes": found, "others": others}
 
 
 # ── who plans the trainings (admin portal → Training Planner) ─────────

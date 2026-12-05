@@ -269,7 +269,7 @@ class EmployeeCreateFull(BaseModel):
     # === PERSONAL INFORMATION ===
     first_name: str
     middle_name: Optional[str] = None
-    last_name: str
+    last_name: Optional[str] = None   # pt.614 — some employees have a single name
     personal_email: Optional[str] = None
     work_email: Optional[str] = None
     mobile_number: Optional[str] = None
@@ -777,7 +777,7 @@ _MOBILE_KEYS = ("official_mobile", "personal_mobile", "mobile_number")
 
 
 def _required_profile_gaps(data: dict, existing: Optional[dict] = None) -> list:
-    """Mandatory profile fields: First/Last Name, Date of Birth, at least one mobile.
+    """Mandatory profile fields: First Name, Date of Birth, at least one mobile (pt.614 — the last name is optional).
     On create every field is checked; on update only the keys sent are checked
     (mobiles are merged with the stored record so blanking one of two is fine)."""
     partial = existing is not None
@@ -787,7 +787,7 @@ def _required_profile_gaps(data: dict, existing: Optional[dict] = None) -> list:
         return str(v).strip() if v is not None else ""
 
     gaps = []
-    for key, label in (("first_name", "First Name"), ("last_name", "Last Name"), ("date_of_birth", "Date of Birth")):
+    for key, label in (("first_name", "First Name"), ("date_of_birth", "Date of Birth")):
         if (not partial or key in data) and not _val(data, key):
             gaps.append(label)
     if not partial or any(k in data for k in _MOBILE_KEYS):
@@ -876,7 +876,8 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
     name_parts = [employee_data.first_name]
     if employee_data.middle_name:
         name_parts.append(employee_data.middle_name)
-    name_parts.append(employee_data.last_name)
+    if (employee_data.last_name or "").strip():
+        name_parts.append(employee_data.last_name)
     employee_dict["name"] = " ".join(name_parts)
     employee_dict["email"] = (employee_data.work_email or "").strip().lower() or None
     # Legacy `mobile_number` is kept only as a hidden fallback for notifications/OTP

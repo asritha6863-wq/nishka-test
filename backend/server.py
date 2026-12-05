@@ -312,6 +312,8 @@ from routes import ticket_handoff  # noqa: E402  pt.538 — loop in another depa
 app.include_router(ticket_handoff.router)
 from routes import ticket_training  # noqa: E402  pt.612 — training tickets: escalate to the L&D planner · training date + plan
 app.include_router(ticket_training.router)
+from routes import ticket_training_after  # noqa: E402  pt.614 — training feedback · monthly attendance report · rebook the staff who missed
+app.include_router(ticket_training_after.router)
 from routes import target_upload_log  # noqa: E402  pt.540 — target upload change log + restore
 app.include_router(target_upload_log.router)
 from routes import ticket_jobs  # pt.327 — digest Excel e-mail · daily plan · trend alerts · confirmation nudges
