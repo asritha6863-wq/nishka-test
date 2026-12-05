@@ -2098,7 +2098,13 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
     if ticket.get("payment_correction") and not (ticket["payment_correction"].get("corrected")):  # pt.329
         raise HTTPException(status_code=400, detail="Record the fix with “Corrected in JewelStep” on the payment-mode correction card — that closes the ticket")
     photos = fix_photos_for(ticket, before_photo, after_photo)
-    
+    return await finish_ticket(ticket, resolved_by, resolution_notes, root_cause, photos)
+
+
+async def finish_ticket(ticket: dict, resolved_by: str, resolution_notes: str, root_cause: str, photos: Optional[dict]) -> dict:
+    """The finishing itself — status, activity, the requester's confirm alerts. Also for closers that carry their own proof instead of
+    BEFORE / AFTER screenshots (pt.613 — a training's attendance record)."""
+    ticket_id = ticket["ticket_id"]
     engineer = await db.users.find_one({"employee_id": resolved_by}, {"_id": 0})
     now = datetime.now(timezone.utc)
     

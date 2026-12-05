@@ -1,39 +1,43 @@
 /** pt.612 — Training tickets: the handler escalates to the Learning & Development planner (he takes the ticket over, or she keeps it and he
- *  adds the plan); the planner records the training date + a short plan; everyone in the loop sees it here. */
+ *  adds the plan); the planner records the training date + a short plan; everyone in the loop sees it here.
+ *  pt.613 — the staff who attend, the attendance record that finishes the ticket, and a link to the training calendar. */
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Modal, TouchableOpacity, TextInput, ScrollView } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../services/api';
 import { showAlert as notify, confirmDialog } from '../../utils/dialog';
-import { DateInput } from '../DateInput';
 import Colors from '../../constants/Colors';
+import { Staff } from './StaffPicker';
+import { TrainingPlanForm, Plan } from './TrainingPlanForm';
+import { TrainingAttendance } from './TrainingAttendance';
 
 type Mode = 'hand_over' | 'keep';
 type Person = { employee_id: string; name: string; department?: string; role?: string };
-type Plan = { date: string; note: string; by_name?: string; at?: string };
-export type Training = { planner_id: string; planner_name: string; planner_department?: string; mode: Mode; note?: string; escalated_by_name?: string; loop?: Person[]; plan?: Plan | null };
-export type TrainingState = { planner?: Person | null; can_escalate: boolean; can_hand_over: boolean; can_plan: boolean };
+type Attendance = { attended: Staff[]; absent: Staff[]; invited?: number; by_name?: string; at?: string };
+export type Training = { planner_id: string; planner_name: string; planner_department?: string; mode: Mode; note?: string; escalated_by_name?: string; loop?: Person[]; plan?: Plan | null; attendance?: Attendance | null };
+export type TrainingState = { planner?: Person | null; can_escalate: boolean; can_hand_over: boolean; can_plan: boolean; can_attend?: boolean; can_calendar?: boolean };
 interface Props { ticketId: string; handlerName?: string; training?: Training | null; state?: TrainingState | null; onChanged: () => void }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const short = (n?: string) => (n || '').split(' ').slice(0, 2).join(' ');
 const first = (n?: string) => { const f = (n || '').split(' ')[0]; return f.charAt(0) + f.slice(1).toLowerCase(); };
+const list = (rows: Staff[]) => rows.map((p) => `${short(p.name)} #${p.employee_id}`).join(' · ');
 export const trainingDay = (iso: string) => { const [y, m, d] = iso.split('-'); return `${DAYS[new Date(`${iso}T12:00:00Z`).getUTCDay()]} ${d}/${m}/${y}`; };
 const when = (s?: string) => { const d = s ? new Date(s) : null; return d && !isNaN(d.getTime()) ? d.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' }) : ''; };
 
 export function TrainingPanel({ ticketId, handlerName, training: tr, state: st, onChanged }: Props) {
+  const router = useRouter();
   const [ask, setAsk] = useState(false);
   const [mode, setMode] = useState<Mode>('hand_over');
   const [note, setNote] = useState('');
-  const [edit, setEdit] = useState(false);
-  const [day, setDay] = useState('');
-  const [plan, setPlan] = useState('');
-  const [err, setErr] = useState('');
+  const [form, setForm] = useState<'' | 'plan' | 'attendance'>('');
   const [busy, setBusy] = useState(false);
-  const openAsk = () => { setMode(st?.can_hand_over ? 'hand_over' : 'keep'); setNote(''); setAsk(true); };
   if (!tr && !st?.can_escalate) return null;
   const who = tr ? { name: tr.planner_name, department: tr.planner_department } : st?.planner;
   const name = first(who?.name);
+  const openAsk = () => { setMode(st?.can_hand_over ? 'hand_over' : 'keep'); setNote(''); setAsk(true); };
+  const done = () => { setForm(''); onChanged(); };
 
   const escalate = async (m: Mode, text: string) => {
     setBusy(true);
@@ -47,20 +51,14 @@ export function TrainingPanel({ ticketId, handlerName, training: tr, state: st, 
   const handOverLater = async () => {
     if (await confirmDialog(`Hand the ticket over to ${name}?`, `${short(who?.name)} becomes the handler and finishes the ticket. You stay in the loop.`, 'Hand over')) escalate('hand_over', '');
   };
-  const openPlan = () => { setDay(tr?.plan?.date || ''); setPlan(tr?.plan?.note || ''); setErr(''); setEdit(true); };
-  const savePlan = async () => {
-    if (!day) return setErr('Enter the training date as DD/MM/YYYY');
-    if (plan.trim().length < 5) return setErr('Write a short plan — what the training covers, where and for whom');
-    setBusy(true); setErr('');
-    try { await api.post(`/tickets/${ticketId}/training/plan`, { date: day, plan: plan.trim() }); setEdit(false); onChanged(); }
-    catch (e: any) { setErr(e?.response?.data?.detail || 'Could not save the plan'); } finally { setBusy(false); }
-  };
   const Radio = ({ m, label, sub, disabled }: { m: Mode; label: string; sub: string; disabled?: boolean }) => (
     <TouchableOpacity disabled={disabled} onPress={() => setMode(m)} style={[s.mode, mode === m && s.modeOn, disabled && { opacity: 0.45 }]} testID={`training-mode-${m}`}>
       <Ionicons name={mode === m ? 'radio-button-on' : 'radio-button-off'} size={18} color={Colors.primary} />
       <View style={{ flex: 1 }}><Text style={s.modeLabel}>{label}</Text><Text style={s.sub}>{sub}</Text></View>
     </TouchableOpacity>
   );
+  const att = tr?.attendance;
+  const staff = tr?.plan?.staff || [];
 
   return (
     <>
@@ -72,7 +70,14 @@ export function TrainingPanel({ ticketId, handlerName, training: tr, state: st, 
         </TouchableOpacity>
       ) : (
         <View style={s.card} testID="training-card">
-          <View style={s.head}><Ionicons name="school" size={16} color="#92400E" /><Text style={s.title}>Training plan</Text></View>
+          <View style={s.head}>
+            <Ionicons name="school" size={16} color="#92400E" /><Text style={s.title}>Training plan</Text>
+            {st?.can_calendar && (
+              <TouchableOpacity onPress={() => router.push('/tickets/training-calendar' as any)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} testID="training-calendar-link">
+                <Text style={s.link}>All trainings</Text>
+              </TouchableOpacity>
+            )}
+          </View>
           <Text style={s.line} testID="training-with">
             With <Text style={s.bold}>{short(tr.planner_name)}</Text>{tr.planner_department ? ` (${tr.planner_department})` : ''} — {tr.mode === 'hand_over' ? `${name} handles the ticket` : `${short(handlerName) || 'the handler'} keeps the ticket`}
           </Text>
@@ -81,28 +86,35 @@ export function TrainingPanel({ ticketId, handlerName, training: tr, state: st, 
             <View style={s.plan} testID="training-plan">
               <Text style={s.date} testID="training-plan-date">{trainingDay(tr.plan.date)}</Text>
               <Text style={s.planTxt} testID="training-plan-note">{tr.plan.note}</Text>
+              {staff.length > 0 && !att && <Text style={s.staff} testID="training-staff">Staff to attend ({staff.length}): {list(staff)}</Text>}
               <Text style={s.sub}>Updated {when(tr.plan.at)} by {short(tr.plan.by_name)}</Text>
             </View>
           ) : <Text style={s.waiting} testID="training-plan-waiting">Waiting for {name} to add the training date and plan</Text>}
-          {!!tr.loop?.length && <Text style={s.loop} testID="training-loop">In the loop: {tr.loop.map((p) => `${short(p.name)} (${p.role})`).join(' · ')}</Text>}
-          {st?.can_plan && !edit && (
-            <TouchableOpacity style={s.btn} onPress={openPlan} testID="training-plan-open">
-              <Ionicons name="calendar-outline" size={16} color="#fff" /><Text style={s.btnTxt}>{tr.plan ? 'Change the plan' : 'Add the training date and plan'}</Text>
-            </TouchableOpacity>
-          )}
-          {st?.can_plan && edit && (
-            <View style={s.form} testID="training-plan-form">
-              <Text style={s.label}>Training date</Text>
-              <DateInput value={day} onChangeISO={setDay} style={s.input} placeholderTextColor="#94A3B8" testID="training-plan-date-input" />
-              <Text style={s.label}>Plan</Text>
-              <TextInput value={plan} onChangeText={setPlan} multiline maxLength={600} style={[s.input, s.text]} placeholder="What the training covers, where, who should attend" placeholderTextColor="#94A3B8" testID="training-plan-text" />
-              {!!err && <Text style={s.err} testID="training-plan-error">{err}</Text>}
-              <View style={s.row}>
-                <TouchableOpacity style={[s.btn, s.ghost, { flex: 0 }]} onPress={() => setEdit(false)} testID="training-plan-cancel"><Text style={[s.btnTxt, { color: '#475569' }]}>Cancel</Text></TouchableOpacity>
-                <TouchableOpacity style={[s.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={savePlan} testID="training-plan-save"><Text style={s.btnTxt}>{busy ? 'Saving…' : 'Save and tell everyone'}</Text></TouchableOpacity>
-              </View>
+          {att && (
+            <View style={s.att} testID="training-attendance">
+              <Text style={s.attHead} testID="training-attended">Attended ({att.attended.length}{att.invited ? ` of ${att.invited} invited` : ''}): <Text style={s.attTxt}>{list(att.attended)}</Text></Text>
+              {att.absent.length > 0 && <Text style={s.absent} testID="training-absent">Did not attend: <Text style={s.attTxt}>{list(att.absent)}</Text></Text>}
+              <Text style={s.sub}>Marked {when(att.at)} by {short(att.by_name)}</Text>
             </View>
           )}
+          {!!tr.loop?.length && <Text style={s.loop} testID="training-loop">In the loop: {tr.loop.map((p) => `${short(p.name)} (${p.role})`).join(' · ')}</Text>}
+          {form === '' && (st?.can_plan || st?.can_attend) && (
+            <View style={s.actions}>
+              {st?.can_attend && (
+                <TouchableOpacity style={[s.btn, { backgroundColor: '#047857' }]} onPress={() => setForm('attendance')} testID="training-attendance-open">
+                  <Ionicons name="checkbox-outline" size={16} color="#fff" /><Text style={s.btnTxt}>Mark attendance</Text>
+                </TouchableOpacity>
+              )}
+              {st?.can_plan && (
+                <TouchableOpacity style={[s.btn, st?.can_attend && s.ghost]} onPress={() => setForm('plan')} testID="training-plan-open">
+                  <Ionicons name="calendar-outline" size={16} color={st?.can_attend ? '#92400E' : '#fff'} />
+                  <Text style={[s.btnTxt, st?.can_attend && { color: '#92400E' }]}>{tr.plan ? 'Change the plan' : 'Add the training date and plan'}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+          {form === 'plan' && st?.can_plan && <TrainingPlanForm ticketId={ticketId} plan={tr.plan} onSaved={done} onCancel={() => setForm('')} />}
+          {form === 'attendance' && st?.can_attend && <TrainingAttendance ticketId={ticketId} invited={staff} onSaved={done} onCancel={() => setForm('')} />}
           {st?.can_hand_over && tr.mode === 'keep' && (
             <TouchableOpacity disabled={busy} onPress={handOverLater} style={s.later} testID="training-handover-later">
               <Ionicons name="swap-horizontal" size={15} color={Colors.primary} /><Text style={s.laterTxt}>Hand the ticket over to {name}</Text>
@@ -136,25 +148,27 @@ const s = StyleSheet.create({
   openTxt: { flex: 1, fontSize: 13, fontWeight: '800', color: '#92400E' },
   card: { backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FDE68A', borderRadius: 12, padding: 12, marginTop: 10 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
-  title: { fontSize: 12, fontWeight: '800', color: '#92400E', textTransform: 'uppercase', letterSpacing: 0.4 },
+  title: { flex: 1, fontSize: 12, fontWeight: '800', color: '#92400E', textTransform: 'uppercase', letterSpacing: 0.4 },
+  link: { fontSize: 12.5, fontWeight: '800', color: Colors.primary },
   line: { fontSize: 13, color: '#451A03', lineHeight: 18 },
   bold: { fontWeight: '800' },
   note: { fontSize: 12.5, color: '#78350F', fontStyle: 'italic', marginTop: 4 },
   plan: { backgroundColor: '#fff', borderRadius: 10, padding: 10, marginTop: 8 },
   date: { fontSize: 16, fontWeight: '800', color: '#1E293B' },
   planTxt: { fontSize: 13.5, color: '#334155', lineHeight: 19, marginTop: 3 },
+  staff: { fontSize: 12.5, color: '#334155', lineHeight: 18, marginTop: 6 },
+  att: { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 10, padding: 10, marginTop: 8 },
+  attHead: { fontSize: 12.5, fontWeight: '800', color: '#065F46', lineHeight: 18 },
+  absent: { fontSize: 12.5, fontWeight: '800', color: '#B45309', lineHeight: 18, marginTop: 4 },
+  attTxt: { fontWeight: '500', color: '#1E293B' },
   waiting: { fontSize: 12.5, fontWeight: '700', color: '#B45309', marginTop: 8 },
   loop: { fontSize: 11.5, color: '#78350F', lineHeight: 16, marginTop: 8 },
   sub: { fontSize: 11.5, color: '#64748B', marginTop: 2, lineHeight: 16 },
-  btn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#B45309', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 14, marginTop: 10 },
-  ghost: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#CBD5E1' },
+  actions: { gap: 8, marginTop: 10 },
+  btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#B45309', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 14 },
+  ghost: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#FCD34D' },
   btnTxt: { color: '#fff', fontWeight: '800', fontSize: 13 },
-  form: { marginTop: 6 },
-  row: { flexDirection: 'row', gap: 8 },
-  label: { fontSize: 11, fontWeight: '800', color: '#78350F', letterSpacing: 0.4, marginTop: 8, marginBottom: 4, textTransform: 'uppercase' },
   input: { borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#fff', borderRadius: 10, padding: 10, fontSize: 14, color: '#1E293B' },
-  text: { minHeight: 76, textAlignVertical: 'top' },
-  err: { fontSize: 12.5, fontWeight: '700', color: '#B91C1C', marginTop: 6 },
   later: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
   laterTxt: { fontSize: 12.5, fontWeight: '800', color: Colors.primary },
   backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)', justifyContent: 'flex-end' },

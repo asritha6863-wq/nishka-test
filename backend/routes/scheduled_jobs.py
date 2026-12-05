@@ -290,6 +290,11 @@ async def scheduler_loop() -> None:
             await team_chat.tick()
         except Exception as e:  # noqa: BLE001
             logger.error("[chat] tick failed: %s", e)
+        try:
+            from routes import ticket_training   # pt.613 — training reminders the day before (10:00 and 18:00 UAE)
+            await ticket_training.tick()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[training] tick failed: %s", e)
         await asyncio.sleep(60)
 
 
