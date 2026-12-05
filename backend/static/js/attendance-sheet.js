@@ -19,7 +19,7 @@ async function renderAttendanceSheet(container) {
       <input id="as-search" data-testid="as-search" placeholder="Search name, ID or Punch ID" value="${_asEsc(st.q)}" style="${inp};min-width:220px" oninput="window._as.q=this.value;asRender()">
       <select id="as-code" data-testid="as-code" style="${inp}" onchange="window._as.code=this.value;asRender()"><option value="">Any status</option></select>
       <select id="as-day" data-testid="as-day" style="${inp}" onchange="window._as.day=this.value;asRender()"><option value="">on any day</option></select>
-      ${(((currentUser && currentUser.held_actions) || {}).attendance_sheet || []).includes('export') ? `<button data-testid="as-export" onclick="asExport()" style="${inp};background:#166534;color:#fff;border-color:#166534;cursor:pointer">Download to Excel</button>` : ''}
+      ${(((currentUser && currentUser.held_actions) || {}).attendance_sheet || []).includes('export') ? `<button data-testid="as-export" data-dl-ok onclick="asExport()" style="${inp};background:#166534;color:#fff;border-color:#166534;cursor:pointer">Download to Excel</button>` : ''}
       <button data-testid="as-late-rules" onclick="asLateRules()" style="${inp};background:#fff;cursor:pointer">Late rules</button>
       <span id="as-lock-area"></span>
     </div>

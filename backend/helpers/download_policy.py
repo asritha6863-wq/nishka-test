@@ -6,7 +6,7 @@ import re
 from fastapi.responses import JSONResponse
 
 from database import db
-from helpers.permissions import can_download
+from helpers.permissions import can_download, download_modules
 
 _FILE_TYPES = ("application/pdf", "spreadsheetml", "ms-excel", "text/csv", "application/zip", "x-zip")
 _FILE_NAME = re.compile(r"filename\*?=[^;]*\.(pdf|xlsx|xlsm|xls|csv|zip)\b", re.I)
@@ -16,6 +16,8 @@ _PO_DOCS = re.compile(r"^/api/procurement/(purchase-orders/[^/]+/(pdf|print-prev
 _TRIP_PACK = re.compile(r"^/api/travel/requests/([^/]+)/trip-pack\.pdf$")
 _UPLOADED = re.compile(r"^/api/(assets/files/|branch-docs/[^/]+/[^/]+/file$|crm/attachments/|duty-roster/sick-notes/[^/]+/file$|"
                        r"procurement/files/|tickets/[^/]+/attachments/|travel/files/|portal-assets/|users/[^/]+/signature$)")
+
+_MODULE_FILES = {"attendance_sheet": re.compile(r"^/api/attendance-sheet/export$")}   # pt.615 — personal switch in the Permission Center
 
 MESSAGE = "Downloads are turned off for your role. You can still see everything on screen."
 
@@ -42,7 +44,7 @@ async def _own_trip(trip_id: str, eid: str) -> bool:
 
 async def allowed_for_locked(path: str, user: dict) -> bool:
     eid = str(user.get("employee_id") or "")
-    if _UPLOADED.match(path):
+    if _UPLOADED.match(path) or any(_MODULE_FILES[m].match(path) for m in download_modules(user)):
         return True
     m = _PAYSLIP.match(path)
     if m:

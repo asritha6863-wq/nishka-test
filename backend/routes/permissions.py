@@ -155,7 +155,7 @@ class UserRbacOverride(BaseModel):
 @router.get("/user-rbac/{employee_id}")
 async def get_user_rbac(employee_id: str):
     """Get per-user RBAC permission overrides (action-level: view, add, update, delete, etc.)"""
-    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "employee_id": 1, "role": 1, "name": 1, "is_admin": 1, "designation": 1, "branch_id": 1, "department": 1})
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "employee_id": 1, "role": 1, "name": 1, "is_admin": 1, "designation": 1, "branch_id": 1, "department": 1, "download_access": 1})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -178,6 +178,7 @@ async def get_user_rbac(employee_id: str):
             "effective_permissions": sa_perms,
             "override_permissions": {},
             "can_download": True,
+            "download": {"by_role": True, "access": "off"},
         }
 
     # Get role defaults: START with hardcoded defaults (+ pt.398 registry-derived defaults), then overlay admin-configured
@@ -223,13 +224,14 @@ async def get_user_rbac(employee_id: str):
     walk_ins_ho_disabled = walkin_disabled_for_user(user)
     if walk_ins_ho_disabled:
         effective["walk_ins"] = []
-    from helpers.permissions import can_download, strip_export   # pt.576 — managers / employees never download
+    from helpers.permissions import can_download, download_access, role_downloads, strip_export   # pt.576 — managers / employees never download
     dl_ok = can_download(user)
     if not dl_ok:
-        effective = strip_export(effective)
+        effective = strip_export(effective, user)
     
     return {
         "can_download": dl_ok,
+        "download": {"by_role": role_downloads(user), "access": download_access(user)},   # pt.615 — personal switch
         "employee_id": employee_id,
         "name": user.get("name"),
         "role": role,
@@ -243,6 +245,30 @@ async def get_user_rbac(employee_id: str):
         "preset": (override or {}).get("preset") if (override and override.get("locked")) else None,
         "walk_ins_ho_disabled": walk_ins_ho_disabled,
     }
+
+class DownloadAccessIn(BaseModel):
+    access: str
+
+
+@router.put("/user-rbac/{employee_id}/download-access")
+async def set_download_access(employee_id: str, body: DownloadAccessIn, request: Request):
+    """pt.615 — personal download switch for someone whose role gets no files: off · the Monthly Attendance Sheet only · everything."""
+    actor = _require_admin(request)
+    from helpers.permissions import DOWNLOAD_ACCESS, download_access, role_downloads
+    from helpers.session_auth import invalidate_user_cache
+    if body.access not in DOWNLOAD_ACCESS:
+        raise HTTPException(status_code=400, detail="Choose off, attendance_sheet or all")
+    user = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "employee_id": 1, "role": 1, "is_admin": 1, "department": 1, "download_access": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if role_downloads(user):
+        raise HTTPException(status_code=400, detail="Downloads are already on for this person through the role or department")
+    before = download_access(user)
+    await db.users.update_one({"employee_id": employee_id}, {"$set": {"download_access": body.access}})
+    invalidate_user_cache(employee_id)
+    await log_permission_change("download_access_set", "employee", employee_id, str(actor.get("employee_id") or ""), {"action": f"Downloads: {before} → {body.access}"})
+    return {"employee_id": employee_id, "access": body.access}
+
 
 @router.put("/user-rbac/{employee_id}")
 async def update_user_rbac(employee_id: str, update: UserRbacOverride, updated_by: str = "superadmin", request: Request = None):

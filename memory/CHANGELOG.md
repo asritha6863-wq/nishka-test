@@ -1,3 +1,8 @@
+## pt.615 — 2026-12-05
+- Permission Center: a 'Files (Excel / PDF)' switch per person for managers / employees — Off · Monthly Attendance Sheet only · Every screen they can open (admins only, in the permission audit log)
+- Bushara (165) starts on 'Monthly Attendance Sheet only': she downloads the attendance sheet Excel wherever View is ticked for her; every other file stays off
+- Tests: t615_download_switch (37/37), ui615_download_switch (12)
+
 ## pt.614 — 2026-12-05
 - Employee Management: the last (second) name is optional — portal create / edit and the app's create forms; first name, date of birth and a mobile stay mandatory
 - Training plan: start and end time (or start + a length), place (stores offered) and trainer; the calendar and the plan form warn only when two sessions truly overlap — same time AND the same trainer or the same place

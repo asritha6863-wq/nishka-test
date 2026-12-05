@@ -376,7 +376,7 @@ _revoked_jtis: set = set()
 _revoked_sids: set = set()
 _revoked_loaded = 0.0
 _USER_PROJ = {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_admin": 1, "is_active": 1, "session_epoch": 1, "locked_until": 1, "must_change_password": 1,
-              "department": 1}
+              "department": 1, "download_access": 1}
 # pt.457 — while a reset/default password is still in force, only these calls go through.
 _MUST_CHANGE_ALLOWED = {"/api/password/change", "/api/password/validate", "/api/auth/logout", "/api/auth/session-policy"}
 

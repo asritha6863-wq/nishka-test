@@ -772,9 +772,14 @@ def is_full_access(employee_id: str = "", role: str = "") -> bool:
 DOWNLOAD_LOCKED_ROLES = {"manager", "employee"}
 DOWNLOAD_FREE_IDS = {"114"}
 DOWNLOAD_FREE_DEPT_WORDS = ("HUMAN RESOURCE", "FINANCE", "ACCOUNT")
+# pt.615 — personal switch in the Permission Center (users.download_access) for someone the role rule locks: 'attendance_sheet' = only
+# the Monthly Attendance Sheet file, 'all' = like the roles that keep downloads. A stored value wins; 165 (Bushara) starts on the sheet.
+DOWNLOAD_ACCESS = ("off", "attendance_sheet", "all")
+DOWNLOAD_ACCESS_START = {"165": "attendance_sheet"}
 
 
-def can_download(user: dict) -> bool:
+def role_downloads(user: dict) -> bool:
+    """The pt.576 role rule alone, before the personal switch."""
     if not user:
         return False
     eid = str(user.get("employee_id") or "")
@@ -785,8 +790,31 @@ def can_download(user: dict) -> bool:
     return any(w in dept for w in DOWNLOAD_FREE_DEPT_WORDS)
 
 
-def strip_export(perms: dict) -> dict:
-    return {m: [a for a in (acts or []) if a != "export"] if isinstance(acts, list) else acts for m, acts in (perms or {}).items()}
+def download_access(user: dict) -> str:
+    v = str((user or {}).get("download_access") or DOWNLOAD_ACCESS_START.get(str((user or {}).get("employee_id") or "")) or "off")
+    return v if v in DOWNLOAD_ACCESS else "off"
+
+
+def can_download(user: dict) -> bool:
+    return bool(user) and (role_downloads(user) or download_access(user) == "all")
+
+
+def download_modules(user: dict) -> set:
+    """Modules whose file a download-locked person still gets through the personal switch."""
+    return {"attendance_sheet"} if user and not can_download(user) and download_access(user) == "attendance_sheet" else set()
+
+
+def export_rule(user: dict, module: str, acts: list) -> list:
+    """Export as the download rule leaves it: gone for a locked person — except on a module the personal switch opens, where whoever
+    may view the page may download it."""
+    if can_download(user):
+        return acts
+    kept = [a for a in (acts or []) if a != "export"]
+    return kept + ["export"] if module in download_modules(user) and "view" in kept else kept
+
+
+def strip_export(perms: dict, user: dict) -> dict:
+    return {m: export_rule(user, m, acts) if isinstance(acts, list) else acts for m, acts in (perms or {}).items()}
 
 
 async def verify_permission(employee_id: str, module: str, action: str) -> bool:
@@ -797,7 +825,9 @@ async def verify_permission(employee_id: str, module: str, action: str) -> bool:
     if not user:
         return False
     if action == "export" and not can_download(user):   # pt.576
-        return False
+        if module not in download_modules(user):
+            return False
+        action = "view"   # pt.615 — personal switch: whoever may open this page may download it
     role = (user.get("role") or "employee").lower()
     if is_full_access(employee_id, role):
         return True
@@ -848,7 +878,7 @@ async def _user_permissions(employee_id: str, module: str) -> list:
     if not user:
         return []
     perms = await _user_permissions_of(user, employee_id, module)
-    return perms if can_download(user) else [a for a in perms if a != "export"]   # pt.576
+    return export_rule(user, module, perms)   # pt.576 / pt.615
 
 
 async def _user_permissions_of(user: dict, employee_id: str, module: str) -> list:

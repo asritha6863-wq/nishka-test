@@ -759,6 +759,24 @@ async function _upcLoadEmpPerms(eid) {
     html += '</div></div>';
     html += '<div id="upc-copy-panel" data-testid="upc-copy-panel" style="display:none;margin-bottom:14px"></div>';
 
+    // pt.615 — personal download switch: managers / employees get no files unless it is turned on here
+    const dl = data.download || {by_role: true, access: 'off'};
+    html += '<div data-testid="emp-download-box" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;border-radius:8px;background:#F0FDF4;border:1px solid #BBF7D0">';
+    html += '<span style="font-size:11px;font-weight:700;color:#166534;letter-spacing:.4px"><i class="fas fa-file-excel" style="margin-right:5px"></i>FILES (EXCEL / PDF)</span>';
+    if (dl.by_role) {
+      html += '<span data-testid="emp-download-by-role" style="font-size:11.5px;color:#166534">On through this person\'s role or department.</span>';
+    } else {
+      [['off', 'Off'], ['attendance_sheet', 'Monthly Attendance Sheet only'], ['all', 'Every screen they can open']].forEach(o => {
+        const on = dl.access === o[0];
+        html += '<button data-testid="emp-download-'+o[0]+'" data-on="'+(on?'1':'0')+'" data-dl-ok onclick="_upcSetDownload(\''+eid+'\',\''+o[0]+'\')" style="padding:6px 12px;border-radius:999px;border:1.5px solid '+(on?'#166534':'#86EFAC')+';background:'+(on?'#166534':'#fff')+';color:'+(on?'#fff':'#166534')+';font-size:11px;font-weight:700;cursor:pointer">'+(on?'<i class="fas fa-check" style="margin-right:5px"></i>':'')+o[1]+'</button>';
+      });
+      const note = dl.access === 'all' ? 'This person gets files on every screen they can open, like HR and directors.'
+        : dl.access === 'attendance_sheet' ? 'This person gets the attendance sheet Excel — <b>View</b> must be ticked on <b>Monthly Attendance Sheet</b> below. Every other file stays off.'
+        : 'Managers and employees get no files. An <b>Export</b> tick below has no effect while this is Off.';
+      html += '<span data-testid="emp-download-note" style="flex-basis:100%;font-size:11px;color:#4B5563;line-height:1.5">'+note+'</span>';
+    }
+    html += '</div>';
+
     // pt.398 — modules registered AFTER this employee's override was saved are not in the override yet, so they still
     // follow the role default. Flag them so the admin knows a Save is needed to lock them down.
     const ovr = data.override_permissions || {};
@@ -933,6 +951,16 @@ async function _upcApplyPreset(eid, key) {
     const res = await fetch(API+'/user-rbac/'+eid+'/apply-preset?preset='+encodeURIComponent(key)+'&updated_by='+(currentUser?.employee_id||'superadmin'), {method:'POST'});
     if (!res.ok) { const e = await res.json().catch(() => ({})); alert('Could not apply preset: ' + (e.detail || res.status)); return; }
     alert('Locked ' + eid + ' to the "' + p.label + '" preset');
+    _upcLoadEmpPerms(eid);
+  } catch (e) { alert('Error: ' + e.message); }
+}
+
+async function _upcSetDownload(eid, access) {
+  const what = {off: 'turn files OFF', attendance_sheet: 'allow ONLY the Monthly Attendance Sheet Excel', all: 'allow files on EVERY screen this person can open'}[access];
+  if (!confirm('Do you want to ' + what + ' for ' + eid + '?\n\nTicks you changed below and did not save are not kept.')) return;
+  try {
+    const res = await fetch(API+'/user-rbac/'+eid+'/download-access', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({access: access})});
+    if (!res.ok) { const e = await res.json().catch(() => ({})); alert('Could not change this: ' + (e.detail || res.status)); return; }
     _upcLoadEmpPerms(eid);
   } catch (e) { alert('Error: ' + e.message); }
 }
