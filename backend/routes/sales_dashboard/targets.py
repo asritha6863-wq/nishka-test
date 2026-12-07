@@ -1588,9 +1588,15 @@ async def get_target_reminder(
 
 
 @router.post("/targets/reminder/tag-reason")
-async def tag_target_reason(data: Dict, tagged_by: str = Query("system")):
+async def tag_target_reason(data: Dict, request: Request = None, tagged_by: str = Query("system")):
     """Tag WHY a staffer has no target this month (on leave / new joiner /
     resigned / other). 'needs_target' clears the tag. Stored per (staff, period)."""
+    if request is not None:   # pt.623 — the signed-in person gives the reason (not whoever the query names); management only
+        from helpers.session_auth import MANAGEMENT_MIN_RANK, actor_rank, current_actor
+        me = current_actor(request)
+        if actor_rank(me) < MANAGEMENT_MIN_RANK:
+            raise HTTPException(403, "Only a Store Director, HR or management can give a reason")
+        tagged_by = str(me.get("employee_id"))
     emp_id = str(data.get("employee_id") or "").strip()
     name = str(data.get("sales_person_name") or data.get("name") or "").strip().upper()
     reason = str(data.get("reason") or "").strip().lower()

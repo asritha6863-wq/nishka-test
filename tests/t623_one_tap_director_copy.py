@@ -52,6 +52,12 @@ def list_part(A, Mg, D, S, t0):
     r = requests.post(API + "/sales-dashboard/targets/reminder/tag-reason?tagged_by=9001", headers=A, timeout=60,
                       json={"employee_id": SYAM_ID, "sales_person_name": SYAM, "year": Y, "month": M, "reason": "holiday"})
     ok("a reason that is not on the list is refused (400)", r.status_code == 400 and db.staff_target_reasons.count_documents({"updated_at": {"$gte": START}}) == 0, r.text[:200])
+    body = {"sales_person_name": SYAM, "year": Y, "month": M, "reason": "on_annual_leave"}
+    r1 = requests.post(API + "/sales-dashboard/targets/reminder/tag-reason?tagged_by=9001", headers=S, timeout=60, json=body)
+    r2 = requests.post(API + "/sales-dashboard/targets/reminder/tag-reason?tagged_by=9013", headers=S, timeout=60, json=body)
+    r3 = requests.post(API + "/sales-dashboard/targets/reminder/tag-reason?tagged_by=9001", headers=Mg, timeout=60, json={**body, "reason": "holiday"})
+    ok("staff cannot give a reason — in their own name or in somebody else's (403, nothing saved); a manager gets as far as the reason check (400)", r1.status_code == 403 and r2.status_code == 403
+       and r3.status_code == 400 and db.staff_target_reasons.count_documents({"updated_at": {"$gte": START}}) == 0, (r1.status_code, r1.text[:120], r2.status_code, r3.status_code))
 
     # one tap: a GP target without a Sales figure keeps the Sales target
     sales0 = float(t0.get("target_amount") or 0)
@@ -110,6 +116,19 @@ async def reasons_part(d0):
             now = next((x for x in (await g.target_gaps(Y, M))[1].get("KARAMA", []) if x["employee_id"] == p["employee_id"]), {})
             seen.append(res.get("reason_label") == label and now.get("reason") == k and now.get("reason_label") == label)
         ok("each of the seven reasons can be given", all(seen) and len(seen) == 7, seen)
+
+        class Req:   # the request of a signed-in person, as the session middleware leaves it
+            def __init__(self, eid):
+                self.state = type("S", (), {"auth_user": db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "role": 1, "is_admin": 1, "name": 1})})()
+        await tg.tag_target_reason({**key, "reason": "new_joiner"}, request=Req("9012"), tagged_by="9001")
+        row = next((x for x in mem.rows if x.get("employee_id") == p["employee_id"]), {})
+        try:
+            await tg.tag_target_reason({**key, "reason": "resigned"}, request=Req("9013"), tagged_by="9001")
+            code = 0
+        except HTTPException as e:
+            code = e.status_code
+        ok("the reason is recorded under the signed-in person (9012), not the id named in the address (9001); staff are refused (403) and change nothing",
+           row.get("tagged_by") == "9012" and row.get("tagged_by_name") == db.users.find_one({"employee_id": "9012"})["name"] and row.get("reason") == "new_joiner" and code == 403, (row, code))
         try:
             await tg.tag_target_reason({**key, "reason": "holiday"}, tagged_by="9001")
             code = 0
@@ -201,6 +220,18 @@ async def director_part(A):
         ok("a QA account: only QA bells — the QA admin (as HR) and the QA director 9012 (own store HAMDAN); no WhatsApp, no e-mail", [x["employee_id"] for x in r["told"]] == ["9001"]
            and [x["employee_id"] for x in qd] == ["9012"] and qd[0]["stores"] == {"HAMDAN": len(missing["HAMDAN"])} and qd[0]["whatsapp"] is None and qd[0]["email"] is None
            and len(sent["bell"]) - b1 == 2 and len(sent["wa"]) == w1 and len(sent["mail"]) == m1, (r.get("told"), qd))
+        # the Duty Roster spells two stores differently ('AL QUOZ', 'MEENABAZAR') from the sales roster ('QUOZ', 'MEENA BAZAR')
+        real_dbb = tg.directors_by_branch
+
+        async def spelt(*_a):
+            return {"AL QUOZ": ["9012"], "MEENABAZAR": ["9012"], "KARAMA": []}
+        tg.directors_by_branch = spelt
+        try:
+            per = await g._director_stores(missing, True)
+        finally:
+            tg.directors_by_branch = real_dbb
+        ok("a Store Director named in the Duty Roster under 'AL QUOZ' / 'MEENABAZAR' gets the people of QUOZ / MEENA BAZAR (one store, two spellings)", "QUOZ" in missing and "MEENA BAZAR" in missing
+           and {k: [p["employee_id"] for p in v] for k, v in per.get("9012", {}).items()} == {b: [p["employee_id"] for p in missing[b]] for b in ("MEENA BAZAR", "QUOZ")} and list(per) == ["9012"], {k: list(v) for k, v in per.items()})
     finally:
         notifications.create_notification, email_service.send_email, whatsapp_service.send_whatsapp_text, g._uae_now = real
 

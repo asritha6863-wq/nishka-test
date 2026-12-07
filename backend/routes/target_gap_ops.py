@@ -126,12 +126,25 @@ def alert_text(first: str, year: int, month: int, stores: Dict[str, List[dict]])
     return title, body
 
 
-async def _director_stores(missing: Dict[str, List[dict]], actor_is_test: bool) -> Dict[str, Dict[str, List[dict]]]:
+def _fold(store: str) -> str:
+    return (normalize_branch(store) or (store or "").upper()).replace(" ", "")
+
+
+async def _directors_by_store() -> Dict[str, List[str]]:
+    """{store, spelling folded: [Store Director ids]} — the Duty Roster names its stores 'AL QUOZ' / 'MEENABAZAR', the sales
+    roster 'QUOZ' / 'MEENA BAZAR': one store each."""
     from routes.sales_dashboard.targets import directors_by_branch
-    by_branch = await directors_by_branch()
+    out: Dict[str, set] = {}
+    for k, v in (await directors_by_branch()).items():
+        out.setdefault(_fold(k), set()).update(v)
+    return {k: sorted(v) for k, v in out.items()}
+
+
+async def _director_stores(missing: Dict[str, List[dict]], actor_is_test: bool) -> Dict[str, Dict[str, List[dict]]]:
+    by_store = await _directors_by_store()
     per: Dict[str, Dict[str, List[dict]]] = {}
     for branch, people in missing.items():
-        for d in by_branch.get(branch, []):
+        for d in by_store.get(_fold(branch), []):
             if actor_is_test and not ((await _user(d)) or {}).get("is_test_account"):
                 continue   # QA actors only ever reach QA directors
             per.setdefault(d, {})[branch] = people
@@ -393,7 +406,7 @@ async def missing_alert_run(employee_id: str = Query(...), dry_run: bool = Query
 @router.get("/missing-alert/list")
 async def missing_alert_list(employee_id: str = Query(...), year: Optional[int] = Query(None), month: Optional[int] = Query(None)):
     """pt.623 — the people of the daily note, for the screen it links to: HR / owner → every store · a Store Director → own store(s)."""
-    from routes.sales_dashboard.targets import REMINDER_REASON_LABELS, directors_by_branch
+    from routes.sales_dashboard.targets import REMINDER_REASON_LABELS
     u = await _user(employee_id)
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
@@ -403,8 +416,8 @@ async def missing_alert_list(employee_id: str = Query(...), year: Optional[int] 
     missing, reasoned = await target_gaps(y, m)
     branches = sorted(set(missing) | set(reasoned))
     if not admin:
-        mine = await directors_by_branch()
-        branches = [b for b in branches if str(employee_id) in mine.get(b, [])]
+        mine = await _directors_by_store()
+        branches = [b for b in branches if str(employee_id) in mine.get(_fold(b), [])]
     stores = [{"branch": b, "missing": missing.get(b, []), "reasoned": reasoned.get(b, [])} for b in branches]
     return {"scope": "all" if admin else "stores" if stores else "none", "year": y, "month": m, "label": _label(y, m), "stores": stores,
             "staff_missing": sum(len(x["missing"]) for x in stores), "staff_reasoned": sum(len(x["reasoned"]) for x in stores),
