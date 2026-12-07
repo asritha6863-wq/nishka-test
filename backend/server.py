@@ -314,6 +314,12 @@ from routes import ticket_training  # noqa: E402  pt.612 — training tickets: e
 app.include_router(ticket_training.router)
 from routes import ticket_training_after  # noqa: E402  pt.614 — training feedback · monthly attendance report · rebook the staff who missed
 app.include_router(ticket_training_after.router)
+from routes import ticket_training_admin  # noqa: E402  pt.617 — training access (Permission Center) · training status page
+app.include_router(ticket_training_admin.router)
+from routes import view_as as view_as_routes  # noqa: E402  pt.617 — View As Staff (Super Admin / 007, view only)
+app.include_router(view_as_routes.router)
+from routes import download_log as download_log_routes  # noqa: E402  pt.617 — who downloaded which attendance file
+app.include_router(download_log_routes.router)
 from routes import target_upload_log  # noqa: E402  pt.540 — target upload change log + restore
 app.include_router(target_upload_log.router)
 from routes import ticket_jobs  # pt.327 — digest Excel e-mail · daily plan · trend alerts · confirmation nudges

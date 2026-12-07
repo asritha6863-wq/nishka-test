@@ -124,6 +124,7 @@ function _renderPermCenter(c) {
   html += _upcTab('employee', 'Employee Overrides', 'fa-user-edit');
   html += _upcTab('diff', 'Role vs Override', 'fa-balance-scale');
   html += _upcTab('templates', 'Access Templates', 'fa-layer-group');
+  html += _upcTab('training', 'Training Access', 'fa-chalkboard-teacher');
   html += _upcTab('audit', 'Audit Log', 'fa-history');
   html += _upcTab('module-audit', 'Module Audit', 'fa-clipboard-check');
   html += '</div>';
@@ -138,6 +139,9 @@ function _renderPermCenter(c) {
     html += _renderDiffTab();
   } else if (_upcActiveTab === 'templates') {
     html += _renderTemplatesTab();
+  } else if (_upcActiveTab === 'training') {
+    html += '<div id="upc-training" data-testid="training-access-card" class="card" style="padding:18px"><div style="color:#6B7280;font-size:13px"><i class="fas fa-spinner fa-spin" style="margin-right:6px"></i>Loading who can use the trainings…</div></div>';
+    setTimeout(() => _upcLoadTrainingAccess(), 0);
   } else if (_upcActiveTab === 'audit') {
     html += _renderAuditLogTab();
   } else if (_upcActiveTab === 'module-audit') {
@@ -147,6 +151,73 @@ function _renderPermCenter(c) {
 
   c.innerHTML = html;
   _upcLoadApproverWarning();
+}
+
+// ==================== pt.617 — TRAINING ACCESS ====================
+// Who plans the trainings, who opens the training calendar and the attendance report — and the people the admins add on top.
+let _upcTraining = null;
+async function _upcLoadTrainingAccess(msg, bad) {
+  const box = document.getElementById('upc-training');
+  if (!box) return;
+  try {
+    const r = await fetch(API + '/training-admin/access');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    _upcTraining = d;
+    box.innerHTML = _upcTrainingHtml(d, msg, bad);
+  } catch (e) { box.innerHTML = '<p data-testid="training-access-error" style="color:#B91C1C;margin:0">' + _aaEsc(e.message) + '</p>'; }
+}
+function _upcTrainingHtml(d, msg, bad) {
+  const p = d.planner, td = 'padding:9px 10px;border-bottom:1px solid #F3F4F6;text-align:left;vertical-align:top';
+  const chip = (t, on) => '<span style="display:inline-block;border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;margin:0 4px 3px 0;background:' + (on ? '#FDF0F3' : '#F3F4F6') + ';color:' + (on ? '#C04365' : '#475569') + '">' + _aaEsc(t) + '</span>';
+  const yes = '<i class="fas fa-check" style="color:#16A34A"></i>', no = '<span style="color:#CBD5E1">—</span>';
+  const pool = (_upcUsers || []).filter(u => u.is_active !== false && !!u.is_test_account === !!d.qa && !d.people.some(x => x.employee_id === u.employee_id && x.added));
+  let h = '<h3 style="margin:0 0 4px;color:#1E1B2E">Training Access</h3>'
+    + '<p style="color:#6B7280;font-size:13px;margin:0 0 16px;max-width:860px">Who plans the trainings, who opens the training calendar and who sees the attendance report. Add anyone else who should see the calendar and the report.' + (d.qa ? ' <b>Test account — only the test list is shown and changed.</b>' : '') + '</p>'
+    + '<div data-testid="training-access-planner" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#FFFBEB;border:1px solid #FDE68A;border-radius:12px;padding:12px 16px;margin-bottom:16px">'
+    + '<div style="flex:1;min-width:260px"><div style="font-size:11px;font-weight:700;color:#92400E;letter-spacing:.5px;text-transform:uppercase">Plans the trainings</div>'
+    + (p ? '<b style="font-size:16px" data-testid="training-access-planner-name">' + _aaEsc(p.name) + '</b> <span style="color:#967E84">#' + _aaEsc(p.employee_id) + '</span><div style="font-size:12.5px;color:#78350F">' + _aaEsc(p.department || '') + (d.planner_is_default ? ' · the usual planner' : '') + ' — sets the date, the plan and the staff, marks the attendance.</div>'
+         : '<b data-testid="training-access-planner-name" style="color:#B45309">Nobody yet</b>') + '</div>'
+    + '<button class="btn btn-outline" data-testid="training-access-change-planner" onclick="navigate(\'training-planner\')">Change the planner</button></div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:6px">'
+    + '<input list="training-access-people" id="training-access-pick" data-testid="training-access-pick" placeholder="Add a person — type a name or employee ID" autocomplete="off" style="flex:1;min-width:260px;max-width:440px;padding:9px 12px;border:1px solid #ddd;border-radius:8px;font-size:14px">'
+    + '<datalist id="training-access-people">' + pool.map(u => '<option value="' + _aaEsc(u.employee_id + ' — ' + u.name) + '"></option>').join('') + '</datalist>'
+    + '<button class="btn btn-primary" data-testid="training-access-add" onclick="_upcTrainingAdd()">Give calendar and report</button></div>'
+    + '<p id="training-access-msg" data-testid="training-access-msg" style="font-size:13px;font-weight:600;min-height:18px;margin:4px 0 10px;color:' + (bad ? '#B91C1C' : '#047857') + '">' + _aaEsc(msg || '') + '</p>'
+    + '<div style="overflow:auto"><table data-testid="training-access-table" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="color:#6B7280;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px">'
+    + ['Person', 'Why', 'Plans trainings', 'Calendar', 'Attendance report', ''].map(x => '<th style="' + td + '">' + x + '</th>').join('') + '</tr></thead><tbody>';
+  h += d.people.map(r => '<tr data-testid="training-access-row-' + _aaEsc(r.employee_id) + '"><td style="' + td + '"><b>' + _aaEsc(r.name) + '</b> <span style="color:#967E84">#' + _aaEsc(r.employee_id) + '</span>'
+    + '<div style="font-size:11.5px;color:#64748B">' + _aaEsc([r.designation, r.branch_id].filter(Boolean).join(' · ')) + '</div></td>'
+    + '<td style="' + td + '">' + r.why.map(w => chip(w, w === 'Added here')).join('') + '</td>'
+    + '<td style="' + td + '">' + (r.plans ? yes : no) + '</td><td style="' + td + '">' + yes + '</td><td style="' + td + '">' + yes + '</td>'
+    + '<td style="' + td + ';text-align:right">' + (r.added ? '<button class="btn btn-outline" data-testid="training-access-remove-' + _aaEsc(r.employee_id) + '" onclick="_upcTrainingRemove(\'' + _aaEsc(r.employee_id) + '\')" style="padding:4px 12px;font-size:12px">Remove</button>' : '') + '</td></tr>').join('');
+  h += '</tbody></table></div><p style="font-size:12px;color:#64748B;margin:10px 0 0" data-testid="training-access-total">' + d.total + ' people. Super Admin, 007, portal admins and HR always have the calendar and the report; a former planner keeps them until his trainings are finished.</p>';
+  if ((d.log || []).length) {
+    h += '<h4 style="margin:16px 0 6px;font-size:13.5px">Recent changes</h4><div data-testid="training-access-log" style="font-size:12.5px;color:#475569">'
+      + d.log.map(x => '<div>' + _aaEsc(new Date(x.at).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Dubai' })) + ' — <b>' + _aaEsc(x.name) + '</b> ' + _aaEsc(x.action) + ' by ' + _aaEsc(x.by_name || x.by) + '</div>').join('') + '</div>';
+  }
+  return h;
+}
+async function _upcTrainingSend(url, body) {
+  const r = await fetch(API + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+  return d;
+}
+async function _upcTrainingAdd() {
+  const id = (document.getElementById('training-access-pick').value || '').split(' — ')[0].trim();
+  const u = (_upcUsers || []).find(x => x.employee_id === id);
+  if (!u) return _upcLoadTrainingAccess('Pick a person from the list.', true);
+  try { await _upcTrainingSend('/training-admin/viewers', { employee_id: id }); _upcLoadTrainingAccess(u.name + ' can now open the training calendar and the attendance report.'); }
+  catch (e) { _upcLoadTrainingAccess('Not saved: ' + e.message, true); }
+}
+async function _upcTrainingRemove(id) {
+  const row = ((_upcTraining || {}).people || []).find(x => x.employee_id === id) || { name: id, why: [] };
+  if (!confirm('Remove the added access of ' + row.name + '?')) return;
+  try {
+    await _upcTrainingSend('/training-admin/viewers/' + encodeURIComponent(id) + '/remove');
+    _upcLoadTrainingAccess(row.why.length > 1 ? 'Removed from the added list — ' + row.name + ' still has access (' + row.why.filter(w => w !== 'Added here').join(', ') + ').' : row.name + ' no longer opens the training calendar and the report.');
+  } catch (e) { _upcLoadTrainingAccess('Not saved: ' + e.message, true); }
 }
 
 // ==================== pt.559 — APPROVERS WHO CANNOT OPEN PROCUREMENT ====================

@@ -77,7 +77,8 @@ def _send_web(sub: dict, payload: dict, keys: dict) -> Optional[int]:
 
 async def push_to(employee_ids: Iterable[str], title: str, body: str, url: str = "/notifications", tag: str = "") -> dict:
     ids = [str(e) for e in dict.fromkeys(employee_ids) if e]
-    if not ids:
+    from helpers.view_as import viewing   # pt.617 — nothing is sent while someone only views as another person
+    if not ids or viewing():
         return {"web": 0, "expo": 0}
     out = {"web": 0, "expo": 0}
     payload = {"title": title[:120], "body": body[:300], "url": url, "tag": tag or url}

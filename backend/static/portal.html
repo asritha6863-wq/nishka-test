@@ -340,6 +340,63 @@ textarea:not([id*="email"]) {
 <script>
 const API = window.location.origin + '/api';
 
+// ── View As Staff (pt.617) ─────────────────────────────────────────────────
+// Super Admin / 007 look at the portal as another person, view only (page: View As Staff). The viewer stays signed in as himself:
+// this tab keeps the 60-minute grant in sessionStorage, reads the other person's profile wherever the portal reads `portal_user`,
+// and marks every call with X-View-As — the server then answers as that person and refuses every change.
+let _VIEW_AS = null;
+try { _VIEW_AS = JSON.parse(sessionStorage.getItem('view_as') || 'null'); } catch (e) { _VIEW_AS = null; }
+function _viewAsLeave(note) {
+  if (!_VIEW_AS) return;
+  const grant = _VIEW_AS.grant;
+  _VIEW_AS = null;
+  try { sessionStorage.removeItem('view_as'); sessionStorage.removeItem('view_as_user'); if (typeof note === 'string' && note) sessionStorage.setItem('view_as_note', note); } catch (e) {}
+  const back = function () { location.replace(location.pathname + '?page=view-as'); };
+  fetch(API + '/view-as/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ grant: grant }), keepalive: true }).then(back, back);
+}
+function _viewAsFlash(text) {
+  const el = document.getElementById('view-as-flash');
+  if (!el) return;
+  el.textContent = text || 'View only — nothing was changed.';
+  el.style.display = 'block';
+  clearTimeout(el._t);
+  el._t = setTimeout(function () { el.style.display = 'none'; }, 5000);
+}
+if (_VIEW_AS) (function () {
+  const P = Storage.prototype, g = P.getItem, s = P.setItem, r = P.removeItem;
+  const mine = function (st, k) { return _VIEW_AS && k === 'portal_user' && st === window.localStorage; };
+  P.getItem = function (k) { return mine(this, k) ? g.call(window.sessionStorage, 'view_as_user') : g.call(this, k); };
+  P.setItem = function (k, v) { return mine(this, k) ? s.call(window.sessionStorage, 'view_as_user', v) : s.call(this, k, v); };
+  P.removeItem = function (k) { if (mine(this, k)) { _viewAsLeave(); return; } return r.call(this, k); };
+  const esc = function (x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  const css = document.createElement('style');
+  css.textContent = 'body.viewing-as{height:calc(100vh - 40px);margin-top:40px}body.viewing-as .sidebar{height:calc(100vh - 40px)}';
+  document.head.appendChild(css);
+  document.body.classList.add('viewing-as');
+  const bar = document.createElement('div');
+  bar.id = 'view-as-banner';
+  bar.setAttribute('data-testid', 'view-as-banner');
+  bar.style.cssText = 'position:fixed;top:0;left:0;right:0;height:40px;z-index:100000;background:#1E1B2E;color:#fff;display:flex;align-items:center;gap:12px;padding:0 16px;font-size:13px;box-sizing:border-box';
+  bar.innerHTML = '<span style="background:#F59E0B;color:#1E1B2E;font-weight:800;border-radius:999px;padding:2px 10px;font-size:11px;letter-spacing:.5px">VIEW ONLY</span>'
+    + '<span data-testid="view-as-banner-text" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc((_VIEW_AS.by || {}).name) + ', you see the portal as <b>' + esc((_VIEW_AS.target || {}).name) + '</b> #' + esc((_VIEW_AS.target || {}).employee_id) + ' — nothing you do here is saved or sent.</span>'
+    + '<span id="view-as-left" data-testid="view-as-time-left" style="margin-left:auto;opacity:.75;white-space:nowrap"></span>'
+    + '<button data-testid="view-as-exit" onclick="_viewAsLeave()" style="border:0;border-radius:999px;background:#fff;color:#1E1B2E;font-weight:700;padding:5px 14px;cursor:pointer;white-space:nowrap">Exit view</button>';
+  document.body.appendChild(bar);
+  const flash = document.createElement('div');
+  flash.id = 'view-as-flash';
+  flash.setAttribute('data-testid', 'view-as-flash');
+  flash.style.cssText = 'display:none;position:fixed;top:48px;left:50%;transform:translateX(-50%);z-index:100001;background:#B91C1C;color:#fff;font-weight:700;font-size:13px;border-radius:10px;padding:9px 16px;box-shadow:0 10px 30px rgba(0,0,0,.25)';
+  document.body.appendChild(flash);
+  const left = function () {
+    if (!_VIEW_AS) return;
+    const ms = new Date(_VIEW_AS.expires_at).getTime() - Date.now();
+    if (!(ms > 0)) return _viewAsLeave('The view ended after its 60 minutes.');
+    document.getElementById('view-as-left').textContent = Math.max(1, Math.ceil(ms / 60000)) + ' min left';
+  };
+  left();
+  setInterval(left, 20000);
+})();
+
 // ── Session (pt.609) ───────────────────────────────────────────────────────
 // The sign-in lives in an HttpOnly cookie the server sets — no script on this page can read it,
 // and nothing about it is kept in page storage. One wrapper here covers all 40+ portal modules:
@@ -460,6 +517,7 @@ window.addEventListener('storage', function (e) {
         init.credentials = 'same-origin';
         if (!h.has('X-Device-Label')) { h.set('X-Device-Label', _PORTAL_DEVICE_LABEL); h.set('X-Device-Platform', 'web'); }
         if (_PORTAL_DEVICE_ID && !h.has('X-Device-Id')) h.set('X-Device-Id', _PORTAL_DEVICE_ID);
+        if (_VIEW_AS) h.set('X-View-As', _VIEW_AS.grant);   // pt.617
         init.headers = h;
       }
     } catch (e) {}
@@ -469,6 +527,9 @@ window.addEventListener('storage', function (e) {
           // a 401 for a request sent with an older session (logout → new login in this tab) must not log out the new user
           if (res.status === 401 && gen === _sessionGen && isSignedIn()) {
             res.clone().json().then(function (d) { if (d && _AUTH_CODES.indexOf(d.code) >= 0) _sessionExpired(d.code); }).catch(function () {});
+          }
+          if (res.status === 403 && _VIEW_AS) {   // pt.617 — view only: a change is refused; an ended view goes back to the viewer's own portal
+            res.clone().json().then(function (d) { if (d && d.code === 'view_as_ended') _viewAsLeave(d.detail); else if (d && d.code === 'view_only') _viewAsFlash(d.detail); }).catch(function () {});
           }
         }
       } catch (e) {}
@@ -993,6 +1054,7 @@ function renderSidebar() {
     _add('ticket-routing', 'Ticket Routing Settings');
     _add('ticket-escalation', 'Store Ticket Escalation', {style: 'font-weight:600;color:#C04365'});
     _add('training-planner', 'Training Planner', {style: 'font-weight:600;color:#B45309'});
+    _add('training-status', 'Training Status', {style: 'font-weight:600;color:#B45309'});
     _add('escalation-board', 'Escalation Board', {style: 'font-weight:600;color:#B91C1C'});
     _add('notification-center', 'Notification Center', {style: 'font-weight:600;color:#7c3aed'});
     _add('email-settings', 'Email Settings', {style: 'font-weight:600;color:#7c3aed'});
@@ -1013,6 +1075,8 @@ function renderSidebar() {
     _add('password-progress', 'Password Progress', {style: 'font-weight:600;color:#C04365'});
     _add('audit-log', 'Audit Log');
     _add('security-log', 'Security Log', {style: 'font-weight:600;color:#EF4444'});
+    _add('download-log', 'Download Log', {style: 'font-weight:600;color:#0F766E'});
+    if (!_VIEW_AS && currentUser && (String(currentUser.role || '').toLowerCase() === 'superadmin' || currentUser.employee_id === '007')) html += '<div class="nav-item" data-nav="view-as" data-testid="nav-view-as" onclick="navigate(\'view-as\')" style="font-weight:600;color:#1E1B2E">View As Staff</div>';  // pt.617
     _add('employee-feedback', 'Employee Feedback');
     _add('notification-report', 'Notification Report');
     if (currentUser && (['superadmin', 'hr'].includes(String(currentUser.role || '').toLowerCase()) || currentUser.employee_id === '007' || currentUser.is_admin === true)) html += '<div class="nav-item" data-nav="message-log" data-testid="nav-message-log" onclick="navigate(\'message-log\')" style="font-weight:600;color:#C04365">Message Log</div>';  // pt.532
@@ -1198,6 +1262,8 @@ const CMD_MODULES = [
   {key:'ticket-routing',label:'Ticket Routing Settings',cat:'Helpdesk',icon:'R'},
   {key:'ticket-escalation',label:'Store Ticket Escalation',cat:'Helpdesk',icon:'S'},
   {key:'training-planner',label:'Training Planner',cat:'Helpdesk',icon:'T'},
+  {key:'training-status',label:'Training Status',cat:'Helpdesk',icon:'T'},
+  {key:'download-log',label:'Download Log',cat:'Permissions',icon:'D'},
   {key:'escalation-board',label:'Escalation Board',cat:'Helpdesk',icon:'E'},
   {key:'ticket-visibility',label:'Ticket Visibility Settings',cat:'Helpdesk',icon:'V'},
   {key:'helpdesk-settings',label:'Helpdesk / SLA Settings',cat:'Helpdesk',icon:'H'},
@@ -1787,6 +1853,7 @@ function togglePortalPw() {  // pt.344 — show / hide the password on the login
 }
 
 function logout() {
+  if (_VIEW_AS) { _viewAsLeave(); return; }   // pt.617 — while viewing as someone, Logout only ends the view
   try { localStorage.removeItem(_LOGOUT_REASON_KEY); } catch (e) {}
   _serverSignOut();
   _stopDownloadTokenLoop();
@@ -2020,7 +2087,8 @@ window.addEventListener('message', function (ev) {
   if (d.type === 'proc:route' && fromTravel) { _travelRoute = d.route || '/travel'; if (currentPage === 'travel') _travelSyncActive(_travelRoute); }
   else if (d.type === 'proc:route') { _procRoute = d.route || '/'; if (currentPage === 'procurement') _procSyncActive(_procRoute); }
   else if (d.type === 'proc:inbox') { _procSetInboxBadge(d.count); }
-  else if (d.type === 'proc:unauthorized') { _sessionExpired('token_expired'); }
+  else if (d.type === 'proc:unauthorized') { if (_VIEW_AS) _viewAsLeave(); else _sessionExpired('token_expired'); }
+  else if (d.type === 'proc:view-ended') { _viewAsLeave(d.detail); }   // pt.617
 });
 
 function navigate(page) {
@@ -2035,7 +2103,7 @@ function getPageTitle(page) {
   const titles = {dashboard:'Dashboard',manual:'Manual / Help',tutorials:'Tutorials — step-by-step guides',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-escalation':'Store Ticket Escalation','training-planner':'Training Planner','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','password-progress':'Password Progress','message-log':'Message Log','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','branches-admin':'Branches','licence-calendar':'Licence Calendar','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','nexus-settings':'Messaging Provider — e& Nexus','ai-assistant':'Nishka AI Assistant','scheduled-jobs':'Scheduled Jobs','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','scheme-customers':'Scheme Customers','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel','branch-locations':'Store GPS pins','mobile-checkin-config':'Mobile Check-in Config','attendance-board':'Staff Attendance'};
   // pt.526 — payroll pages had no title (the bar showed the raw key); fall back to the sidebar / command labels
   const cmd = (typeof CMD_MODULES !== 'undefined') && CMD_MODULES.find(m => m.key === page);
-  return titles[page] || ({'attendance-sheet': 'Monthly Attendance Sheet', 'employee-salary': 'Employee Salary', 'late-rules': 'Late & Salary Cut-off Rules'})[page] || (cmd && cmd.label) || page;
+  return titles[page] || ({'attendance-sheet': 'Monthly Attendance Sheet', 'employee-salary': 'Employee Salary', 'late-rules': 'Late & Salary Cut-off Rules', 'view-as': 'View As Staff', 'training-status': 'Training Status', 'download-log': 'Download Log'})[page] || (cmd && cmd.label) || page;
 }
 
 async function renderPage(page) {
@@ -2177,6 +2245,9 @@ async function renderPage(page) {
     case 'ticket-routing': await renderTicketRouting(c); break;
     case 'ticket-escalation': if (await _ensure('renderTicketEscalationSettings', 'ticket-escalation-settings.js')) await _safeCall('Store Ticket Escalation', () => renderTicketEscalationSettings(c)); break;
     case 'training-planner': if (await _ensure('renderTrainingPlanner', 'training-planner.js')) await _safeCall('Training Planner', () => renderTrainingPlanner(c)); break;
+    case 'training-status': if (await _ensure('renderTrainingStatus', 'training-status.js')) await _safeCall('Training Status', () => renderTrainingStatus(c)); break;
+    case 'download-log': if (await _ensure('renderDownloadLog', 'download-log.js')) await _safeCall('Download Log', () => renderDownloadLog(c)); break;
+    case 'view-as': if (await _ensure('renderViewAs', 'view-as.js')) await _safeCall('View As Staff', () => renderViewAs(c)); break;
     case 'escalation-board': await renderEscalationBoard(c); break;
     case 'sop-management': await renderSOPManagement(c); break;
     case 'task-compliance': await renderTaskCompliance(c); break;

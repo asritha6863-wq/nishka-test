@@ -141,13 +141,21 @@ async def planner_for(t: dict) -> Optional[dict]:
     return await current_planner(await _qa(str(t.get("created_by") or "")))
 
 
+async def extra_viewers(qa: bool = False) -> list:
+    """pt.617 — people the admins added in the Permission Center (Training Access): they open the calendar and the report."""
+    s = await db[SETTINGS].find_one({"key": "training"}, {"_id": 0, "viewers": 1, "qa_viewers": 1}) or {}
+    return [str(x) for x in (s.get("qa_viewers" if qa else "viewers") or [])]
+
+
 async def can_calendar(actor: dict) -> bool:
-    """The training calendar: HR and admins, the planner, and a former planner while a training of his is still unfinished."""
+    """The training calendar: HR and admins, the planner, the people added in the Permission Center, and a former planner while a
+    training of his is still unfinished."""
     from routes.message_log import can_open as hr_admin
     me = str(actor.get("employee_id") or "")
     if not me:
         return False
-    if hr_admin(actor) or me == ((await current_planner(await _qa(me))) or {}).get("employee_id"):
+    qa = await _qa(me)
+    if hr_admin(actor) or me == ((await current_planner(qa)) or {}).get("employee_id") or me in await extra_viewers(qa):
         return True
     return bool(await db.tickets.find_one({"training.planner_id": me, "status": {"$in": list(OPEN)}}, {"_id": 1}))
 
@@ -453,11 +461,18 @@ async def send_reminders(now: Optional[datetime] = None) -> int:
                                                  {"$addToSet": {"training.reminded": key}}, projection={"_id": 0, "attachments": 0})
         if not t:
             return told
-        told += len(await _remind(t))
+        rows = await _remind(t)
+        told += len(rows)
+        await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": {f"training.reminder_log.{key}": {"at": datetime.now(timezone.utc).isoformat(), "told": len(rows)}}})
+
+
+LAST_TICK: Optional[datetime] = None   # pt.617 — the Training Status page shows that the reminder clock is running
 
 
 async def tick() -> None:
     """Every minute from the server's own clock (routes/scheduled_jobs.scheduler_loop)."""
+    global LAST_TICK
+    LAST_TICK = datetime.now(timezone.utc)
     await send_reminders()
 
 

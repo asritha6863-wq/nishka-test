@@ -10,7 +10,9 @@ export const EMBED = (() => {
 // pt.502 — ONE Nishka One sign-in: standalone or embedded, these screens use the portal's own session (same origin).
 const USER_KEY = 'portal_user';
 const ME_KEY = 'proc_me_cache';
-export const SESSION_HEADERS = { 'X-Portal-Session': '1' };   // tells the server to use the portal's session cookie
+// pt.617 — View As Staff: when the portal is being looked at as somebody else, these screens carry the same view (read only)
+export const VIEW_AS = (() => { try { return EMBED ? JSON.parse(sessionStorage.getItem('view_as') || 'null') : null; } catch { return null; } })();
+export const SESSION_HEADERS = { 'X-Portal-Session': '1', ...(VIEW_AS ? { 'X-View-As': VIEW_AS.grant } : {}) };   // tells the server to use the portal's session cookie
 try {  // sign-ins kept the old way (readable by the page) are dropped
   if (localStorage.getItem('portal_token')) localStorage.removeItem(USER_KEY);
   ['portal_token', 'nishka_proc_token', 'nishka_proc_user'].forEach((k) => localStorage.removeItem(k));
@@ -24,15 +26,15 @@ export function postToPortal(msg) {
 }
 
 export const tokenStore = {
-  clear: () => { localStorage.removeItem(USER_KEY); localStorage.removeItem(ME_KEY); },
-  getUser: () => { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; } },
-  setUser: (u) => localStorage.setItem(USER_KEY, JSON.stringify(u)),
+  clear: () => { if (VIEW_AS) return; localStorage.removeItem(USER_KEY); localStorage.removeItem(ME_KEY); },
+  getUser: () => { try { return JSON.parse((VIEW_AS ? sessionStorage.getItem('view_as_user') : localStorage.getItem(USER_KEY)) || 'null'); } catch { return null; } },
+  setUser: (u) => { if (!VIEW_AS) localStorage.setItem(USER_KEY, JSON.stringify(u)); },
 };
 
 // pt.502 — last /api/procurement/me per person: the screens open at once and refresh it in the background
 export const meCache = {
-  get: (eid) => { try { const c = JSON.parse(localStorage.getItem(ME_KEY) || 'null'); return c && eid && String(c.eid) === String(eid) ? c.me : null; } catch { return null; } },
-  set: (eid, me) => { try { if (eid) localStorage.setItem(ME_KEY, JSON.stringify({ eid: String(eid), me })); } catch { /* ignore */ } },
+  get: (eid) => { if (VIEW_AS) return null; try { const c = JSON.parse(localStorage.getItem(ME_KEY) || 'null'); return c && eid && String(c.eid) === String(eid) ? c.me : null; } catch { return null; } },
+  set: (eid, me) => { try { if (eid && !VIEW_AS) localStorage.setItem(ME_KEY, JSON.stringify({ eid: String(eid), me })); } catch { /* ignore */ } },
 };
 
 // pt.502 — same rule as the portal's canSeeModule(): may this person open the module inside the Nishka One portal?
@@ -76,6 +78,7 @@ export async function api(path, { method = 'GET', body, raw = false, auth = true
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (res.status === 403 && VIEW_AS && data && data.code === 'view_as_ended') postToPortal({ type: 'proc:view-ended', detail: data.detail });
   if (!res.ok) {
     const detail = (data && typeof data === 'object' && data.detail) ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)) : (typeof data === 'string' && data ? data : `Request failed (${res.status})`);
     throw new ApiError(res.status, detail, data && data.code);

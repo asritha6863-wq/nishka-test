@@ -509,6 +509,33 @@ async def blocked_attempts_summary(request: Request):
     }
 
 
+@router.get("/view-as")
+async def list_view_as(request: Request, days: int = Query(30, ge=1, le=365), q: str = Query("")):
+    """pt.617 — View As Staff: who looked at the app / portal as whom, when, from where and for how long."""
+    actor = (getattr(request.state, "auth_user", None) or {})
+    if not await _can_view_security(actor.get("employee_id", "")):
+        raise HTTPException(status_code=403, detail="Not allowed to view the Security Log")
+    scope = await _scope_ids(actor.get("employee_id", ""))
+    now = datetime.now(timezone.utc)
+    query: dict = {"type": "view_as", "at": {"$gte": (now - timedelta(days=days)).isoformat()}}
+    if scope is not None:
+        query["target_id"] = {"$in": scope}
+    if q.strip():
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        query["$or"] = [{"name": rx}, {"employee_id": rx}, {"target_name": rx}, {"target_id": rx}]
+    rows = await db[EVENTS_COL].find(query, {"_id": 0}).sort("at", -1).limit(500).to_list(500)
+    for r in rows:
+        end = r.get("ended_at") or (r.get("expires_at") if (r.get("expires_at") or "") <= now.isoformat() else None)
+        last = min(end or now.isoformat(), r.get("last_seen_at") or end or now.isoformat()) if end else None
+        r["open"] = end is None
+        r["until"] = end
+        try:
+            r["minutes"] = max(1, round((datetime.fromisoformat(last or now.isoformat()) - datetime.fromisoformat(r["at"])).total_seconds() / 60))
+        except Exception:  # noqa: BLE001
+            r["minutes"] = None
+    return {"views": rows, "total": len(rows), "days": days, "scoped": scope is not None}
+
+
 @router.get("/auto-locks")
 async def list_auto_locks(request: Request, days: int = Query(30, ge=1, le=365)):
     """Accounts currently auto-locked (impersonation streak) + recent lock history,

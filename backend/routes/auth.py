@@ -320,7 +320,7 @@ async def mint_download_token(req: DownloadTokenRequest, request: Request):
     prefix = (req.path_prefix or "/api/").strip()
     if not prefix.startswith("/api/"):
         raise HTTPException(status_code=400, detail="path_prefix must start with /api/")
-    return {"download_token": create_download_token(claims, prefix), "expires_in": DOWNLOAD_TOKEN_SECONDS, "path_prefix": prefix}
+    return {"download_token": create_download_token(claims, prefix, getattr(request.state, "view_as", None)), "expires_in": DOWNLOAD_TOKEN_SECONDS, "path_prefix": prefix}
 
 
 # ── Active sessions ───────────────────────────────────────────────────────

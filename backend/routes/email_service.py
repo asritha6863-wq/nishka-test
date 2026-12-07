@@ -72,6 +72,9 @@ async def _monday_hold(fn: str, to: list, cc, subject: str, html: str, caller: s
 
 async def send_email(to_emails: List[str], subject: str, html_body: str, cc: List[str] = None, inline_images: Optional[List[tuple]] = None) -> dict:
     """Send an email using configured SMTP settings. inline_images (pt.594): [(content_id, bytes, 'png'|'jpeg')] → <img src="cid:content_id">."""
+    from helpers.view_as import viewing   # pt.617 — nothing is sent while someone only views as another person
+    if viewing():
+        return {"success": False, "suppressed": True, "reason": "view_as"}
     to_emails, cc = _flat(to_emails), (_flat(cc) or None)
     from helpers import delivery_trial  # pt.531 — scheduled-job trial: goes to the trial person only
     if delivery_trial.active():
@@ -156,6 +159,9 @@ async def send_email_with_attachment(
     attachment_mime: str = "application/octet-stream",
     cc: List[str] = None,
 ) -> dict:
+    from helpers.view_as import viewing   # pt.617 — nothing is sent while someone only views as another person
+    if viewing():
+        return {"success": False, "suppressed": True, "reason": "view_as"}
     to_emails, cc = _flat(to_emails), (_flat(cc) or None)
     """Send an email with a binary file attachment (PDF / XLSX / etc).
 
@@ -244,6 +250,9 @@ async def send_email_with_attachments(
     """Send ONE email carrying multiple binary attachments (e.g. an Excel +
     a PDF payout sheet in a single message). Mirrors `send_email_with_attachment`
     but accepts a list of (filename, bytes, mime) tuples."""
+    from helpers.view_as import viewing   # pt.617 — nothing is sent while someone only views as another person
+    if viewing():
+        return {"success": False, "suppressed": True, "reason": "view_as"}
     to_emails, cc = _flat(to_emails), (_flat(cc) or None)
     from helpers import delivery_trial
     if delivery_trial.active():

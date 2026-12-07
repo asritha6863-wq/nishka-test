@@ -46,6 +46,9 @@ async def send_whatsapp_text(
     """Single WhatsApp chokepoint. pt.317 — every attempt is written to `whatsapp_send_log`
     (who / what / when / outcome + optional context {pr_id, ticket_id, employee_id, kind}) so the
     IT delivery board can pair sends with the provider's delivery / read receipts."""
+    from helpers.view_as import viewing   # pt.617 — nothing is sent while someone only views as another person
+    if viewing():
+        return {"success": False, "suppressed": True, "reason": "view_as"}
     import inspect
     caller = ""
     try:
@@ -212,6 +215,9 @@ async def send_whatsapp_template(
     """
     Send a pre-approved template message via WhatsApp Cloud API.
     """
+    from helpers.view_as import viewing   # pt.617 — nothing is sent while someone only views as another person
+    if viewing():
+        return {"success": False, "suppressed": True, "reason": "view_as"}
     from helpers import delivery_trial
     if delivery_trial.active():
         return await delivery_trial.whatsapp(recipient_phone, f"[template {template_name}] " + " · ".join(str(p) for p in (template_parameters or [])), {})

@@ -22,6 +22,8 @@ import { SignatureCard } from '../../components/SignatureCard';
 export default function Profile() {
   const router = useRouter();
   const { user, logout, setUser, loadUser } = useAuthStore();
+  const viewAs = useAuthStore((s) => s.viewAs);
+  const stopViewAs = useAuthStore((s) => s.stopViewAs);
   const [uploading, setUploading] = useState(false);
   const [profilePic, setProfilePic] = useState(user?.profile_picture || '');
   const [editingDisplayName, setEditingDisplayName] = useState(false);
@@ -89,6 +91,11 @@ export default function Profile() {
   const openManual = useCallback(() => router.push('/help/tutorials' as any), [router]);
 
   const performLogout = async () => {
+    if (viewAs) {   // pt.617 — while viewing as someone, this only ends the view
+      await stopViewAs();
+      router.replace('/(tabs)' as any);
+      return;
+    }
     try {
       await logout();
       router.replace('/login');
@@ -402,9 +409,18 @@ export default function Profile() {
           </TouchableOpacity>
         )}
 
+        {/* pt.617 — View As Staff (Super Admin and 007 only) */}
+        {!viewAs && (user?.role === 'superadmin' || user?.employee_id === '007') && (
+          <TouchableOpacity style={styles.adminButton} onPress={() => router.push('/view-as' as any)} testID="view-as-link">
+            <Text style={styles.adminButtonIcon}>@</Text>
+            <Text style={styles.adminButtonText}>View As Staff</Text>
+            <Text style={styles.adminChevron}>{'>'}</Text>
+          </TouchableOpacity>
+        )}
+
         {/* Sign Out Button */}
-        <TouchableOpacity style={styles.logoutButton} onPress={performLogout} data-testid="sign-out-btn">
-          <Text style={styles.logoutText}>Sign Out</Text>
+        <TouchableOpacity style={styles.logoutButton} onPress={performLogout} data-testid="sign-out-btn" testID={viewAs ? 'view-as-profile-exit' : undefined}>
+          <Text style={styles.logoutText}>{viewAs ? 'Exit view' : 'Sign Out'}</Text>
         </TouchableOpacity>
 
         <View style={{ height: 32 }} />

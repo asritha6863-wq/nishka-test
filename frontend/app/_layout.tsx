@@ -9,6 +9,7 @@ import * as ScreenCapture from 'expo-screen-capture';
 import Colors from '../constants/Colors';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { SessionGuard } from '../components/SessionGuard';
+import { ViewAsBanner } from '../components/ViewAsBanner';
 import { syncPush, listenPushTaps } from '../services/push';
 
 // Globally hide scroll indicators & disable bouncy overscroll across the entire app
@@ -85,6 +86,7 @@ export default function RootLayout() {
 function RootLayoutInner() {
   const loadUser = useAuthStore((state) => state.loadUser);
   const user = useAuthStore((state) => state.user);
+  const viewAs = useAuthStore((state) => state.viewAs);   // pt.617 — looking at the app as someone else (view only)
   const [currentTime, setCurrentTime] = useState(new Date());
   const [safetyMode, setSafetyMode] = useState(false);
   // pt.150 — screenshot protection state
@@ -157,8 +159,8 @@ function RootLayoutInner() {
 
   // pt.425 — re-attach phone alerts (browser push / Expo token) once the person is signed in; never prompts by itself
   useEffect(() => {
-    if (user?.employee_id) syncPush(String(user.employee_id));
-  }, [user?.employee_id]);
+    if (user?.employee_id && !viewAs) syncPush(String(user.employee_id));
+  }, [user?.employee_id, !!viewAs]);
 
   // pt.426 — tapping a phone notification (installed app) opens the screen it points at
   useEffect(() => {
@@ -279,6 +281,7 @@ function RootLayoutInner() {
 
   return (
     <View style={{ flex: 1 }}>
+      <ViewAsBanner />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="(tabs)" />
@@ -323,6 +326,7 @@ function RootLayoutInner() {
         <Stack.Screen name="employee-feedback" />
         <Stack.Screen name="change-password" />
         <Stack.Screen name="security-log" />
+        <Stack.Screen name="view-as" />
         <Stack.Screen name="faq" />
       </Stack>
 
@@ -355,7 +359,7 @@ function RootLayoutInner() {
         <View style={styles.userWatermarkContainer} pointerEvents="none">
           {Array.from({ length: 96 }).map((_, i) => (
             <Text key={i} style={[styles.wmTile, { opacity: wmOpacity }]} numberOfLines={1}>
-              {user.employee_id} · {user.display_name || user.name} · {formatTimestamp()}
+              {viewAs ? `${viewAs.by.employee_id} viewing as ` : ''}{user.employee_id} · {user.display_name || user.name} · {formatTimestamp()}
             </Text>
           ))}
         </View>

@@ -1,3 +1,12 @@
+## pt.617 — 2026-12-07
+- View As Staff: Super Admin and 007 open the staff app or the admin portal exactly as any member of staff sees it — view only, no password; nothing can be saved or sent while viewing; the person is not told; every view is in the Security Log (who, as whom, where, how long)
+- Permission Center → Training Access: who plans the trainings, who has the training calendar and the attendance report and why; admins add / remove extra people
+- Download Log (admin portal): who downloaded which attendance file (Staff Attendance, Monthly Attendance Sheet, Training Attendance Report) and when
+- Training Status (admin portal): trainings to come with their day-before reminders, attendance still to mark, tickets waiting for a plan, reminders sent
+- The Procurement / Travel screens inside the portal (their own frame, backend/procurement_web/src/api.js) carry the same view: they open as the person and refuse changes (dist rebuilt)
+- Tests: t617_view_as_training_admin (103/103), ui617_view_as (44, portal + Expo web), ui609_portal_cookie (18) re-run; both 617 suites close any QA view left open by a broken run
+- Not done: the staff app has 291 older TypeScript warnings in other screens (none in the files of this point) — left as they were
+
 ## pt.616 — 2026-12-07
 - Bug: Bushara (165) still got no Excel — she uses the Staff Attendance page, pt.615 had opened only the Monthly Attendance Sheet file
 - The Files switch's middle position is now 'Attendance pages only': Staff Attendance Excel (portal + app) and Monthly Attendance Sheet Excel; every other file stays off

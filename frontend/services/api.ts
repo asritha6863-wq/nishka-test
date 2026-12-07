@@ -104,6 +104,19 @@ api.interceptors.request.use(async (config) => {
   return config;
 });
 
+// ── View As Staff (pt.617) ──────────────────────────────────────────────
+// Super Admin / 007 look at the app as another person, view only. The viewer keeps his own session; this 60-minute grant goes
+// with every call and the server then answers as that person (reads only).
+let viewAsGrant: string | null = null;
+let viewAsEnded: (() => void) | null = null;
+export const setViewAsGrant = (grant: string | null) => {
+  viewAsGrant = grant;
+  if (grant) api.defaults.headers.common['X-View-As'] = grant;
+  else delete api.defaults.headers.common['X-View-As'];
+  clearDownloadToken();
+};
+export const onViewAsEnded = (fn: (() => void) | null) => { viewAsEnded = fn; };
+
 // Sliding refresh (server sends a renewed token after 30 min of use) + auto
 // sign-out when the server says the session is gone.
 api.interceptors.response.use(
@@ -120,6 +133,7 @@ api.interceptors.response.use(
       clearDownloadToken();
       emitUnauthorized(code);
     }
+    if (status === 403 && code === 'view_as_ended' && viewAsGrant) { try { viewAsEnded?.(); } catch {} }
     return Promise.reject(error);
   }
 );
@@ -139,6 +153,7 @@ if (typeof globalThis.fetch === 'function' && !(globalThis as any).__nishkaFetch
           init = { ...(init || {}) };
           const headers = new Headers(init.headers || (typeof input !== 'string' ? input?.headers : undefined) || undefined);
           if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
+          if (viewAsGrant && !headers.has('X-View-As')) headers.set('X-View-As', viewAsGrant);
           init.headers = headers;
         }
       }

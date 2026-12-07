@@ -8,7 +8,38 @@ var _secBlocked = { q: '', days: 30 };
 
 async function renderSecurityLog(c) {
   c.innerHTML = '<div class="card"><h3 style="color:#EF4444;margin:0 0 4px"><i class="fas fa-shield-halved" style="margin-right:6px"></i>Security Log</h3><p style="color:#888;font-size:13px;margin:0">Loading…</p></div>';
-  if (_secTab === 'blocked') await secBlockedLoad(c); else await secLogLoad(c);
+  if (_secTab === 'blocked') await secBlockedLoad(c); else if (_secTab === 'viewas') await secViewAsLoad(c); else await secLogLoad(c);
+}
+
+// pt.617 — View As Staff: who looked at the portal / the app as whom (Super Admin and 007 only may do it; the person is not told)
+var _secViewAsDays = 30;
+async function secViewAsLoad(c) {
+  var d;
+  try {
+    var res = await fetch(API + '/security/view-as?days=' + _secViewAsDays);
+    if (res.status === 403) { c.innerHTML = '<div class="card"><h3 style="color:#EF4444">Security Log</h3><p style="color:#B91C1C">You do not have access to security events.</p></div>'; return; }
+    d = await res.json();
+  } catch (e) { c.innerHTML = '<div class="card"><p style="color:red">Error: ' + secLogEsc(e.message) + '</p></div>'; return; }
+  var rows = d.views || [], td = 'padding:8px 10px;border-bottom:1px solid #F3F4F6;text-align:left;vertical-align:top';
+  var h = '<div class="card" data-testid="sec-viewas-page" style="border-left:4px solid #EF4444">' + secTabsHtml()
+    + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px"><div><h3 style="color:#EF4444;margin:0 0 2px"><i class="fas fa-eye" style="margin-right:6px"></i>View As Staff</h3>'
+    + '<div style="font-size:12px;color:#888">Every time Super Admin or 007 looked at the admin portal or the staff app as another person. View only — nothing can be changed while viewing. <b data-testid="sec-viewas-total">' + rows.length + '</b> in this period.</div></div>'
+    + '<select data-testid="sec-viewas-days" onchange="_secViewAsDays=+this.value;renderSecurityLog(document.getElementById(\'content\'))" style="margin-left:auto;padding:6px 9px;border:1px solid #ccc;border-radius:8px">'
+    + [[7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], [365, 'Last 12 months']].map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === _secViewAsDays ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div>';
+  if (!rows.length) h += '<p data-testid="sec-viewas-empty" style="color:#888">Nobody used View As Staff in this period.</p>';
+  else {
+    h += '<div style="overflow:auto"><table data-testid="sec-viewas-table" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="color:#6B7280;font-size:11.5px;text-transform:uppercase">'
+      + ['When (UAE)', 'Who looked', 'Looked as', 'Where', 'For', 'Pages opened', 'State', 'From'].map(function (x) { return '<th style="' + td + '">' + x + '</th>'; }).join('') + '</tr></thead><tbody>'
+      + rows.map(function (v, i) {
+        return '<tr data-testid="sec-viewas-row-' + i + '"><td style="' + td + ';white-space:nowrap">' + secGstFmt(v.at) + '</td>'
+          + '<td style="' + td + '"><b>' + secLogEsc(v.name) + '</b> #' + secLogEsc(v.employee_id) + '</td>'
+          + '<td style="' + td + '"><b>' + secLogEsc(v.target_name) + '</b> #' + secLogEsc(v.target_id) + '<div style="font-size:11.5px;color:#64748B">' + secLogEsc(String(v.target_role || '').toUpperCase()) + '</div></td>'
+          + '<td style="' + td + '">' + (v.surface === 'portal' ? 'Admin portal' : 'Staff app') + '</td><td style="' + td + '">' + (v.minutes != null ? v.minutes + ' min' : '—') + '</td><td style="' + td + '">' + (v.requests || 0) + '</td>'
+          + '<td style="' + td + '">' + (v.open ? '<b style="color:#B45309">Open now</b>' : '<span style="color:#047857">Ended</span>') + '</td>'
+          + '<td style="' + td + ';font-size:12px;color:#64748B">' + secLogEsc(v.device_label || '') + '<div>' + secLogEsc(v.ip || '') + '</div></td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  c.innerHTML = h + '</div>';
 }
 
 // ── Tabs: Screenshot Attempts | Blocked Attempts (identity gate) ──────────
@@ -21,6 +52,7 @@ function secTabsHtml() {
   return '<div style="display:flex;gap:4px;border-bottom:1px solid #FCA5A5;margin-bottom:14px;padding:0 6px" data-testid="sec-tabs">'
     + tab('screenshots', '<i class="fas fa-camera" style="margin-right:6px"></i>Screenshot Attempts', 'sec-tab-screenshots', 0)
     + tab('blocked', '<i class="fas fa-user-secret" style="margin-right:6px"></i>Blocked Attempts', 'sec-tab-blocked', n)
+    + tab('viewas', '<i class="fas fa-eye" style="margin-right:6px"></i>View As Staff', 'sec-tab-viewas', 0)
     + '</div>';
 }
 function secSwitchTab(key) {

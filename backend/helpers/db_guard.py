@@ -8,12 +8,15 @@ HTTP request skip them unless the query names a ticket (ticket_id / ticket_numbe
 aggregations skip them everywhere (background digests too). Escalation / reminder sweeps (background finds) still see them."""
 import contextvars
 import logging
+import time
 
 from fastapi import HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorCollection, AsyncIOMotorDatabase
 
 logger = logging.getLogger(__name__)
 IN_REQUEST = contextvars.ContextVar("nishka_in_request", default=False)
+VIEW_ONLY = contextvars.ContextVar("nishka_view_only", default=None)   # pt.617 — set while a request is answered for someone who only VIEWS AS another person
+VIEW_ONLY_SECONDS = 180   # a job such a request leaves running writes nothing for this long — and is an ordinary job after it
 PROTECTED_MAX = 10
 PROTECTED = {"tickets", "ticket_categories", "travel_requests", "travel_claims", "proc_requisitions", "proc_purchase_orders", "proc_invoices",
              "proc_payment_requests", "proc_grns", "proc_suppliers", "proc_quotations", "proc_categories", "users", "branches", "departments"}
@@ -45,6 +48,32 @@ def _hide_tests(coll, f, always: bool = False):
 def _blocked(msg: str):
     logger.error("[db-guard] BLOCKED: %s", msg)
     raise HTTPException(status_code=409, detail=f"Safety lock: {msg}. Records can be edited, or deleted one at a time — never all together.")
+
+
+class _Unchanged:
+    """pt.617 — what every write answers while a person only views as someone else: nothing was written."""
+    acknowledged = True
+    inserted_id = upserted_id = None
+    inserted_ids: list = []
+    matched_count = modified_count = deleted_count = inserted_count = upserted_count = 0
+    raw_result: dict = {}
+    upserted_ids: dict = {}
+
+
+def view_only():
+    """The view this code runs under (None = ordinary code)."""
+    v = VIEW_ONLY.get()
+    return v if v and time.monotonic() < v.get("until", 0) else None
+
+
+def _view_only(name: str, claim: bool = False):
+    orig = getattr(AsyncIOMotorCollection, name)
+
+    async def call(self, *args, **kwargs):
+        if view_only():
+            return None if claim else _Unchanged()   # a claim (find-and-change) finds nothing, so nothing is acted on either
+        return await orig(self, *args, **kwargs)
+    return call
 
 
 _orig = {n: getattr(AsyncIOMotorCollection, n) for n in ("find", "find_one", "count_documents", "aggregate", "distinct", "delete_many", "drop")}
@@ -85,6 +114,8 @@ async def _distinct(self, key, filter=None, *args, **kwargs):
 
 
 async def _delete_many(self, filter, *args, **kwargs):
+    if view_only():
+        return _Unchanged()
     if not filter and not _empty_ok(self.name):
         _blocked(f"deleting every record of '{self.name}' is switched off")
     if self.name in PROTECTED:
@@ -95,6 +126,8 @@ async def _delete_many(self, filter, *args, **kwargs):
 
 
 async def _drop(self, *args, **kwargs):
+    if view_only():
+        return None
     if not _empty_ok(self.name):
         _blocked(f"dropping the collection '{self.name}' is switched off")
     return await _orig["drop"](self, *args, **kwargs)
@@ -121,6 +154,10 @@ def install() -> None:
     AsyncIOMotorCollection.distinct = _distinct
     AsyncIOMotorCollection.delete_many = _delete_many
     AsyncIOMotorCollection.drop = _drop
+    for n in ("insert_one", "insert_many", "update_one", "update_many", "replace_one", "delete_one", "bulk_write"):   # pt.617 — view only
+        setattr(AsyncIOMotorCollection, n, _view_only(n))
+    for n in ("find_one_and_update", "find_one_and_replace", "find_one_and_delete"):
+        setattr(AsyncIOMotorCollection, n, _view_only(n, claim=True))
     AsyncIOMotorDatabase.drop_collection = _drop_collection
     AsyncIOMotorClient.drop_database = _drop_database
     AsyncIOMotorCollection._nishka_guard = True

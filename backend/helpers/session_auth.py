@@ -186,9 +186,10 @@ def create_access_token(employee_id: str, session_epoch: int = 0, sid: Optional[
     return jwt.encode(claims, JWT_SECRET, algorithm=JWT_ALG)
 
 
-def create_download_token(claims: dict, path_prefix: str = "/api/") -> str:
+def create_download_token(claims: dict, path_prefix: str = "/api/", view: Optional[dict] = None) -> str:
     """Short-lived (5 min), GET-only token accepted ONLY via `?_tk=` for the
-    given path prefix — so the real session token never appears in a URL."""
+    given path prefix — so the real session token never appears in a URL.
+    pt.617 — minted while viewing as someone, the link is answered as that person too."""
     now = datetime.now(timezone.utc)
     dl = {
         "sub": str(claims["sub"]),
@@ -201,6 +202,8 @@ def create_download_token(claims: dict, path_prefix: str = "/api/") -> str:
         "scope": DOWNLOAD_SCOPE,
         "pth": path_prefix,
     }
+    if view:
+        dl["va"] = {"vid": view["vid"], "by": view["by"], "bsid": view["bsid"], "sub": view["target"], "exp": view["exp"]}
     return jwt.encode(dl, JWT_SECRET, algorithm=JWT_ALG)
 
 
@@ -589,7 +592,21 @@ async def _session_gate(request: Request, call_next):
     if user.get("must_change_password") and path not in _MUST_CHANGE_ALLOWED:
         return _deny(401, "password_change_required", "For your security you need to set a new password. Please sign in again and choose one")
 
+    # pt.617 — View As Staff: the viewer's own sign-in + a grant → answered as the other person, reads only
+    view, real = None, user
+    grant = (claims.get("va") if is_download else request.headers.get("x-view-as")) or None
+    if grant and not path.startswith(("/api/view-as/", "/api/auth/logout")):
+        from helpers import view_as
+        view, why = await view_as.resolve(grant, user, claims)
+        if not view:
+            return _deny(403, "view_as_ended", why)
+        if method not in ("GET", "HEAD") and path not in view_as.WRITES_OK:
+            return _deny(403, "view_only", f"View only — you are viewing as {view['name']}. Nothing was changed.")
+        user = view["user"]
+
     problem = await _identity_problem(user, await _collect_identity(request))
+    if problem and view:
+        return _deny(403, "identity_mismatch", problem[0])
     if problem:
         await _log_security_event(user, request, problem[0], problem[1])
         try:
@@ -603,20 +620,34 @@ async def _session_gate(request: Request, call_next):
 
     request.state.auth_user = user
     request.state.auth_claims = claims
+    request.state.view_as = view
     try:  # pt.401 — remember which app build this employee is on (hourly, fire-and-forget)
         from helpers.app_build import remember_app_build
         remember_app_build(eid, request.headers)
     except Exception:  # noqa: BLE001
         pass
-    response = await call_next(request)
+    if view:   # nothing is written, nothing is sent while the request is answered
+        from helpers.db_guard import VIEW_ONLY, VIEW_ONLY_SECONDS
+        _tok = VIEW_ONLY.set({**view, "until": time.monotonic() + VIEW_ONLY_SECONDS})
+        try:
+            response = await call_next(request)
+        finally:
+            VIEW_ONLY.reset(_tok)
+    else:
+        response = await call_next(request)
     from helpers.download_policy import guard as _download_guard   # pt.576 — managers / employees get no PDF / Excel / CSV
     blocked = await _download_guard(path, user, response)
     if blocked is not None:
         return blocked
+    try:   # pt.617 — Download Log: who took which attendance file
+        from helpers import download_log
+        await download_log.record(request, real, view, claims, response)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"download log failed: {e}")
     if is_download:
         return response
     if time.time() - int(claims.get("iat") or 0) > REFRESH_AFTER_SECONDS:
-        fresh = create_access_token(eid, user.get("session_epoch", 0), claims.get("sid"))
+        fresh = create_access_token(eid, real.get("session_epoch", 0), claims.get("sid"))
         if getattr(request.state, "portal_cookie", False):
             portal_cookie.set_cookie(response, fresh, request, int(ACCESS_HOURS * 3600))   # the page never sees the token
         else:

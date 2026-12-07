@@ -777,6 +777,9 @@ async def send_template(phone: str, template_name: str, values: List[str], *, la
                         header_values: Optional[List[str]] = None, button_values: Optional[List[str]] = None,
                         category: Optional[str] = None, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Approved-template send (POST /v1/whatsapp/send). `values` are the BODY placeholders in order."""
+    from helpers.view_as import viewing   # pt.617 — nothing is sent while someone only views as another person
+    if viewing():
+        return {"success": False, "suppressed": True, "reason": "view_as"}
     cfg = config if config is not None else await get_nexus_config()
     if not cfg:
         return {"success": False, "error": "e& Nexus WhatsApp not configured", "provider": "nexus"}
@@ -845,6 +848,9 @@ async def send_notification(phone: str, message: str, *, template_name: Optional
 
 async def send_text(phone: str, text: str, *, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Session text (POST /v1/whatsapp/text) — Nexus answers 409 when the person has not written to us in 24 h."""
+    from helpers.view_as import viewing   # pt.617 — nothing is sent while someone only views as another person
+    if viewing():
+        return {"success": False, "suppressed": True, "reason": "view_as"}
     cfg = config if config is not None else await get_nexus_config()
     if not cfg:
         return {"success": False, "error": "e& Nexus WhatsApp not configured", "provider": "nexus"}
