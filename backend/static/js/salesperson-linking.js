@@ -19,6 +19,7 @@ async function renderSalespersonLinking(c) {
     window._spLinkData = data;
     c.innerHTML = spLinkingHTML(data);
     _renderSpAutoLinkLog();
+    _spRenderMismatches();
     // pt.251 — rows saved as UNASSIGNED (blank salesperson) → one-tap fix-up
     if (typeof uaRenderPanel === 'function') {
       var uaCard = document.createElement('div');
@@ -125,6 +126,7 @@ function spLinkingHTML(data) {
     + '      <th style="padding:8px">Link to employee</th><th style="padding:8px"></th></tr></thead>'
     + '    <tbody>' + unmatchedRows + '</tbody></table></div>'
     + '</div>'
+    + '<div id="sp-mismatch-host" data-testid="sp-mismatch-host"></div>'
     + '<div class="card">'
     + '  <h3 style="margin:0 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">Existing links'
     + (resigned.length ? '<button class="btn" style="padding:4px 10px;font-size:12px;font-weight:400;color:' + (showResigned ? '#c0392b' : '#666') + '" onclick="toggleSpResigned()" data-testid="sp-toggle-resigned">' + (showResigned ? 'Hide' : 'Show') + ' resigned links (' + resigned.length + ')</button>' : '')
@@ -139,6 +141,61 @@ function spLinkingHTML(data) {
     + '<p style="color:#666;font-size:12px;margin:0 0 10px">Every auto/manual link and unlink — who did it and when — so a wrong link can be traced and undone (use the Unlink button in Existing links).</p>'
     + '<div id="sp-autolink-log" data-testid="sp-autolink-log" style="font-size:12px;color:#666">Loading history…</div>'
     + '</div>';
+}
+
+// pt.622 — bill names that differ from the HR name and are matched only by a guess (part of the name / first name): nothing is
+// saved, so a new joiner with a similar name would detach the bills. One tap saves the link; 'Link all' saves every one.
+async function _spRenderMismatches() {
+  const host = document.getElementById('sp-mismatch-host');
+  if (!host) return;
+  let d;
+  try {
+    const res = await fetch(API + '/salesperson-aliases/mismatches');
+    d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'HTTP ' + res.status);
+  } catch (e) { host.innerHTML = ''; return; }
+  window._spMismatch = d;
+  const rows = d.rows || [];
+  const body = rows.map(function (r, i) {
+    return '<tr data-testid="sp-mismatch-row-' + i + '">'
+      + '<td style="padding:8px;font-weight:600">' + _spEsc(r.sales_name) + '</td>'
+      + '<td style="padding:8px">' + _spEsc(r.employee_id + ' — ' + r.employee_name) + '</td>'
+      + '<td style="padding:8px;color:#92400E">' + _spEsc(r.how) + '</td>'
+      + '<td style="padding:8px">' + r.bills + '</td>'
+      + '<td style="padding:8px;color:#666">' + _spEsc((r.stores || []).join(', ')) + '</td>'
+      + '<td style="padding:8px">' + (d.can_link ? '<button class="btn btn-primary" style="padding:6px 12px" onclick="spLinkMismatch(' + i + ')" data-testid="sp-mismatch-link-' + i + '">Link</button>' : '') + '</td></tr>';
+  }).join('') || '<tr><td colspan="6" data-testid="sp-mismatch-none" style="color:#16a34a;padding:14px">✓ No bill name is matched by a guess — every differing name is a saved link.</td></tr>';
+  host.innerHTML = '<div class="card" style="margin-bottom:16px" data-testid="sp-mismatch-card">'
+    + '<h3 style="margin:0 0 4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">Bill name differs from the HR name'
+    + (rows.length > 1 && d.can_link ? '<button class="btn btn-primary" style="padding:5px 12px;font-size:12px" onclick="spLinkMismatch()" data-testid="sp-mismatch-link-all">Link all ' + rows.length + '</button>' : '') + '</h3>'
+    + '<p style="color:#666;font-size:12px;margin:0 0 10px" data-testid="sp-mismatch-info">'
+    + (rows.length ? '<b style="color:#B45309">' + rows.length + '</b> name' + (rows.length === 1 ? ' is' : 's are') + ' matched only by a guess — today the bills reach the person because nobody else has a similar name. <b>Link</b> saves it for good. ' : '')
+    + '<b>' + (d.linked || 0) + '</b> differing name' + (d.linked === 1 ? ' is' : 's are') + ' a saved link already (see Existing links). Bills of the last 6 months, active staff.'
+    + (d.can_link ? '' : ' Only 007, JIJI (110) and SuperAdmin can link.') + '</p>'
+    + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse" data-testid="sp-mismatch-table">'
+    + '<thead><tr style="text-align:left;border-bottom:2px solid #eee;font-size:12px;color:#666"><th style="padding:8px">Name on bills</th><th style="padding:8px">Employee (HR name)</th>'
+    + '<th style="padding:8px">Matched by</th><th style="padding:8px">Bills</th><th style="padding:8px">Stores</th><th style="padding:8px"></th></tr></thead>'
+    + '<tbody>' + body + '</tbody></table></div>'
+    + '<p id="sp-mismatch-msg" data-testid="sp-mismatch-msg" style="font-size:12.5px;font-weight:600;color:#166534;margin:8px 0 0;min-height:16px"></p></div>';
+}
+
+async function spLinkMismatch(i) {
+  const d = window._spMismatch || {};
+  const r = i === undefined ? null : (d.rows || [])[i];
+  if (i !== undefined && !r) return;
+  try {
+    const res = await fetch(API + '/salesperson-aliases/mismatches/link', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r ? { sales_name: r.sales_name } : {}),
+    });
+    const out = await res.json();
+    if (!res.ok) throw new Error(typeof out.detail === 'string' ? out.detail : 'Failed to link');
+    window._spMismatchDone = out.count === 1 ? 'Linked: ' + out.linked[0].sales_name + ' → ' + out.linked[0].employee_name + ' (' + out.linked[0].employee_id + ')' : 'Linked ' + out.count + ' names';
+    await renderSalespersonLinking(document.getElementById('content'));
+    setTimeout(function () { const m = document.getElementById('sp-mismatch-msg'); if (m) m.textContent = window._spMismatchDone || ''; }, 1500);
+  } catch (e) {
+    const m = document.getElementById('sp-mismatch-msg');
+    if (m) { m.style.color = '#B91C1C'; m.textContent = 'Could not link: ' + e.message; }
+  }
 }
 
 async function _renderSpAutoLinkLog() {

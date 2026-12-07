@@ -6,7 +6,7 @@ view and the PDF/Excel reports show "<code> — <name>" only when a name resolve
 to an employee. This module lets an admin manually link the leftover names once.
 The mapping is consumed by `helpers.salesperson_match.resolve_salesperson_codes`.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Body, Query, Request
 
@@ -406,6 +406,70 @@ async def set_salesperson_alias(request: Request, payload: dict = Body(...)):
     await _log_alias_event("link", sales_name, employee_id, emp.get("name"),
                            requester_id, await _actor_name(requester_id))
     return {"success": True, "alias": doc}
+
+
+# ───────────────── pt.622 — Name Mismatch List ─────────────────
+GUESS_RULES = {"token_subset": "part of the name", "first_name": "first name only"}
+
+
+async def name_mismatches() -> dict:
+    """Bill names of the last 6 months that differ from the HR name of the ACTIVE employee they belong to.
+    `rows` = matched only by a guess (part of the name / first name; nothing is saved, so a new joiner with a similar name
+    would detach the bills) → one tap saves the link. `linked` = differing names that are saved links already."""
+    since = (datetime.now(timezone.utc) - timedelta(days=183)).date().isoformat()
+    bills = await db["sales_invoices"].aggregate([
+        {"$match": {"date": {"$gte": since}, "sales_person": {"$nin": [None, ""]}}},
+        {"$group": {"_id": "$sales_person", "invs": {"$addToSet": "$invoice_no"}, "last": {"$max": "$date"}, "brs": {"$addToSet": "$branch"}}},
+        {"$project": {"bills": {"$size": "$invs"}, "last": 1, "brs": 1}},
+    ]).to_list(None)
+    resolved = await resolve_salesperson_codes(db, [b["_id"] for b in bills])
+    active = {str(u["employee_id"]): u async for u in db["users"].find(
+        {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}}, {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1})}
+    rows, linked = [], 0
+    for b in bills:
+        hit = resolved.get(b["_id"]) or {}
+        emp = active.get(str(hit.get("code") or ""))
+        if not emp or normalize_person_name(b["_id"]) == normalize_person_name(emp.get("name")):
+            continue
+        if hit.get("rule") not in GUESS_RULES:
+            linked += 1
+            continue
+        rows.append({"sales_name": b["_id"], "employee_id": emp["employee_id"], "employee_name": emp.get("name") or "", "branch_id": emp.get("branch_id") or "",
+                     "rule": hit["rule"], "how": GUESS_RULES[hit["rule"]], "bills": int(b.get("bills") or 0), "last_bill": b.get("last") or "",
+                     "stores": sorted(str(x) for x in (b.get("brs") or []) if x)})
+    rows.sort(key=lambda r: (-r["bills"], r["sales_name"]))
+    return {"rows": rows, "count": len(rows), "linked": linked, "since": since}
+
+
+@router.get("/salesperson-aliases/mismatches")
+async def list_name_mismatches(request: Request):
+    return {**await name_mismatches(), "can_link": can_view_full_profile(current_actor(request))}
+
+
+async def link_mismatches(rid: str, sales_name: str = "") -> list:
+    """Save the guessed match as a link — one bill name, or (no name) every name on the list → the rows that were linked."""
+    only = normalize_person_name(sales_name or "")
+    clear_salesperson_match_cache()
+    todo = [r for r in (await name_mismatches())["rows"] if not only or normalize_person_name(r["sales_name"]) == only]
+    if only and not todo:
+        raise HTTPException(status_code=404, detail="That name is not on the list any more — it is linked already or has no bills in the last 6 months")
+    actor_name = await _actor_name(rid)
+    for r in todo:
+        key = normalize_person_name(r["sales_name"])
+        await db[ALIAS_COL].update_one({"sales_name_norm": key}, {"$set": {
+            "sales_name": r["sales_name"], "sales_name_norm": key, "employee_id": r["employee_id"], "employee_name": r["employee_name"],
+            "branch_id": r["branch_id"], "updated_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+        await _log_alias_event("link", r["sales_name"], r["employee_id"], r["employee_name"], rid, actor_name, confidence=r["how"])
+    clear_salesperson_match_cache()
+    return todo
+
+
+@router.post("/salesperson-aliases/mismatches/link")
+async def link_name_mismatches(request: Request, payload: dict = Body(default={})):
+    """One tap: `sales_name` = that bill name · without it = every name on the list."""
+    _gate_alias_edit(request)
+    done = await link_mismatches(str(current_actor(request).get("employee_id") or ""), payload.get("sales_name") or "")
+    return {"success": True, "count": len(done), "linked": [{"sales_name": r["sales_name"], "employee_id": r["employee_id"], "employee_name": r["employee_name"]} for r in done]}
 
 
 @router.delete("/salesperson-aliases")

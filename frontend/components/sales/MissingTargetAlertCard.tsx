@@ -11,6 +11,7 @@ export const MissingTargetAlertCard: React.FC<{ employeeId: string }> = ({ emplo
   const [busy, setBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<any[] | null>(null);
   const [note, setNote] = useState('');
+  const [hrPreview, setHrPreview] = useState<any>(null);
 
   const load = useCallback(() => {
     api.get('/sales-dashboard/targets/missing-alert/status', { params: { employee_id: employeeId }, timeout: 90000 }).then((r) => setSt(r.data)).catch(() => setSt(null));
@@ -32,8 +33,23 @@ export const MissingTargetAlertCard: React.FC<{ employeeId: string }> = ({ emplo
     if (r) setSt((x: any) => ({ ...x, config: r.data }));
   };
 
+  // pt.622 — the daily note to HR (from the 4th, same hour): on / off + today's note without sending
+  const toggleHr = async (v: boolean) => {
+    const r = await api.put('/sales-dashboard/targets/missing-alert/settings', { hr_daily: v }, { params: { employee_id: employeeId } }).catch(() => null);
+    if (r) setSt((x: any) => ({ ...x, config: r.data }));
+  };
+  const previewHr = async () => {
+    setBusy('hr');
+    try {
+      const r = await api.post('/sales-dashboard/targets/missing-alert/hr-run', null, { params: { employee_id: employeeId, dry_run: true }, timeout: 120000 });
+      setHrPreview(r.data);
+    } catch (e: any) { setHrPreview({ error: e?.response?.data?.detail || 'Could not load.' }); }
+    finally { setBusy(null); }
+  };
+
   if (!st) return null;
   const cfg = st.config || {};
+  const nth = (d: number) => `${d}${d === 1 ? 'st' : d === 2 ? 'nd' : d === 3 ? 'rd' : 'th'}`;
   const stores = Object.entries(st.stores || {}) as [string, number][];
   return (
     <View style={s.card} testID="missing-alert-card">
@@ -68,12 +84,39 @@ export const MissingTargetAlertCard: React.FC<{ employeeId: string }> = ({ emplo
           ))}
         </View>
       )}
+      <View style={s.hr} testID="hr-note-box">
+        <View style={s.head}>
+          <Ionicons name="notifications-outline" size={16} color="#15803D" />
+          <Text style={s.title}>Daily note to HR</Text>
+          <Switch value={!!cfg.hr_daily} onValueChange={toggleHr} testID="hr-note-toggle" />
+        </View>
+        <Text style={s.sub} testID="hr-note-schedule">
+          {cfg.hr_daily ? `Every day from the ${nth(cfg.hr_from_day)} at ${String(cfg.hour_uae).padStart(2, '0')}:00 UAE while somebody has no GP target` : 'Switched off'} — bell, WhatsApp and e-mail to everyone with the HR role. It stops by itself once nobody is missing.
+        </Text>
+        {cfg.hr_last ? <Text style={s.meta} testID="hr-note-last">Last run {when(cfg.hr_last.at)} · {cfg.hr_last.staff_missing ? `${cfg.hr_last.staff_missing} staff missing · ${cfg.hr_last.told} told` : 'nobody missing, nothing sent'}</Text> : null}
+        <View style={s.btns}>
+          <TouchableOpacity style={s.ghost} onPress={previewHr} disabled={!!busy} testID="hr-note-preview">
+            {busy === 'hr' ? <ActivityIndicator size="small" color="#15803D" /> : <Text style={s.ghostText}>Preview today's note</Text>}
+          </TouchableOpacity>
+        </View>
+        {hrPreview && (
+          <View style={s.msg} testID="hr-note-preview-box">
+            {hrPreview.error ? <Text style={s.msgText}>{hrPreview.error}</Text> : !hrPreview.staff_missing ? <Text style={s.msgText}>Nobody is missing — no note would be sent.</Text> : (
+              <>
+                <Text style={s.msgTo} testID="hr-note-preview-to">To: {(hrPreview.to || []).map((p: any) => `${p.name} (${p.employee_id})${p.whatsapp ? '' : ' · no WhatsApp number'}${p.email ? '' : ' · no e-mail'}`).join(', ') || 'nobody has the HR role'}</Text>
+                <Text style={s.msgText} testID="hr-note-preview-text">{hrPreview.text}</Text>
+              </>
+            )}
+          </View>
+        )}
+      </View>
     </View>
   );
 };
 
 const s = StyleSheet.create({
   card: { backgroundColor: '#F0FDF4', borderColor: '#BBF7D0', borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 12 },
+  hr: { borderTopWidth: 1, borderTopColor: '#BBF7D0', marginTop: 12, paddingTop: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   title: { flex: 1, fontSize: 14, fontWeight: '800', color: '#14532D' },
   sub: { fontSize: 12, color: '#166534', marginTop: 4 },

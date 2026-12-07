@@ -105,12 +105,11 @@ async def ui_part(b, errs, A, blank_before):
     await pg.wait_for_timeout(800)
     await box(SYAM).fill("16500")
     await pg.locator(T("est-save-btn")).first.click()
-    for _ in range(120):
-        if any("updated for December 2026" in m for m in said):
-            break
-        await pg.wait_for_timeout(500)
+    await pg.locator(T("est-receipt")).first.wait_for(timeout=120000)   # pt.622 — the 'Saved' notice is a receipt on the page now
+    rec = await pg.locator(T("est-receipt")).first.inner_text()
+    await pg.locator(T("est-receipt-done")).first.click()
     await pg.wait_for_timeout(4000)
-    ok("type 16,500 → Save Targets → 'Saved'", any("1 GP target updated for December 2026" in m for m in said), said[-2:])
+    ok("type 16,500 → Save Targets → 'Saved' receipt with the amount", "Saved — 1 person" in rec and "GP target AED 16,500" in rec and "December 2026" in rec and not said, (rec, said[-2:]))
     ok("…the box still shows 16,500 after the page reloaded its numbers", await box(SYAM).input_value() == "16500", await box(SYAM).input_value())
     rows = list(db.employee_sales_targets.find({"employee_id": "219", "year": 2026, "month": 12}, {"_id": 0}))
     ok("…and the database holds ONE December row for him, under the clean name", len(rows) == 1 and rows[0]["employee_name"] == SYAM and rows[0]["gp_target_amount"] == 16500.0, rows)
@@ -124,13 +123,10 @@ async def ui_part(b, errs, A, blank_before):
     await box(RAHUL).wait_for(state="attached", timeout=180000)
     await pg.fill(T("est-search"), "RAHUL")
     await pg.wait_for_timeout(800)
-    n = len(said)
     await box(RAHUL).fill("9500")
     await pg.locator(T("est-save-btn")).first.click()
-    for _ in range(120):
-        if len(said) > n:
-            break
-        await pg.wait_for_timeout(500)
+    await pg.locator(T("est-receipt")).first.wait_for(timeout=120000)
+    await pg.locator(T("est-receipt-done")).first.click()
     await pg.wait_for_timeout(3000)
     r = db.employee_sales_targets.find_one({"employee_id": "148", "year": 2026, "month": 12}, {"_id": 0}) or {}
     ok("a GP save from the page keeps the person's Sales target (70,000) and scheme target", r.get("gp_target_amount") == 9500.0 and r.get("target_amount") == 70000.0 and r.get("scheme_target_amount") == 3250.0, r)

@@ -17,6 +17,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
+import { NameMismatchCard } from '../../components/sales/NameMismatchCard';
+import { TargetSaveReceipt, Receipt, ReceiptRow } from '../../components/sales/TargetSaveReceipt';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { OpeningPackCard, PackStaff } from '../../components/sales/OpeningPackCard';
@@ -137,6 +139,7 @@ export default function EmployeeSalesTargets() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);   // pt.622 — on-screen save receipt
 
   const today = new Date();
   const [year, setYear] = useState(today.getFullYear());
@@ -348,9 +351,9 @@ export default function EmployeeSalesTargets() {
     const editableDirty = dirty.filter(d => canEditBranch(d.branch));
 
     if (editableDirty.length === 0) {
-      notify('Nothing to save', blocked.length > 0
+      setReceipt({ kind: 'info', title: 'Nothing to save', notes: [blocked.length > 0
         ? `All ${blocked.length} edited row(s) are in a branch you don't own. Open the app as the director of that store to edit.`
-        : 'Edit at least one GP or Scheme target before saving.');
+        : 'Edit at least one GP or Scheme target before saving.'] });
       return;
     }
 
@@ -370,40 +373,41 @@ export default function EmployeeSalesTargets() {
         `/sales-dashboard/targets/employee/bulk?assigned_by=${encodeURIComponent(assignedBy)}`,
         payload,
       );
-      const auditCount = res.data?.audit_entries || 0;
-      const serverSkipped = (res.data?.skipped_locked || []).length;
+      const serverSkipped: string[] = res.data?.skipped_locked || [];
       const closedSkipped: string[] = res.data?.skipped_closed || [];   // pt.484
       // pt.406 — name check from the server: bill spelling differs (auto-mapped by code) / not linked to anyone
       const warns: Array<{ kind: string; name: string; pos_name?: string; code?: string }> = res.data?.warnings || [];
       const unmatched = warns.filter(w => w.kind === 'unmatched');
-      const mism = warns.filter(w => w.kind === 'pos_mismatch');
-      const nameNote =
-        (mism.length
-          ? `\n\n⚠ ${mism.length} name(s) are spelled differently on bills — linked by employee code automatically: ` +
-            mism.slice(0, 4).map(w => `${w.name} → ${w.pos_name}`).join(', ') + (mism.length > 4 ? ', …' : '')
-          : '') +
-        (unmatched.length
-          ? `\n\n✗ ${unmatched.length} name(s) not found in Employee Management (saved by name only, will not link to bills): ` +
-            unmatched.slice(0, 4).map(w => w.name).join(', ') + (unmatched.length > 4 ? ', …' : '')
-          : '');
-      const nGp = editableDirty.filter(d => d.gp !== undefined).length;
-      const nSc = editableDirty.filter(d => d.scheme !== undefined).length;
-      const what = [nGp ? `${nGp} GP target${nGp > 1 ? 's' : ''}` : '', nSc ? `${nSc} scheme target${nSc > 1 ? 's' : ''}` : ''].filter(Boolean).join(' + ');
-      const successMsg =
-        `${what} updated for ${MONTHS_FULL[month-1]} ${year}.\n${auditCount} change(s) logged.` +
-        (blocked.length > 0
-          ? `\n\n${blocked.length} row(s) skipped client-side (other branch).`
-          : '') +
-        (serverSkipped > 0
-          ? `\n${serverSkipped} row(s) blocked by server (outside your branch scope).`
-          : '') +
-        (closedSkipped.length > 0
-          ? `\n\n🔒 ${closedSkipped.length} row(s) not saved — ${closedSkipped[0].split(': ').slice(1).join(': ')}`
-          : '') + nameNote;
-      notify('Saved', successMsg);
+      // pt.622 — an on-screen receipt with what the server now holds for each person (was: a browser pop-up with counts only)
+      type SavedRow = { employee_name: string; branch: string; gp_target_amount: number; gp_was: number; gp_sent: boolean; scheme_target_amount: number; scheme_was: number; scheme_sent: boolean };
+      const rows: ReceiptRow[] = ((res.data?.saved || []) as SavedRow[]).map(r => ({
+        name: r.employee_name, branch: r.branch,
+        ...(r.gp_sent ? { gp: r.gp_target_amount, gpWas: r.gp_was } : {}),
+        ...(r.scheme_sent ? { scheme: r.scheme_target_amount, schemeWas: r.scheme_was } : {}),
+      }));
+      const notes = [
+        blocked.length > 0 ? `${blocked.length} row(s) not sent — they are in a branch you don't own.` : '',
+        serverSkipped.length > 0 ? `${serverSkipped.length} row(s) not saved — outside your branch scope: ${serverSkipped.slice(0, 4).join(', ')}` : '',
+        closedSkipped.length > 0 ? `${closedSkipped.length} row(s) not saved — ${closedSkipped[0].split(': ').slice(1).join(': ')}` : '',
+        unmatched.length > 0 ? `${unmatched.length} name(s) not found in Employee Management (saved by name only, will not link to bills): ${unmatched.slice(0, 4).map(w => w.name).join(', ')}` : '',
+      ].filter(Boolean);
+      const when = formatDateTimeDDMMYYYY(res.data?.saved_at || new Date().toISOString());
+      setReceipt(rows.length
+        ? { kind: 'saved', title: `Saved — ${rows.length} ${rows.length === 1 ? 'person' : 'people'}`, sub: `${MONTHS_FULL[month-1]} ${year} · ${when}`, rows, notes }
+        : { kind: 'info', title: 'Nothing was saved', sub: `${MONTHS_FULL[month-1]} ${year}`, notes });
+      // the boxes show the saved amounts at once (the reload below takes a few seconds — the old amount must not flash back)
+      setExistingGpTargets(prev => {
+        const next = { ...prev };
+        rows.forEach(r => { if (r.gp !== undefined) next[r.name] = r.gp; });
+        return next;
+      });
+      setSchemeRows(prev => {
+        const next = { ...prev };
+        rows.forEach(r => { const k = r.name.toUpperCase(); if (r.scheme !== undefined && next[k]) next[k] = { ...next[k], target: r.scheme }; });
+        return next;
+      });
       // Clear the just-saved rows so the "edited" badge resets and the saved
-      // values flow back from existingGpTargets on reload — gives the user
-      // clear confirmation the save persisted (load() keeps other staged edits).
+      // values flow back from existingGpTargets on reload (load() keeps other staged edits).
       setGpEdits(prev => {
         const next = { ...prev };
         editableDirty.forEach(d => { delete next[d.name]; });
@@ -417,7 +421,7 @@ export default function EmployeeSalesTargets() {
       await load();
     } catch (e: any) {
       const msg = e?.response?.data?.detail || e?.message || 'Save failed';
-      notify('Error', String(msg));
+      setReceipt({ kind: 'error', title: 'Not saved', sub: 'Nothing was changed — your typed amounts are still on the page.', notes: [String(msg)] });
     } finally {
       setSaving(false);
     }
@@ -1006,6 +1010,9 @@ export default function EmployeeSalesTargets() {
                 </View>
               </View>
             )}
+
+            {/* pt.622 — bill names matched only by a guess: one tap saves the link (007 / Jiji / SuperAdmin) */}
+            <NameMismatchCard onLinked={load} />
 
             {/* Unassigned salespeople banner */}
             {unassigned.length > 0 && (
@@ -1770,6 +1777,8 @@ export default function EmployeeSalesTargets() {
               )}
             </TouchableOpacity>
           </View>
+
+          <TargetSaveReceipt receipt={receipt} onClose={() => setReceipt(null)} />
 
           {/* Audit history modal */}
           <Modal

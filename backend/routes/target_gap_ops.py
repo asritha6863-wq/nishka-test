@@ -1,5 +1,7 @@
 """pt.488 — Staff GP targets: WhatsApp the Store Directors on the 3rd when targets are still empty · Opening pack
-(a store's Target-sheet GP shared across its sales staff by role, pre-filled for the director to adjust)."""
+(a store's Target-sheet GP shared across its sales staff by role, pre-filled for the director to adjust).
+pt.622 — from the 4th, every day at the same hour: a note to HR (bell + WhatsApp + e-mail) listing the sales staff who still
+have no GP target; it stops by itself once nobody is missing."""
 import asyncio
 import calendar
 import logging
@@ -46,7 +48,8 @@ async def _admin(employee_id: str) -> dict:
 async def get_alert_settings() -> dict:
     d = await db[SETTINGS].find_one({"_id": "settings"}) or {}
     return {"enabled": d.get("enabled", True), "day": int(d.get("day") or 3),
-            "hour_uae": int(d["hour_uae"]) if d.get("hour_uae") is not None else 10, "last_sent": d.get("last_sent")}
+            "hour_uae": int(d["hour_uae"]) if d.get("hour_uae") is not None else 10, "last_sent": d.get("last_sent"),
+            "hr_daily": d.get("hr_daily", True), "hr_from_day": int(d.get("hr_from_day") or 4), "hr_last": d.get("hr_last")}
 
 
 async def _roster(year: int, month: int, branch: Optional[str] = None):
@@ -179,11 +182,109 @@ async def run_missing_target_alert(force: bool = False, dry_run: bool = False, r
             "messages": [{k: v for k, v in mm.items() if k != "_u"} for mm in msgs]}
 
 
+# ───────────────────────── pt.622 — daily note to HR ─────────────────────────
+async def hr_people(qa: bool) -> list:
+    """Everyone with the HR role (for a QA actor: the QA admin only)."""
+    from helpers.admin_alerts import qa_admin_id
+    from routes.procurement_alerts import _contacts
+    return await _contacts({"employee_id": qa_admin_id()} if qa else {"role": "hr", "is_test_account": {"$ne": True}})
+
+
+def hr_note_texts(year: int, month: int, stores: Dict[str, List[dict]]) -> dict:
+    import html as _h
+    from routes.procurement_alerts import app_url
+    n = sum(len(v) for v in stores.values())
+    title = f"{_label(year, month)}: {n} sales staff still have no GP target"
+    todo = "Set them in Nishka One → Set Targets, or tag anyone on leave / newly joined in Target Reminder so they drop off this list."
+    link = f"{app_url()}/director/employee-sales-targets"
+    rows = "".join(
+        f"<tr><td colspan='3' style='padding:10px 10px 4px;font-size:12px;font-weight:700;color:#9F1239;letter-spacing:.06em'>{_h.escape(b)} · {len(p)}</td></tr>"
+        + "".join(f"<tr><td style='padding:4px 10px;font-size:13px;color:#111827'>{_h.escape(x['name'] or '')}</td><td style='padding:4px 10px;font-size:12px;color:#6B7280'>{_h.escape(str(x['employee_id'] or ''))}</td>"
+                  f"<td style='padding:4px 10px;font-size:12px;color:#6B7280'>{_h.escape(x['designation'] or '')}</td></tr>" for x in p)
+        for b, p in stores.items())
+    html = f"""<html><body style="margin:0;background:#F6F7F9;font-family:Segoe UI,Arial,sans-serif;color:#111827">
+  <div style="max-width:600px;margin:24px auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E5E7EB">
+    <div style="background:#9F1239;color:#fff;padding:14px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700">Nishka One · Staff GP targets</div>
+    <div style="padding:20px">
+      <h2 style="margin:0 0 6px;font-size:18px">{_h.escape(title)}</h2>
+      <p style="margin:0 0 14px;font-size:14px;color:#374151">{_h.escape(todo)}</p>
+      <table style="border-collapse:collapse;width:100%;background:#F9FAFB;border-radius:10px">{rows}</table>
+      <p style="margin:18px 0 0"><a href="{link}" style="display:inline-block;background:#9F1239;color:#fff;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:999px;font-size:14px">Open Set Targets</a></p>
+      <p style="margin:14px 0 0;font-size:11px;color:#9CA3AF">Sent every day from the 4th while somebody has no GP target. Switch it off in Nishka One → Set Targets → Reminder. Automated — please do not reply.</p>
+    </div></div></body></html>"""
+    return {"title": title, "message": " · ".join(_store_line(b, p) for b, p in stores.items()) + ". " + todo,
+            "wa": f"{title}\n" + "\n".join("• " + _store_line(b, p, cap=30) for b, p in stores.items()) + f"\n{todo}\n{link}",
+            "subject": f"[Nishka One] {title}", "html": html}
+
+
+async def run_hr_daily_note(force: bool = False, dry_run: bool = False, requested_by: str = "") -> dict:
+    """Once a day from `hr_from_day` at `hour_uae` (UAE): tell HR who still has no GP target this month. A QA actor only ever
+    reaches the QA admin's bell. `force` = now, whatever the day / hour (the page's test buttons)."""
+    from helpers.head_left import _state
+    from helpers.notifications import create_notification
+    from routes.email_service import send_email
+    from routes.whatsapp_service import send_whatsapp_text
+    cfg, now = await get_alert_settings(), _uae_now()
+    today = now.date().isoformat()
+    if not force:
+        if not cfg["hr_daily"]:
+            return {"skipped": True, "reason": "disabled"}
+        if now.day < cfg["hr_from_day"] or now.hour < cfg["hour_uae"]:
+            return {"skipped": True, "reason": "not note time"}
+        if (cfg.get("hr_last") or {}).get("date") == today:
+            return {"skipped": True, "reason": "already done today"}
+    actor = (await _user(requested_by)) if requested_by else {}
+    qa = bool((actor or {}).get("is_test_account"))
+    y, m = now.year, now.month
+    missing = await missing_targets(y, m)
+    n = sum(len(p) for p in missing.values())
+    summary = {"kind": "hr_daily", "date": today, "month": f"{y}-{m:02d}", "label": _label(y, m), "stores": {b: len(p) for b, p in missing.items()}, "staff_missing": n}
+    t = hr_note_texts(y, m, missing) if n else {}
+    people = await hr_people(qa and not dry_run) if n else []
+    if dry_run:
+        return {"dry_run": True, **summary, "missing": missing, "title": t.get("title", ""), "text": t.get("wa", ""),
+                "to": [{"employee_id": p["employee_id"], "name": p["name"], "whatsapp": bool(p.get("mobile")), "email": bool(p.get("email"))} for p in people]}
+    if not force:   # the day is taken in one step, so two server processes never both send it
+        from pymongo.errors import DuplicateKeyError
+        try:
+            await db[SETTINGS].update_one({"_id": "settings", "hr_last.date": {"$ne": today}}, {"$set": {"hr_last": {"date": today, "staff_missing": n, "told": 0}}}, upsert=True)
+        except DuplicateKeyError:
+            return {"skipped": True, "reason": "already done today"}
+    rows, mobiles, mails = [], set(), set()
+    for p in people:
+        row = {"employee_id": p["employee_id"], "name": p["name"], "inapp": "sent", "whatsapp": None, "email": None}
+        try:
+            await create_notification(title=t["title"], message=t["message"], notification_type="targets_missing_hr", recipient_employee_id=p["employee_id"],
+                                      reference_type="targets", reference_id=f"{summary['month']}:{today}")
+        except Exception as e:  # noqa: BLE001
+            row["inapp"] = f"failed: {e}"
+        if not qa and p.get("mobile") and p["mobile"] not in mobiles:
+            mobiles.add(p["mobile"])
+            try:
+                row["whatsapp"] = _state(await send_whatsapp_text(p["mobile"], t["wa"], context={"module": "targets", "kind": "missing_gp_targets_hr", "employee_id": p["employee_id"]}))
+            except Exception as e:  # noqa: BLE001
+                row["whatsapp"] = f"failed: {e}"
+        if not qa and p.get("email") and p["email"] not in mails:
+            mails.add(p["email"])
+            try:
+                row["email"] = _state(await send_email([p["email"]], t["subject"], t["html"]))
+            except Exception as e:  # noqa: BLE001
+                row["email"] = f"failed: {e}"
+        rows.append(row)
+    at = datetime.now(timezone.utc).isoformat()
+    if n:
+        await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "at": at, "by": requested_by or "scheduler", "forced": force, "qa": qa, **summary,
+                                  "title": t["title"], "text": t["wa"], "rows": rows})
+    if not qa:   # also when nobody is missing: the day is done, the roster is not worked out again until tomorrow
+        await db[SETTINGS].update_one({"_id": "settings"}, {"$set": {"hr_last": {"date": today, "at": at, "staff_missing": n, "told": len(rows)}}}, upsert=True)
+    return {**summary, "told": rows}
+
+
 _task = None
 
 
 async def _loop():
-    logger.info("[missing-targets] 3rd-of-month WhatsApp scheduler started")
+    logger.info("[missing-targets] scheduler started (3rd: Store Directors · from the 4th: daily note to HR)")
     await asyncio.sleep(240)
     while True:
         try:
@@ -192,6 +293,12 @@ async def _loop():
                 logger.info("[missing-targets] sent: %s directors, %s WhatsApp", res.get("directors"), len(res.get("whatsapp_sent") or []))
         except Exception as e:  # noqa: BLE001
             logger.error("[missing-targets] loop error: %s", e)
+        try:
+            res = await run_hr_daily_note()
+            if not res.get("skipped"):
+                logger.info("[missing-targets] HR daily note: %s staff missing, told %s", res.get("staff_missing"), [r["employee_id"] for r in res.get("told") or []])
+        except Exception as e:  # noqa: BLE001
+            logger.error("[missing-targets] HR daily note error: %s", e)
         await asyncio.sleep(600)
 
 
@@ -204,6 +311,8 @@ class AlertSettingsBody(BaseModel):
     enabled: Optional[bool] = None
     day: Optional[int] = None
     hour_uae: Optional[int] = None
+    hr_daily: Optional[bool] = None      # pt.622 — the daily note to HR
+    hr_from_day: Optional[int] = None
 
 
 @router.get("/missing-alert/status")
@@ -212,7 +321,7 @@ async def missing_alert_status(employee_id: str = Query(...), year: Optional[int
     now = _uae_now()
     y, m = year or now.year, month or now.month
     missing = await missing_targets(y, m)
-    last = await db[LOG].find_one({"only_me": {"$ne": True}}, {"_id": 0, "messages": 0}, sort=[("at", -1)])
+    last = await db[LOG].find_one({"only_me": {"$ne": True}, "kind": {"$ne": "hr_daily"}}, {"_id": 0, "messages": 0}, sort=[("at", -1)])
     return {"config": await get_alert_settings(), "month": f"{y}-{m:02d}", "label": _label(y, m),
             "stores": {b: len(p) for b, p in missing.items()}, "staff_missing": sum(len(p) for p in missing.values()), "last_log": last}
 
@@ -225,6 +334,13 @@ async def missing_alert_run(employee_id: str = Query(...), dry_run: bool = Query
     return await run_missing_target_alert(force=True, dry_run=dry_run, requested_by=employee_id, only_me=only_me, year=year, month=month)
 
 
+@router.post("/missing-alert/hr-run")
+async def missing_alert_hr_run(employee_id: str = Query(...), dry_run: bool = Query(True)):
+    """pt.622 — dry_run → today's note to HR without sending (who would get it + the text) · else send it now."""
+    await _admin(employee_id)
+    return await run_hr_daily_note(force=True, dry_run=dry_run, requested_by=employee_id)
+
+
 @router.put("/missing-alert/settings")
 async def missing_alert_settings(body: AlertSettingsBody, employee_id: str = Query(...)):
     await _admin(employee_id)
@@ -233,6 +349,8 @@ async def missing_alert_settings(body: AlertSettingsBody, employee_id: str = Que
         raise HTTPException(status_code=400, detail="day must be 1–28")
     if "hour_uae" in upd and not 0 <= upd["hour_uae"] <= 23:
         raise HTTPException(status_code=400, detail="hour_uae must be 0–23")
+    if "hr_from_day" in upd and not 1 <= upd["hr_from_day"] <= 28:
+        raise HTTPException(status_code=400, detail="hr_from_day must be 1–28")
     if upd:
         upd["updated_by"] = employee_id
         upd["updated_at"] = datetime.now(timezone.utc).isoformat()

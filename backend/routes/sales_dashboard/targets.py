@@ -396,6 +396,7 @@ async def set_employee_targets_bulk(
     enforce_lock = actor_role in _scoped_roles and _allowed_lock is not None
 
     updated = 0
+    saved: List[Dict] = []   # pt.622 — what is in the database now, row by row (the page shows it as a receipt)
     consolidated = 0  # count of stale other-branch rows removed (v213.147)
     skipped_locked: List[str] = []
     skipped_closed: List[str] = []   # pt.484 — past months: last month HR / 007 only, older months closed
@@ -506,6 +507,9 @@ async def set_employee_targets_bulk(
             upsert=True
         )
         updated += 1
+        saved.append({"employee_name": emp_name, "employee_id": resolved_id or "", "branch": branch,
+                      "gp_target_amount": new_gp if new_gp is not None else old_gp, "gp_was": old_gp, "gp_sent": new_gp is not None,
+                      "scheme_target_amount": new_scheme if new_scheme is not None else old_scheme, "scheme_was": old_scheme, "scheme_sent": new_scheme is not None})
 
         # v213.147 — Single-target-per-month invariant.
         # A salesperson has exactly ONE target per (year, month); `branch` is
@@ -568,6 +572,8 @@ async def set_employee_targets_bulk(
     return {
         "success": True,
         "updated": updated,
+        "saved": saved,
+        "saved_at": now_iso,
         "consolidated_stale": consolidated,
         "audit_entries": len(audit_inserts),
         "skipped_locked": skipped_locked,
