@@ -1,3 +1,9 @@
+## pt.616 — 2026-12-07
+- Bug: Bushara (165) still got no Excel — she uses the Staff Attendance page, pt.615 had opened only the Monthly Attendance Sheet file
+- The Files switch's middle position is now 'Attendance pages only': Staff Attendance Excel (portal + app) and Monthly Attendance Sheet Excel; every other file stays off
+- Staff Attendance shows the Excel button only to people the server allows (roles that keep downloads, or the switch)
+- Tests: t615_download_switch (49/49), ui615_download_switch (19, portal + Expo web)
+
 ## pt.615 — 2026-12-05
 - Permission Center: a 'Files (Excel / PDF)' switch per person for managers / employees — Off · Monthly Attendance Sheet only · Every screen they can open (admins only, in the permission audit log)
 - Bushara (165) starts on 'Monthly Attendance Sheet only': she downloads the attendance sheet Excel wherever View is ticked for her; every other file stays off

@@ -772,8 +772,9 @@ def is_full_access(employee_id: str = "", role: str = "") -> bool:
 DOWNLOAD_LOCKED_ROLES = {"manager", "employee"}
 DOWNLOAD_FREE_IDS = {"114"}
 DOWNLOAD_FREE_DEPT_WORDS = ("HUMAN RESOURCE", "FINANCE", "ACCOUNT")
-# pt.615 — personal switch in the Permission Center (users.download_access) for someone the role rule locks: 'attendance_sheet' = only
-# the Monthly Attendance Sheet file, 'all' = like the roles that keep downloads. A stored value wins; 165 (Bushara) starts on the sheet.
+# pt.615 / pt.616 — personal switch in the Permission Center (users.download_access) for someone the role rule locks: 'attendance_sheet'
+# = only the attendance Excel files (Staff Attendance board + Monthly Attendance Sheet), 'all' = like the roles that keep downloads.
+# A stored value wins; 165 (Bushara) starts on the attendance files.
 DOWNLOAD_ACCESS = ("off", "attendance_sheet", "all")
 DOWNLOAD_ACCESS_START = {"165": "attendance_sheet"}
 
@@ -801,7 +802,7 @@ def can_download(user: dict) -> bool:
 
 def download_modules(user: dict) -> set:
     """Modules whose file a download-locked person still gets through the personal switch."""
-    return {"attendance_sheet"} if user and not can_download(user) and download_access(user) == "attendance_sheet" else set()
+    return {"attendance_sheet", "attendance_board"} if user and not can_download(user) and download_access(user) == "attendance_sheet" else set()
 
 
 def export_rule(user: dict, module: str, acts: list) -> list:

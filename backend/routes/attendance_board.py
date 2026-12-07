@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from database import db
 from helpers.branch_scope import normalize_branch
+from helpers.permissions import can_download, download_modules
 from routes.duty_roster import role_of, _shifts, _shift_start, _code_label, _weekly_offs, _leave_days, OFF, LEAVE, DOW, _TEST_SCOPE
 from routes.mobile_punch import can_edit, GEO_LABEL
 
@@ -219,9 +220,16 @@ async def board_access(employee_id: str = Query(...)):
     return {"allowed": sc["allowed"], "all": sc["all"], "stores": sc["stores"]}
 
 
+async def can_excel(eid: str) -> bool:
+    """pt.616 — the Excel button: roles that keep downloads, or the personal switch in the Permission Center."""
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "role": 1, "is_admin": 1, "department": 1, "download_access": 1}) or {}
+    return can_download(u) or "attendance_board" in download_modules(u)
+
+
 @router.get("")
 async def board(employee_id: str = Query(...), date: Optional[str] = None, branch: Optional[str] = None):
-    return await build_board(employee_id, date, branch)
+    d = await build_board(employee_id, date, branch)
+    return {**d, "excel": await can_excel(employee_id)}
 
 
 @router.get("/export")

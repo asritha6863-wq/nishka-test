@@ -17,7 +17,8 @@ _TRIP_PACK = re.compile(r"^/api/travel/requests/([^/]+)/trip-pack\.pdf$")
 _UPLOADED = re.compile(r"^/api/(assets/files/|branch-docs/[^/]+/[^/]+/file$|crm/attachments/|duty-roster/sick-notes/[^/]+/file$|"
                        r"procurement/files/|tickets/[^/]+/attachments/|travel/files/|portal-assets/|users/[^/]+/signature$)")
 
-_MODULE_FILES = {"attendance_sheet": re.compile(r"^/api/attendance-sheet/export$")}   # pt.615 — personal switch in the Permission Center
+# pt.615 / pt.616 — personal switch in the Permission Center: the attendance Excel files
+_MODULE_FILES = {"attendance_sheet": re.compile(r"^/api/attendance-sheet/export$"), "attendance_board": re.compile(r"^/api/attendance/board/export$")}
 
 MESSAGE = "Downloads are turned off for your role. You can still see everything on screen."
 

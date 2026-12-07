@@ -81,6 +81,8 @@ function _abRender() {
   var keysF = _abFilter ? (_AB_TILES.filter(function (t) { return t[0] === _abFilter; })[0] || [0, 0, 0, []])[3] : [];
   var xl = document.getElementById('ab-excel');
   if (xl) xl.setAttribute('href', API + '/attendance/board/export' + _abQ() + (keysF.length ? '&status=' + keysF.join(',') : ''));
+  if (xl && _abData.excel) { xl.setAttribute('data-dl-ok', ''); xl.removeAttribute('data-dl-hidden'); xl.style.removeProperty('display'); }   // pt.616 — the server says who gets the Excel
+  else if (xl) { xl.removeAttribute('data-dl-ok'); if (typeof _hideDownloadButtons === 'function') _hideDownloadButtons(xl.parentNode); }
   var keys = _abFilter ? (_AB_TILES.filter(function (t) { return t[0] === _abFilter; })[0] || [0, 0, 0, []])[3] : null;
   var q = (_abSearch || '').trim().toLowerCase();
   var rows = _abData.rows.filter(function (x) { return (!keys || keys.indexOf(x.status) >= 0) && (!q || x.name.toLowerCase().indexOf(q) >= 0 || x.employee_id.indexOf(q) >= 0); });

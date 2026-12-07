@@ -73,7 +73,7 @@ export default function StaffAttendanceBoard() {
       <View style={s.header}>
         <BackButton />
         <Text style={s.title}>Staff Attendance</Text>
-        <DownloadOnly><TouchableOpacity onPress={excel} style={s.xl} testID="board-excel-btn">
+        <DownloadOnly allow={!!data?.excel}><TouchableOpacity onPress={excel} style={s.xl} testID="board-excel-btn">
           <Ionicons name="download-outline" size={16} color="#047857" />
           <Text style={s.xlText}>Excel</Text>
         </TouchableOpacity></DownloadOnly>

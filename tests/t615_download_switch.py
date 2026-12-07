@@ -1,6 +1,7 @@
-"""pt.615 — personal download switch in the Permission Center (off · Monthly Attendance Sheet only · every screen).
-QA accounts only: 9001 (admin) switches, 9013 (employee, download-locked by role) is the subject. Nothing is deleted:
-9013's attendance-sheet tick is $set for the run and $unset at the end, the switch ends on 'off'."""
+"""pt.615 / pt.616 — personal download switch in the Permission Center (off · attendance pages only · every screen).
+QA accounts only: 9001 (admin) switches, 9013 (employee, download-locked by role) is the subject for the Monthly Attendance Sheet and
+9011 (store manager, sees the Staff Attendance board of his store) for the Staff Attendance Excel. Nothing is deleted:
+9013's attendance-sheet tick is $set for the run and $unset at the end, both switches end on 'off'. 165 is only LOOKED at (in-process)."""
 import asyncio
 import io
 import os
@@ -44,6 +45,14 @@ def export(h):
     return requests.get(f"{BASE}/api/attendance-sheet/export", headers=h, params={"month": MONTH}, timeout=90)
 
 
+def board(h, eid):
+    return requests.get(f"{BASE}/api/attendance/board", headers=h, params={"employee_id": eid}, timeout=90)
+
+
+def board_export(h, eid):
+    return requests.get(f"{BASE}/api/attendance/board/export", headers=h, params={"employee_id": eid}, timeout=90)
+
+
 def sheet_tick(acts):
     db.user_rbac_overrides.update_one({"employee_id": SUBJECT}, {"$set": {"permissions.attendance_sheet": acts}})
 
@@ -57,7 +66,7 @@ def unit():
     emp = {"employee_id": "9990", "role": "employee", "department": "ADMINISTRATION"}
     check("rule: an employee in Administration gets no files", not P.can_download(emp) and P.download_access(emp) == "off" and not P.download_modules(emp))
     check("rule: 165 starts on the attendance sheet only", P.download_access({**emp, "employee_id": "165"}) == "attendance_sheet" and not P.can_download({**emp, "employee_id": "165"})
-          and P.download_modules({**emp, "employee_id": "165"}) == {"attendance_sheet"})
+          and P.download_modules({**emp, "employee_id": "165"}) == {"attendance_sheet", "attendance_board"})
     check("rule: a stored 'off' wins over the start value for 165", P.download_access({**emp, "employee_id": "165", "download_access": "off"}) == "off")
     check("rule: 'all' gives downloads like the free roles", P.can_download({**emp, "download_access": "all"}) and not P.download_modules({**emp, "download_access": "all"}))
     check("rule: an unknown stored value counts as off", P.download_access({**emp, "download_access": "everything"}) == "off")
@@ -73,9 +82,17 @@ def unit():
     async def guard(path, user):
         return await DP.guard(path, user, file())
     g = lambda path, user: asyncio.get_event_loop().run_until_complete(guard(path, user))  # noqa: E731
-    check("guard: the sheet file passes for 'attendance sheet only'", g("/api/attendance-sheet/export", one) is None)
+    check("guard: the sheet file passes for 'attendance pages only'", g("/api/attendance-sheet/export", one) is None)
+    check("guard: the Staff Attendance Excel passes for 'attendance pages only'", g("/api/attendance/board/export", one) is None)
+    check("guard: the Staff Attendance Excel is blocked while the switch is off", getattr(g("/api/attendance/board/export", emp), "status_code", 0) == 403)
+    bushara = asyncio.get_event_loop().run_until_complete(DP.db.users.find_one({"employee_id": "165"}, {"_id": 0, "employee_id": 1, "role": 1, "is_admin": 1, "department": 1, "download_access": 1}))
+    from routes.attendance_board import board_scope, can_excel
+    sc = asyncio.get_event_loop().run_until_complete(board_scope("165"))
+    check("Bushara (165): sees every store on Staff Attendance, the Excel passes the gate and the button is on; other files stay blocked",
+          sc["allowed"] and sc["all"] and g("/api/attendance/board/export", bushara) is None and asyncio.get_event_loop().run_until_complete(can_excel("165")) is True
+          and getattr(g("/api/employees/export", bushara), "status_code", 0) == 403 and not P.can_download(bushara), (sc, P.download_access(bushara)))
     check("guard: every other file stays blocked for 'attendance sheet only'", all(getattr(g(p, one), "status_code", 0) == 403 for p in
-          ("/api/tickets/training/report.xlsx", "/api/payroll/salary-sheet/export", "/api/attendance-sheet/export/extra", "/api/employees/export")))
+          ("/api/tickets/training/report.xlsx", "/api/payroll/salary-sheet/export", "/api/attendance-sheet/export/extra", "/api/employees/export", "/api/attendance/board/export/extra", "/api/attendance/report/export")))
     check("guard: the sheet file is blocked while the switch is off", getattr(g("/api/attendance-sheet/export", emp), "status_code", 0) == 403)
     check("guard: 'all' lets files through", g("/api/tickets/training/report.xlsx", {**emp, "download_access": "all"}) is None)
 
@@ -149,12 +166,40 @@ def main():
 
         r = switch(admin, "off")
         check("back to off: refused again at once", r.status_code == 200 and export(staff).status_code == 403 and rbac(admin)["can_download"] is False)
+
+        # ── pt.616 — the Staff Attendance board Excel (a store manager sees his store there; downloads are off for his role)
+        mgr, _ = login("9011")
+        switch(admin, "off", "9011")
+        b = board(mgr, "9011")
+        check("Staff Attendance: the store manager opens the board, the Excel is off for him", b.status_code == 200 and b.json().get("excel") is False, (b.status_code, b.text[:200]))
+        r = board_export(mgr, "9011")
+        check("…and the Staff Attendance Excel is refused (403, downloads off)", r.status_code == 403 and r.json().get("code") == "download_blocked", (r.status_code, r.text[:200]))
+        r = switch(admin, "attendance_sheet", "9011")
+        b = board(mgr, "9011")
+        check("admin sets 'Attendance pages only' for him: the board now offers the Excel", r.status_code == 200 and b.status_code == 200 and b.json().get("excel") is True, (r.status_code, b.text[:200]))
+        r = board_export(mgr, "9011")
+        good = r.status_code == 200 and XLSX in r.headers.get("content-type", "") and "Staff-Attendance-" in r.headers.get("content-disposition", "")
+        if good:
+            from openpyxl import load_workbook
+            ws = load_workbook(io.BytesIO(r.content)).active
+            good = ws.title == "Attendance" and "Staff attendance" in str(ws["A1"].value)
+        check("…and he downloads the Staff Attendance Excel — a real file", good, (r.status_code, r.headers.get("content-type"), r.text[:200] if r.status_code != 200 else ""))
+        r = board_export(mgr, "9013")
+        check("…never as somebody else", r.status_code in (401, 403), r.status_code)
+        check("…the Monthly Attendance Sheet stays closed for him without View ticked there", export(mgr).status_code == 403)
+        check("…and sign-in still says: no downloads in general", login("9011")[1].get("user", {}).get("can_download") is False)
+        r = switch(admin, "off", "9011")
+        check("back to off: the Staff Attendance Excel is refused again and the button goes", r.status_code == 200 and board_export(mgr, "9011").status_code == 403 and board(mgr, "9011").json().get("excel") is False)
+        b = board(admin, "9001")
+        check("an admin's board offers the Excel as before", b.status_code == 200 and b.json().get("excel") is True and board_export(admin, "9001").status_code == 200, (b.status_code, b.text[:120]))
     finally:
         switch(admin, "off")
+        switch(admin, "off", "9011")
         db.user_rbac_overrides.update_one({"employee_id": SUBJECT}, {"$unset": {"permissions.attendance_sheet": ""}})
         left = db.user_rbac_overrides.find_one({"employee_id": SUBJECT}, {"_id": 0, "permissions.attendance_sheet": 1}) or {}
         u = db.users.find_one({"employee_id": SUBJECT}, {"_id": 0, "download_access": 1}) or {}
-        check("clean: 9013 has no attendance-sheet tick and the switch is off", "attendance_sheet" not in (left.get("permissions") or {}) and u.get("download_access") == "off", (left, u))
+        check("clean: 9013 has no attendance-sheet tick and both QA switches are off", "attendance_sheet" not in (left.get("permissions") or {}) and u.get("download_access") == "off"
+              and (db.users.find_one({"employee_id": "9011"}, {"_id": 0, "download_access": 1}) or {}).get("download_access") == "off", (left, u))
         check("clean: no real employee has a stored switch", db.users.count_documents({"download_access": {"$exists": True}, "is_test_account": {"$ne": True}}) == 0)
     print(f"\n{sum(OK)}/{len(OK)} passed", flush=True)
     sys.exit(0 if all(OK) else 1)

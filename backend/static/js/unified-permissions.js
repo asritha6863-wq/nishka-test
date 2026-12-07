@@ -766,12 +766,12 @@ async function _upcLoadEmpPerms(eid) {
     if (dl.by_role) {
       html += '<span data-testid="emp-download-by-role" style="font-size:11.5px;color:#166534">On through this person\'s role or department.</span>';
     } else {
-      [['off', 'Off'], ['attendance_sheet', 'Monthly Attendance Sheet only'], ['all', 'Every screen they can open']].forEach(o => {
+      [['off', 'Off'], ['attendance_sheet', 'Attendance pages only'], ['all', 'Every screen they can open']].forEach(o => {
         const on = dl.access === o[0];
         html += '<button data-testid="emp-download-'+o[0]+'" data-on="'+(on?'1':'0')+'" data-dl-ok onclick="_upcSetDownload(\''+eid+'\',\''+o[0]+'\')" style="padding:6px 12px;border-radius:999px;border:1.5px solid '+(on?'#166534':'#86EFAC')+';background:'+(on?'#166534':'#fff')+';color:'+(on?'#fff':'#166534')+';font-size:11px;font-weight:700;cursor:pointer">'+(on?'<i class="fas fa-check" style="margin-right:5px"></i>':'')+o[1]+'</button>';
       });
-      const note = dl.access === 'all' ? 'This person gets files on every screen they can open, like HR and directors.'
-        : dl.access === 'attendance_sheet' ? 'This person gets the attendance sheet Excel — <b>View</b> must be ticked on <b>Monthly Attendance Sheet</b> below. Every other file stays off.'
+      const note = dl.access === 'all' ? 'This person gets files on every screen they can open, like HR and directors. For the Monthly Attendance Sheet Excel also tick <b>Export</b> on that row below.'
+        : dl.access === 'attendance_sheet' ? 'This person gets the Excel on <b>Staff Attendance</b>, and on <b>Monthly Attendance Sheet</b> when <b>View</b> is ticked on that row below. Every other file stays off.'
         : 'Managers and employees get no files. An <b>Export</b> tick below has no effect while this is Off.';
       html += '<span data-testid="emp-download-note" style="flex-basis:100%;font-size:11px;color:#4B5563;line-height:1.5">'+note+'</span>';
     }
@@ -956,7 +956,7 @@ async function _upcApplyPreset(eid, key) {
 }
 
 async function _upcSetDownload(eid, access) {
-  const what = {off: 'turn files OFF', attendance_sheet: 'allow ONLY the Monthly Attendance Sheet Excel', all: 'allow files on EVERY screen this person can open'}[access];
+  const what = {off: 'turn files OFF', attendance_sheet: 'allow ONLY the attendance Excel files (Staff Attendance and Monthly Attendance Sheet)', all: 'allow files on EVERY screen this person can open'}[access];
   if (!confirm('Do you want to ' + what + ' for ' + eid + '?\n\nTicks you changed below and did not save are not kept.')) return;
   try {
     const res = await fetch(API+'/user-rbac/'+eid+'/download-access', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({access: access})});
