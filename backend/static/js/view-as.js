@@ -67,7 +67,7 @@ async function _vaOpenPortal(eid) {
 
 function _vaOpenApp(eid) {
   window.open(((_va.access && _va.access.app_url) || location.origin) + '/view-as?eid=' + encodeURIComponent(eid), '_blank');
-  _vaMsg('The staff app opened in a new tab — sign in there as yourself if it asks, then press “View as”.');
+  _vaMsg('The staff app opened in a new tab. If it asks, sign in there as yourself — it then opens as this person.');
 }
 
 async function _vaHistory(days) {

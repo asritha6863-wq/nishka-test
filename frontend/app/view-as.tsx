@@ -5,6 +5,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BackButton } from '../components/BackButton';
 import Colors from '../constants/Colors';
 import { api } from '../services/api';
@@ -19,6 +20,10 @@ export default function ViewAsScreen() {
   const user = useAuthStore((s) => s.user);
   const startViewAs = useAuthStore((s) => s.startViewAs);
   const stopViewAs = useAuthStore((s) => s.stopViewAs);
+  const isLoading = useAuthStore((s) => s.isLoading);
+  const logout = useAuthStore((s) => s.logout);
+  const self = viewAs?.self || user;   // the person signed in on this device
+  const auto = useRef(false);
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [minutes, setMinutes] = useState(60);
   const [q, setQ] = useState(typeof eid === 'string' ? eid : '');
@@ -27,9 +32,16 @@ export default function ViewAsScreen() {
   const [error, setError] = useState('');
   const timer = useRef<any>(null);
 
+  // pt.618 — the portal's link opened where nobody is signed in: sign in first, then come back to this person
   useEffect(() => {
-    api.get('/view-as/access').then((r) => { setAllowed(!!r.data?.allowed); setMinutes(r.data?.minutes || 60); }).catch(() => setAllowed(false));
-  }, []);
+    if (isLoading) return;
+    if (!self?.employee_id) {
+      AsyncStorage.setItem('post_login_route', `/view-as${typeof eid === 'string' && eid ? `?eid=${encodeURIComponent(eid)}` : ''}`).finally(() => router.replace('/login' as any));
+      return;
+    }
+    api.get('/view-as/access').then((r) => { setAllowed(!!r.data?.allowed); setMinutes(r.data?.minutes || 60); })
+      .catch((e) => { if (e?.response?.status !== 401) { setAllowed(false); setError('Could not reach the server. Go back and open it again.'); } });
+  }, [isLoading, self?.employee_id]);
 
   const search = useCallback((text: string) => {
     clearTimeout(timer.current);
@@ -47,6 +59,12 @@ export default function ViewAsScreen() {
     catch (e: any) { setError(e?.response?.data?.detail || e?.message || 'Could not open the view'); }
     finally { setBusy(''); }
   };
+  // the portal's link names the person: open the view straight away
+  useEffect(() => {
+    if (auto.current || viewAs || !allowed || typeof eid !== 'string' || !people) return;
+    const p = people.find((x) => x.employee_id === eid);
+    if (p) { auto.current = true; start(p); }
+  }, [people, allowed, viewAs]);
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
@@ -55,7 +73,7 @@ export default function ViewAsScreen() {
         <Text style={s.title}>View As Staff</Text>
       </View>
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" testID="view-as-screen">
-        {allowed === null && <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />}
+        {allowed === null && !viewAs && <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />}
         {viewAs && (
           <View style={s.note} testID="view-as-active">
             <Text style={s.noteTxt}>You are viewing the app as {user?.name} (#{user?.employee_id}).</Text>
@@ -64,7 +82,15 @@ export default function ViewAsScreen() {
             </TouchableOpacity>
           </View>
         )}
-        {!viewAs && allowed === false && <Text style={s.error} testID="view-as-denied">View As Staff is only for Super Admin and 007.</Text>}
+        {!viewAs && allowed === false && !!error && <Text style={s.error} testID="view-as-load-error">{error}</Text>}
+        {!viewAs && allowed === false && !error && (
+          <View style={s.note} testID="view-as-denied">
+            <Text style={s.noteTxt}>You are signed in to the staff app here as {self?.name} (#{self?.employee_id}). View As Staff is only for Super Admin and 007.</Text>
+            <TouchableOpacity style={s.primary} onPress={() => logout()} testID="view-as-switch-account" activeOpacity={0.85}>
+              <Text style={s.primaryTxt}>Sign in as yourself</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         {!viewAs && allowed && (
           <>
             <Text style={s.lead}>See the app exactly as another person sees it — no password needed.</Text>

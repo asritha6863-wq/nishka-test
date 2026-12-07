@@ -1,3 +1,9 @@
+## pt.618 — 2026-12-07
+- Bug (owner, live site): Store Ranking named the wrong store heads — a test account at Hamdan, ex-staff Afnas at Musaffah. It guessed 'the first director whose branch is this store'. Now: the Director set in Branch Management (the Manager when there is none), active staff only; test accounts are no longer counted as store staff
+- Bug (owner, live site): 'See the staff app as this person' showed 'View As Staff is only for Super Admin and 007' to 007 — on the live site the portal and the staff app are two sites and nobody was signed in to the app in that browser. Now the link asks to sign in and then opens the app as the person straight away; signed in as somebody else → the note says who, with 'Sign in as yourself'
+- Tests: t618_store_ranking (18/18, read only), ui617_view_as (47)
+- Note: the preview data appears to differ from the live site (store order and staff numbers differ from the owner's live screenshot; not confirmed why) — live names come from the live Branch Management, and neither fix was tried on the live site
+
 ## pt.617 — 2026-12-07
 - View As Staff: Super Admin and 007 open the staff app or the admin portal exactly as any member of staff sees it — view only, no password; nothing can be saved or sent while viewing; the person is not told; every view is in the Security Log (who, as whom, where, how long)
 - Permission Center → Training Access: who plans the trainings, who has the training calendar and the attendance report and why; admins add / remove extra people

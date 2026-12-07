@@ -1234,10 +1234,18 @@ async def get_store_ranking(
     Supports date filtering via start_date/end_date (YYYY-MM-DD) or period preset."""
     branches = await db.branches.find({"branch_id": {"$ne": "HO"}}, {"_id": 0}).to_list(100)
     date_filter = _build_date_filter(start_date, end_date, period)
+    # pt.618 — the head of a store is the Director set in Branch Management (the Manager when there is none); never ex-staff or a test account
+    heads = {}
+    async for m in db.masters.find({"master_type": "branch"}, {"_id": 0, "value": 1, "metadata": 1}):
+        meta = m.get("metadata") or {}
+        for key in (meta.get("branch_id"), m.get("value")):
+            if key:
+                heads[str(key).strip().upper()] = [str(meta.get(k) or "").strip() for k in ("director_id", "manager_id")]
+    staff = {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}}
     ranking = []
     for branch in branches:
         bid = branch.get("branch_id")
-        employees = await db.users.find({"branch_id": bid, "role": {"$nin": ["superadmin"]}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}).to_list(500)
+        employees = await db.users.find({"branch_id": bid, "role": {"$nin": ["superadmin"]}, **staff}, {"_id": 0, "employee_id": 1}).to_list(500)
         emp_ids = [e["employee_id"] for e in employees]
         responses = []
         if emp_ids:
@@ -1247,10 +1255,11 @@ async def get_store_ranking(
             responses = await db.responses.find(resp_query).to_list(1000)
         scores = [r.get("total_score", 0) for r in responses if r.get("total_score")]
         avg_score = sum(scores) / len(scores) if scores else 0
-        # Get director/manager for this branch
-        director = await db.users.find_one({"branch_id": bid, "role": "director"}, {"_id": 0, "name": 1, "employee_id": 1})
-        if not director:
-            director = await db.users.find_one({"branch_id": bid, "role": "manager"}, {"_id": 0, "name": 1, "employee_id": 1})
+        director = None
+        for hid in heads.get(str(bid or "").strip().upper()) or [str(branch.get(k) or "").strip() for k in ("director_id", "manager_id")]:
+            director = hid and await db.users.find_one({"employee_id": hid, **staff}, {"_id": 0, "name": 1, "employee_id": 1})
+            if director:
+                break
         ranking.append({
             "branch_id": bid,
             "branch_name": branch.get("name", bid),
