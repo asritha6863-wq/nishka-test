@@ -29,13 +29,14 @@ async function secViewAsLoad(c) {
   if (!rows.length) h += '<p data-testid="sec-viewas-empty" style="color:#888">Nobody used View As Staff in this period.</p>';
   else {
     h += '<div style="overflow:auto"><table data-testid="sec-viewas-table" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="color:#6B7280;font-size:11.5px;text-transform:uppercase">'
-      + ['When (UAE)', 'Who looked', 'Looked as', 'Where', 'For', 'Pages opened', 'State', 'From'].map(function (x) { return '<th style="' + td + '">' + x + '</th>'; }).join('') + '</tr></thead><tbody>'
+      + ['When (UAE)', 'Who looked', 'Looked as', 'Why', 'Where', 'For', 'Pages opened', 'State', 'From'].map(function (x) { return '<th style="' + td + '">' + x + '</th>'; }).join('') + '</tr></thead><tbody>'
       + rows.map(function (v, i) {
         return '<tr data-testid="sec-viewas-row-' + i + '"><td style="' + td + ';white-space:nowrap">' + secGstFmt(v.at) + '</td>'
           + '<td style="' + td + '"><b>' + secLogEsc(v.name) + '</b> #' + secLogEsc(v.employee_id) + '</td>'
           + '<td style="' + td + '"><b>' + secLogEsc(v.target_name) + '</b> #' + secLogEsc(v.target_id) + '<div style="font-size:11.5px;color:#64748B">' + secLogEsc(String(v.target_role || '').toUpperCase()) + '</div></td>'
-          + '<td style="' + td + '">' + (v.surface === 'portal' ? 'Admin portal' : 'Staff app') + '</td><td style="' + td + '">' + (v.minutes != null ? v.minutes + ' min' : '—') + '</td><td style="' + td + '">' + (v.requests || 0) + '</td>'
-          + '<td style="' + td + '">' + (v.open ? '<b style="color:#B45309">Open now</b>' : '<span style="color:#047857">Ended</span>') + '</td>'
+          + '<td data-testid="sec-viewas-why-' + i + '" style="' + td + ';max-width:240px">' + (v.reason ? secLogEsc(v.reason) : '<span style="color:#94A3B8">—</span>') + '</td>'
+          + '<td style="' + td + '">' + (v.surface === 'portal' ? 'Admin portal' : 'Staff app') + (v.one_click ? '<div style="font-size:11.5px;color:#64748B">one click from the portal</div>' : '') + '</td><td style="' + td + '">' + (v.minutes != null ? v.minutes + ' min' : '—') + '</td><td style="' + td + '">' + (v.requests || 0) + '</td>'
+          + '<td style="' + td + '">' + (v.state === 'not_opened' ? '<span style="color:#64748B">Not opened</span>' : v.open ? '<b style="color:#B45309">Open now</b>' : '<span style="color:#047857">Ended</span>') + '</td>'
           + '<td style="' + td + ';font-size:12px;color:#64748B">' + secLogEsc(v.device_label || '') + '<div>' + secLogEsc(v.ip || '') + '</div></td></tr>';
       }).join('') + '</tbody></table></div>';
   }

@@ -51,6 +51,7 @@ export function SessionGuard() {
 
   const checkNow = useCallback(async () => {
     if (!useAuthStore.getState().user) return;
+    if (useAuthStore.getState().viewAs?.token) return;   // pt.619 — a one-click view is not this device's sign-in: it ends by itself (60 minutes)
     if (checkingRef.current) return;
     checkingRef.current = true;
     try {

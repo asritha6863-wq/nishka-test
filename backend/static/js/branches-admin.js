@@ -23,6 +23,7 @@ async function renderBranchesAdmin(c) {
           <i class="fas fa-plus" style="margin-right:6px"></i>Add Branch
         </button>
       </div>
+      <div id="br-head-left-host"></div>
       <div id="br-docs-card" data-testid="br-docs-card" style="margin-bottom:18px"></div>
       <div id="br-list" style="display:flex;flex-direction:column;gap:10px"></div>
     </div>
@@ -56,6 +57,11 @@ async function _brRefresh() {
   let _unassigned = {};
   try { const ur = await fetch(API + '/branches/unassigned-counts'); if (ur.ok) _unassigned = await ur.json(); } catch (e) { /* badge is best-effort */ }
   const _renew = await _brNextRenewals();
+  // pt.619 — a Director / Manager named here who has left: say so on the store and on top of the list
+  let _left = [];
+  try { const hr = await fetch(API + '/branches/head-check'); if (hr.ok) _left = (await hr.json()).issues || []; } catch (e) { /* best effort */ }
+  const _leftOf = (b, slot) => _left.find(x => x.branch_id === String(b.branch_id || '').toUpperCase() && x.slot === slot);
+  const _leftTxt = x => `<span data-testid="br-head-left-${x.branch_id}-${x.slot.toLowerCase()}" style="color:#B91C1C;font-weight:700"><i class="fas fa-triangle-exclamation" style="margin-right:4px"></i>${x.name || 'Employee'} <span style="font-weight:600">(${x.employee_id})</span> ${x.why === 'left' ? 'has left' : 'is not on the staff list'} — choose a new ${x.slot}</span>`;
   const _brCanon = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
   let h = '';
@@ -77,12 +83,12 @@ async function _brRefresh() {
             <div style="font-size:12px;color:#4B5563">
               <i class="fas fa-user-tie" style="margin-right:6px;color:#3B82F6"></i>
               <span style="font-weight:600">Manager:</span>
-              <span style="margin-left:6px">${mgr ? mgr.name + ' <span style=\"color:#9CA3AF\">('+mgr.employee_id+')</span>' : '<i style="color:#DC2626">Not Assigned</i>'}</span>
+              <span style="margin-left:6px">${_leftOf(b, 'Manager') ? _leftTxt(_leftOf(b, 'Manager')) : mgr ? mgr.name + ' <span style=\"color:#9CA3AF\">('+mgr.employee_id+')</span>' : '<i style="color:#DC2626">Not Assigned</i>'}</span>
             </div>
             <div style="font-size:12px;color:#4B5563">
               <i class="fas fa-user-shield" style="margin-right:6px;color:#10B981"></i>
               <span style="font-weight:600">Director:</span>
-              <span style="margin-left:6px">${dir ? dir.name + ' <span style=\"color:#9CA3AF\">('+dir.employee_id+')</span>' : '<i style="color:#DC2626">Not Assigned</i>'}</span>
+              <span style="margin-left:6px">${_leftOf(b, 'Director') ? _leftTxt(_leftOf(b, 'Director')) : dir ? dir.name + ' <span style=\"color:#9CA3AF\">('+dir.employee_id+')</span>' : '<i style="color:#DC2626">Not Assigned</i>'}</span>
             </div>
             <div style="font-size:12px;color:${b.is_active === false ? '#DC2626' : '#10B981'};font-weight:700;text-transform:uppercase;letter-spacing:0.3px">
               ${b.is_active === false ? 'Inactive' : 'Active'}
@@ -112,6 +118,12 @@ async function _brRefresh() {
   if (!branches.length) {
     h = '<div style="padding:30px;text-align:center;color:#9CA3AF">No branches yet. Click "Add Branch" to create one.</div>';
   }
+  const _leftHost = document.getElementById('br-head-left-host');   // on top of the page, above the licences
+  if (_leftHost) _leftHost.innerHTML = !_left.length ? '' : `<div data-testid="br-head-left-banner" style="padding:12px 14px;margin-bottom:18px;border:1px solid #FCA5A5;background:#FEF2F2;border-radius:10px;color:#7F1D1D;font-size:13px;line-height:1.55">
+      <b><i class="fas fa-triangle-exclamation" style="margin-right:6px"></i>${_left.length} store head${_left.length === 1 ? '' : 's'} named here ${_left.length === 1 ? 'has' : 'have'} left the company.</b>
+      Approvals, alerts and reports for these stores still point to them — press Edit on the store and choose a new person.
+      <div style="margin-top:6px">${_left.map(x => `<span data-testid="br-head-left-item-${x.branch_id}-${x.slot.toLowerCase()}" style="display:inline-block;background:#fff;border:1px solid #FCA5A5;border-radius:999px;padding:3px 10px;margin:3px 6px 0 0;font-weight:600">${x.branch} · ${x.slot}: ${x.name || x.employee_id} (${x.employee_id})</span>`).join('')}</div>
+    </div>`;
   host.innerHTML = h;
   _brAllBranches = branches;
   await _brRenderReach(host, branches);

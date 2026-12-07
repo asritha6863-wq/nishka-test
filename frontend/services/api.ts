@@ -96,7 +96,7 @@ const isAuthEndpoint = (url?: string) => AUTH_ENDPOINTS.some((p) => (url || '').
 const SESSION_CODES = ['auth_required', 'token_expired', 'token_invalid', 'session_revoked', 'account_inactive', 'password_change_required'];
 
 api.interceptors.request.use(async (config) => {
-  const token = getTokenSync() || (await getToken());
+  const token = viewAsToken || getTokenSync() || (await getToken());
   if (token) {
     config.headers = config.headers || {};
     (config.headers as any).Authorization = `Bearer ${token}`;
@@ -109,6 +109,10 @@ api.interceptors.request.use(async (config) => {
 // with every call and the server then answers as that person (reads only).
 let viewAsGrant: string | null = null;
 let viewAsEnded: (() => void) | null = null;
+// pt.619 — a one-click view opened from the admin portal lives on its own token: it can only look as that one person, is never
+// renewed, and the device's own sign-in (if any) is left untouched.
+let viewAsToken: string | null = null;
+export const setViewAsToken = (token: string | null) => { viewAsToken = token; clearDownloadToken(); };
 export const setViewAsGrant = (grant: string | null) => {
   viewAsGrant = grant;
   if (grant) api.defaults.headers.common['X-View-As'] = grant;
@@ -122,16 +126,19 @@ export const onViewAsEnded = (fn: (() => void) | null) => { viewAsEnded = fn; };
 api.interceptors.response.use(
   (response) => {
     const fresh = response.headers?.['x-refreshed-token'];
-    if (fresh) setToken(fresh);
+    if (fresh && !viewAsToken) setToken(fresh);
     return response;
   },
   (error) => {
     const status = error?.response?.status;
     const code = error?.response?.data?.code;
     if (status === 401 && !isAuthEndpoint(error?.config?.url) && SESSION_CODES.includes(code)) {
-      clearToken();
-      clearDownloadToken();
-      emitUnauthorized(code);
+      if (viewAsToken) { try { viewAsEnded?.(); } catch {} }   // only the one-click view ends
+      else {
+        clearToken();
+        clearDownloadToken();
+        emitUnauthorized(code);
+      }
     }
     if (status === 403 && code === 'view_as_ended' && viewAsGrant) { try { viewAsEnded?.(); } catch {} }
     return Promise.reject(error);
@@ -148,7 +155,7 @@ if (typeof globalThis.fetch === 'function' && !(globalThis as any).__nishkaFetch
     try {
       const url = typeof input === 'string' ? input : (input?.url || '');
       if (isBackendUrl(String(url))) {
-        const token = getTokenSync() || (await getToken());
+        const token = viewAsToken || getTokenSync() || (await getToken());
         if (token) {
           init = { ...(init || {}) };
           const headers = new Headers(init.headers || (typeof input !== 'string' ? input?.headers : undefined) || undefined);
@@ -161,7 +168,7 @@ if (typeof globalThis.fetch === 'function' && !(globalThis as any).__nishkaFetch
     const res = await rawFetch(input, init);
     try {
       const fresh = res.headers.get('X-Refreshed-Token');
-      if (fresh) setToken(fresh);
+      if (fresh && !viewAsToken) setToken(fresh);
     } catch {}
     return res;
   }) as any;

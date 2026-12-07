@@ -52,8 +52,8 @@ def js(r):
         return {"_text": r.text[:200]}
 
 
-def start(h, eid, surface="app"):
-    return post("/view-as/start", h, {"employee_id": eid, "surface": surface})
+def start(h, eid, surface="app", reason="QA617 automatic test"):   # pt.619 — a view needs a reason
+    return post("/view-as/start", h, {"employee_id": eid, "surface": surface, "reason": reason})
 
 
 # ── fixtures ──────────────────────────────────────────────────────────
@@ -320,7 +320,7 @@ def download_log_tests(A, M, S):
 
     lst = js(get("/download-log", A, days=1))
     check("list: the newest first, with totals per file", lst["total"] >= 6 and lst["rows"][0]["at"] >= lst["rows"][-1]["at"] and lst["by_kind"]["attendance_board"] >= 3 and lst["by_kind"]["training_report"] >= 2
-          and set(lst["kinds"]) == {"attendance_board", "attendance_sheet", "training_report"}, {k: lst.get(k) for k in ("total", "by_kind")})
+          and set(lst["kinds"]) == {"attendance_board", "attendance_sheet", "training_report", "download_log"}, {k: lst.get(k) for k in ("total", "by_kind")})
     check("list: the row names the view", any((x.get("viewed_as") or {}).get("employee_id") == "9012" for x in lst["rows"]))
     check("list: no internals on a row", all("query" not in x and "qa" not in x and "_id" not in x for x in lst["rows"]))
     only = js(get("/download-log", A, days=1, kind="attendance_sheet"))

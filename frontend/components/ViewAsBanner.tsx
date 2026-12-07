@@ -1,23 +1,27 @@
 // pt.617 — View As Staff: the bar that stays on top while Super Admin / 007 look at the app as another person (view only).
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../store/authStore';
 import { onViewAsEnded } from '../services/api';
 
+// End the view: back to the viewer's own app. pt.619 — a one-click view closes the tab the portal opened (the sign-in screen when the
+// browser keeps it open and nobody is signed in on this device).
+export async function leaveViewAs() {
+  const oneClick = !!useAuthStore.getState().viewAs?.token;
+  await useAuthStore.getState().stopViewAs();
+  if (oneClick && Platform.OS === 'web') { try { window.close(); } catch { /* ignore */ } }
+  try { router.replace((useAuthStore.getState().user ? '/(tabs)' : '/login') as any); } catch { /* ignore */ }
+}
+
 export function ViewAsBanner() {
   const viewAs = useAuthStore((s) => s.viewAs);
   const user = useAuthStore((s) => s.user);
-  const stopViewAs = useAuthStore((s) => s.stopViewAs);
   const insets = useSafeAreaInsets();
   const [left, setLeft] = useState('');
-
-  const exit = async () => {
-    await stopViewAs();
-    try { router.replace('/(tabs)' as any); } catch { /* ignore */ }
-  };
+  const exit = leaveViewAs;
 
   useEffect(() => {
     onViewAsEnded(() => { if (useAuthStore.getState().viewAs) exit(); });

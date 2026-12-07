@@ -154,6 +154,25 @@ async def branches_unassigned_counts():
     return out
 
 
+@router.get("/branches/head-check")
+async def branches_head_check():
+    """pt.619 — active stores whose Director or Manager in Branch Management has left (account switched off) or no longer exists."""
+    issues = []
+    async for m in db.masters.find({"master_type": "branch", "metadata.is_active": {"$ne": False}}, {"_id": 0, "value": 1, "metadata": 1}).sort("value", 1):
+        meta = m.get("metadata") or {}
+        bid = str(meta.get("branch_id") or m.get("value") or "").strip().upper()
+        for key, slot in (("director_id", "Director"), ("manager_id", "Manager")):
+            eid = str(meta.get(key) or "").strip()
+            if not eid:
+                continue
+            u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1, "is_active": 1, "status": 1})
+            if u and u.get("is_active") is not False and (u.get("status") or "") != "inactive":
+                continue
+            issues.append({"branch_id": bid, "branch": str(m.get("value") or bid).strip().upper(), "slot": slot, "employee_id": eid,
+                           "name": (u or {}).get("name") or "", "why": "left" if u else "missing"})
+    return {"issues": issues, "total": len(issues)}
+
+
 @router.post("/branches/{branch_id}/assign-unassigned")
 async def assign_unassigned_branch_staff(branch_id: str, employee_id: Optional[str] = Query(None)):
     """One-tap: assign every ACTIVE non-senior staff member in this branch who has

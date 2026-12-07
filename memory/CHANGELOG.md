@@ -1,3 +1,12 @@
+## pt.619 — 2026-12-07
+- One-Click App View: 'See the staff app as this person' in the portal opens the staff app in a new tab as the person with no second sign-in. A single-use, 60-second code (only its hash is stored) is traded by the app for a view-only token (claim `vo`): never a sign-in, useless without the view's grant, never renewed, dies with the view. Exit view closes the tab; the device's own sign-in (if any) is left alone
+- View Reason Note: a view cannot start without a reason — ready reasons to pick or own words (portal + staff app); shown as 'Why' in Who viewed as whom and Security Log → View As Staff. A one-click link nobody opened shows 'Not opened'
+- Store Head Check: Branch Management shows a red warning on top and on the store when its Director or Manager has left (account switched off) or is not on the staff list — `GET /api/branches/head-check`
+- Download Log Export: 'Excel file of the log' for a From / To month range (UAE months, 24 at most) — sheets Downloads / By person / By file; the export itself is written in the log as 'Download Log (Excel)'
+- Removed: the pt.618 auto-start from `/view-as?eid=` (the portal no longer uses it; a reason is needed) — the link still finds the person
+- Tests: t619_one_click_reason_export (60/60), ui619_one_click (34), t617 (103), ui617 (48), t615 (49), t618 (18), ui609 re-run
+- Not tried on the live site (two sites there: portal on the api domain, app on its own domain) — only in the preview, QA accounts
+
 ## pt.618 — 2026-12-07
 - Bug (owner, live site): Store Ranking named the wrong store heads — a test account at Hamdan, ex-staff Afnas at Musaffah. It guessed 'the first director whose branch is this store'. Now: the Director set in Branch Management (the Manager when there is none), active staff only; test accounts are no longer counted as store staff
 - Bug (owner, live site): 'See the staff app as this person' showed 'View As Staff is only for Super Admin and 007' to 007 — on the live site the portal and the staff app are two sites and nobody was signed in to the app in that browser. Now the link asks to sign in and then opens the app as the person straight away; signed in as somebody else → the note says who, with 'Sign in as yourself'

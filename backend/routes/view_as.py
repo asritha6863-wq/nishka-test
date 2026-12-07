@@ -17,10 +17,15 @@ router = APIRouter(prefix="/api/view-as", tags=["View As"])
 class StartIn(BaseModel):
     employee_id: str
     surface: str = "app"   # app | portal
+    reason: str = ""       # pt.619 — why (a ready reason or the viewer's own words)
 
 
 class StopIn(BaseModel):
     grant: str
+
+
+class RedeemIn(BaseModel):
+    code: str
 
 
 def _viewer(request: Request) -> dict:
@@ -36,7 +41,8 @@ def _viewer(request: Request) -> dict:
 async def access(request: Request):
     """Whether this person may view as others (the apps show the entry only then)."""
     from routes.procurement_alerts import app_url
-    return {"allowed": view_as.can_use(current_actor(request)), "minutes": view_as.MINUTES, "app_url": app_url() if os.environ.get("RENDER") else ""}
+    return {"allowed": view_as.can_use(current_actor(request)), "minutes": view_as.MINUTES, "app_url": app_url() if os.environ.get("RENDER") else "",
+            "reasons": list(view_as.REASONS)}
 
 
 @router.get("/people")
@@ -56,7 +62,21 @@ async def people(request: Request, q: str = ""):
 @router.post("/start")
 async def start(body: StartIn, request: Request):
     actor = _viewer(request)
-    return await view_as.start(actor, getattr(request.state, "auth_claims", None) or {}, body.employee_id, body.surface, request)
+    return await view_as.start(actor, getattr(request.state, "auth_claims", None) or {}, body.employee_id, body.surface, request, body.reason)
+
+
+@router.post("/handoff")
+async def handoff(body: StartIn, request: Request):
+    """pt.619 — one click from the portal: a single-use, 60-second code that opens the staff app as the person (view only)."""
+    from routes.procurement_alerts import app_url
+    out = await view_as.handoff(_viewer(request), body.employee_id, request, body.reason)
+    return {**out, "app_url": app_url() if os.environ.get("RENDER") else ""}
+
+
+@router.post("/redeem")
+async def redeem(body: RedeemIn, request: Request):
+    """Public: the code is the key. Gives the staff app a token that can only look as that one person."""
+    return await view_as.redeem(body.code, request)
 
 
 @router.get("/me")

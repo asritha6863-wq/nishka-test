@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../store/authStore';
+import { leaveViewAs } from '../../components/ViewAsBanner';
 import { useRouter } from 'expo-router';
 import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
@@ -23,7 +24,6 @@ export default function Profile() {
   const router = useRouter();
   const { user, logout, setUser, loadUser } = useAuthStore();
   const viewAs = useAuthStore((s) => s.viewAs);
-  const stopViewAs = useAuthStore((s) => s.stopViewAs);
   const [uploading, setUploading] = useState(false);
   const [profilePic, setProfilePic] = useState(user?.profile_picture || '');
   const [editingDisplayName, setEditingDisplayName] = useState(false);
@@ -92,8 +92,7 @@ export default function Profile() {
 
   const performLogout = async () => {
     if (viewAs) {   // pt.617 — while viewing as someone, this only ends the view
-      await stopViewAs();
-      router.replace('/(tabs)' as any);
+      await leaveViewAs();
       return;
     }
     try {

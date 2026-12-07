@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
-import { api, clearDownloadToken, setViewAsGrant } from '../services/api';
+import { api, clearDownloadToken, setViewAsGrant, setViewAsToken } from '../services/api';
 import { getToken, clearToken } from '../services/authToken';
 
 // Throttle persistence of activity writes; in-memory updates stay instant.
@@ -31,19 +31,23 @@ interface User {
 }
 
 // pt.617 — View As Staff: while it is set, `user` is the person being looked at; `self` is the viewer (Super Admin / 007).
+// pt.619 — `token` marks a one-click view opened from the admin portal: it runs on its own view-only token and `self` is whoever
+// is signed in on this device (nobody = null).
 interface ViewAs {
   grant: string;
   vid: string;
   expires_at: string;
   by: { employee_id: string; name: string };
-  self: User;
+  self: User | null;
   selfPermissions: Record<string, string[]>;
+  token?: string;
 }
 
 interface AuthState {
   user: User | null;
   viewAs: ViewAs | null;
-  startViewAs: (employeeId: string) => Promise<void>;
+  startViewAs: (employeeId: string, reason: string) => Promise<void>;
+  redeemViewAs: (code: string) => Promise<void>;
   stopViewAs: () => Promise<void>;
   permissions: Record<string, string[]>;
   isLoading: boolean;
@@ -67,12 +71,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   viewAs: null,
 
-  startViewAs: async (employeeId) => {
+  startViewAs: async (employeeId, reason) => {
     const before = get().viewAs;
     const self = before?.self || get().user;
     if (!self) throw new Error('Please sign in first');
     const selfPermissions = before?.selfPermissions || get().permissions;
-    const { data } = await api.post('/view-as/start', { employee_id: employeeId, surface: 'app' });
+    const { data } = await api.post('/view-as/start', { employee_id: employeeId, surface: 'app', reason });
     if (before) api.post('/view-as/stop', { grant: before.grant }).catch(() => {});
     const viewAs: ViewAs = { grant: data.grant, vid: data.vid, expires_at: data.expires_at, by: data.by, self, selfPermissions };
     try { await AsyncStorage.setItem('view_as', JSON.stringify(viewAs)); } catch {}
@@ -84,13 +88,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch {}
   },
 
+  // pt.619 — the admin portal's one-click link: the single-use code becomes a view-only token for this tab
+  redeemViewAs: async (code) => {
+    const { data } = await api.post('/view-as/redeem', { code });
+    if (get().viewAs) await get().stopViewAs();
+    const self = get().user;
+    const viewAs: ViewAs = { grant: data.grant, vid: data.vid, expires_at: data.expires_at, by: data.by, self, selfPermissions: get().permissions, token: data.token };
+    try { await AsyncStorage.setItem('view_as', JSON.stringify(viewAs)); } catch {}
+    setViewAsToken(data.token);
+    setViewAsGrant(data.grant);
+    set({ viewAs, user: data.user, permissions: {}, isLoggedOut: false, isLoading: false });
+    try {
+      const rbac = await api.get(`/user-rbac/${data.user.employee_id}`);
+      if (rbac.data?.effective_permissions) get().setPermissions(rbac.data.effective_permissions, rbac.data.can_download);
+    } catch {}
+  },
+
   stopViewAs: async () => {
     const v = get().viewAs;
     if (!v) return;
+    if (v.token) { try { await api.post('/view-as/stop', { grant: v.grant }, { timeout: 8000 }); } catch {} }   // needs the view's own token
     setViewAsGrant(null);
+    setViewAsToken(null);
     try { await AsyncStorage.removeItem('view_as'); } catch {}
     set({ viewAs: null, user: v.self, permissions: v.selfPermissions || {} });
-    try { await api.post('/view-as/stop', { grant: v.grant }, { timeout: 8000 }); } catch {}
+    if (!v.token) { try { await api.post('/view-as/stop', { grant: v.grant }, { timeout: 8000 }); } catch {} }
   },
   permissions: {},
   isLoading: true,
@@ -140,9 +162,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const viewing = get().viewAs;   // pt.617 — a view ends with the sign-out
       if (viewing) {
+        if (viewing.token) { try { await api.post('/view-as/stop', { grant: viewing.grant }, { timeout: 5000 }); } catch {} }
         setViewAsGrant(null);
+        setViewAsToken(null);
         set({ viewAs: null });
-        try { await api.post('/view-as/stop', { grant: viewing.grant }, { timeout: 5000 }); } catch {}
+        if (!viewing.token) { try { await api.post('/view-as/stop', { grant: viewing.grant }, { timeout: 5000 }); } catch {} }
       }
       // Revoke the server session token (best effort) then drop it locally.
       try { await api.post('/auth/logout', {}, { timeout: 5000 }); } catch {}
@@ -185,7 +209,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const userStr = await AsyncStorage.getItem('user');
       const token = await getToken();
-      
+
+      // pt.619 — a one-click view from the portal was reloaded: carry on with it, whether somebody is signed in here or not
+      try {
+        const saved = JSON.parse((await AsyncStorage.getItem('view_as')) || 'null');
+        if (saved?.token) {
+          if (new Date(saved.expires_at).getTime() > Date.now()) {
+            setViewAsToken(saved.token);
+            setViewAsGrant(saved.grant);
+            try {
+              const me = await api.get('/view-as/me');
+              set({ viewAs: { ...saved, self: userStr && token ? JSON.parse(userStr) : null, selfPermissions: saved.selfPermissions || {} }, user: me.data.user, permissions: {}, isLoading: false });
+              try {
+                const rbac = await api.get(`/user-rbac/${me.data.user.employee_id}`);
+                if (rbac.data?.effective_permissions) get().setPermissions(rbac.data.effective_permissions, rbac.data.can_download);
+              } catch {}
+              return;
+            } catch { setViewAsGrant(null); setViewAsToken(null); }
+          }
+          await AsyncStorage.removeItem('view_as');
+        }
+      } catch {}
+
       if (userStr && token) {
         const cachedUser = JSON.parse(userStr);
         // Show cached data immediately for fast startup

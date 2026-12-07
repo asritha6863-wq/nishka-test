@@ -14,6 +14,7 @@ FILES = (
     ("attendance_board", "Staff Attendance (one day)", re.compile(r"^/api/attendance/board/export$")),
     ("attendance_sheet", "Monthly Attendance Sheet", re.compile(r"^/api/attendance-sheet/export$")),
     ("training_report", "Training Attendance Report", re.compile(r"^/api/tickets/training/report\.(xlsx|pdf)$")),
+    ("download_log", "Download Log (Excel)", re.compile(r"^/api/download-log/export\.xlsx$")),   # pt.619 — taking the log out is written down too
 )
 KINDS = {k: label for k, label, _ in FILES}
 _NAME = re.compile(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)\"?", re.I)
@@ -42,6 +43,9 @@ def what(kind: str, q: dict) -> str:
         bits = [_dmy(q.get("date") or today.strftime("%Y-%m-%d")), store] + ([f"only: {q['status']}"] if q.get("status") else [])
     elif kind == "attendance_sheet":
         bits = [_month(q.get("month") or ""), store] + [f"{k}: {q[n]}" for n, k in (("q", "search"), ("code", "code"), ("day", "day")) if q.get(n)]
+    elif kind == "download_log":
+        a, b = sorted([q.get("start") or "", q.get("end") or ""])
+        bits = [_month(a) if a == b else f"{_month(a)} to {_month(b)}"]
     else:
         bits = [_month(q.get("month") or today.strftime("%Y-%m"))]
     return " · ".join(b for b in bits if b)

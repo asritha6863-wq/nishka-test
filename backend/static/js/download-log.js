@@ -7,14 +7,35 @@ function _dlgWhen(s) { var d = s ? new Date(s) : null; return d && !isNaN(d) ? d
 async function renderDownloadLog(c) {
   c.innerHTML = '<div class="card" data-dl-ok="1" data-testid="dlg-page" style="max-width:1250px">'
     + '<h2 style="margin:0 0 4px">Download Log</h2>'
-    + '<p style="color:#666;font-size:13.5px;margin:0 0 14px">Every attendance file taken out of Nishka One — who took it, which file, and when.</p>'
+    + '<p style="color:#666;font-size:13.5px;margin:0 0 14px">Every attendance file taken out of Nishka One — who took it, which file, and when. The Excel of this log is listed too.</p>'
     + '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">'
     + '<input data-testid="dlg-search" placeholder="Name, employee ID, store or month…" autocomplete="off" oninput="_dlgSearch(this.value)" style="flex:1;min-width:240px;max-width:420px;padding:10px 13px;border:1.5px solid #E5E7EB;border-radius:12px;font-size:14px">'
-    + '<select data-testid="dlg-kind" id="dlg-kind" onchange="_dlg.kind=this.value;_dlgLoad()" style="padding:10px 12px;border:1.5px solid #E5E7EB;border-radius:12px;font-size:13px"><option value="">All attendance files</option></select>'
+    + '<select data-testid="dlg-kind" id="dlg-kind" onchange="_dlg.kind=this.value;_dlgLoad()" style="padding:10px 12px;border:1.5px solid #E5E7EB;border-radius:12px;font-size:13px"><option value="">All files</option></select>'
     + '<select data-testid="dlg-days" onchange="_dlg.days=+this.value;_dlgLoad()" style="padding:10px 12px;border:1.5px solid #E5E7EB;border-radius:12px;font-size:13px">'
     + [[1, 'Last 24 hours'], [7, 'Last 7 days'], [30, 'Last 30 days'], [90, 'Last 90 days'], [365, 'Last 12 months']].map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === _dlg.days ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('')
-    + '</select></div><div id="dlg-body" data-testid="dlg-body" style="margin-top:16px"><p style="color:#999">Loading…</p></div></div>';
+    + '</select></div>'
+    + '<div data-testid="dlg-export-box" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px;padding:10px 12px;border:1px dashed #E5E7EB;border-radius:12px;font-size:13px;color:#475569">'   // pt.619
+    + '<b style="color:#1E1B2E">Excel file of the log</b><span>from</span>' + _dlgMonths('dlg-export-from') + '<span>to</span>' + _dlgMonths('dlg-export-to')
+    + '<button class="btn btn-primary" data-testid="dlg-export-btn" onclick="_dlgExport()">Download Excel</button>'
+    + '<span id="dlg-export-msg" data-testid="dlg-export-msg" style="font-weight:600"></span></div>'
+    + '<div id="dlg-body" data-testid="dlg-body" style="margin-top:16px"><p style="color:#999">Loading…</p></div></div>';
   await _dlgLoad();
+}
+
+// pt.619 — the last 24 months (UAE), newest first
+function _dlgMonths(id) {
+  var now = new Date(Date.now() + 4 * 3600 * 1000), y = now.getUTCFullYear(), m = now.getUTCMonth(), h = '';
+  for (var i = 0; i < 24; i++) {
+    var d = new Date(Date.UTC(y, m - i, 1)), v = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+    h += '<option value="' + v + '">' + d.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) + '</option>';
+  }
+  return '<select id="' + id + '" data-testid="' + id + '" style="padding:8px 10px;border:1.5px solid #E5E7EB;border-radius:10px;font-size:13px">' + h + '</select>';
+}
+function _dlgExport() {
+  var a = document.getElementById('dlg-export-from').value, b = document.getElementById('dlg-export-to').value, msg = document.getElementById('dlg-export-msg');
+  window.open(API + '/download-log/export.xlsx?start=' + encodeURIComponent(a) + '&end=' + encodeURIComponent(b), '_blank');
+  if (msg) { msg.style.color = '#047857'; msg.textContent = 'The Excel file is downloading — this download is written in the log too.'; }
+  setTimeout(_dlgLoad, 3000);
 }
 
 function _dlgSearch(v) { clearTimeout(_dlg.timer); _dlg.q = v || ''; _dlg.timer = setTimeout(_dlgLoad, 300); }

@@ -1,7 +1,12 @@
 """pt.617 — View As Staff: Super Admin and 007 open the app or the admin portal exactly as another person sees it — view only.
 The viewer stays signed in as himself; his calls carry a 60-minute grant (header X-View-As) and the session gate then answers as the
 other person: reads only (no POST / PUT / DELETE), no database write, no WhatsApp / e-mail / phone alert. Every view is kept in the
-Security Log (security_events, type 'view_as'); the person viewed is not told."""
+Security Log (security_events, type 'view_as'); the person viewed is not told.
+pt.619 — every view carries a reason (a ready one or the viewer's own words). One click from the portal: `handoff` opens the view and
+gives a single-use, 60-second code; the staff app trades it (`redeem`) for a token that can do nothing but look as that one person
+(claim `vo`) — it is never a sign-in, is never renewed and dies with the view."""
+import hashlib
+import secrets
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -21,6 +26,11 @@ OWN_PATHS = ("/api/view-as/", "/api/auth/logout")   # the viewer's own calls —
 WRITES_OK = {"/api/auth/download-token"}             # the only non-GET call that goes through while viewing (it writes nothing)
 ENDED = "This View As session has ended. Start it again from View As Staff."
 ONLY = "View As Staff is only for Super Admin and 007"
+REASONS = ("Staff complaint or issue reported", "Helping the person use the app", "Checking access and permissions", "Audit or compliance check", "Training or demonstration")
+NO_REASON = "Say why you are viewing — pick a reason or type your own"
+HANDOFF_SECONDS = 60
+VO_PATHS = {"/api/view-as/me", "/api/view-as/stop"}   # the only calls a one-click view makes as the viewer himself
+LINK_DEAD = "This link has expired or was already used. Press “See the staff app as this person” in the admin portal again."
 _HIDE = {"password", "session_epoch", "locked_until", "lock_reason", "locked_at", "lock_attempt_count", "must_change_password", "failed_login_attempts"}
 _state: dict = {}   # vid → (checked at, ended?)
 _seen: dict = {}    # vid → [calls not yet written, last write]
@@ -111,12 +121,16 @@ async def profile(employee_id: str) -> Optional[dict]:
     return u
 
 
-async def start(actor: dict, claims: dict, target_id: str, surface: str, request) -> dict:
+async def _open(actor: dict, target_id: str, surface: str, request, reason: str, extra: Optional[dict] = None) -> tuple:
+    """The checks and the Security Log row of a new view → (vid, started, expires, target id)."""
     from fastapi import HTTPException
-    from helpers.session_auth import JWT_ISSUER, client_ip, describe_client
+    from helpers.session_auth import client_ip, describe_client
     by = str(actor.get("employee_id") or "")
     if not can_use(actor):
         raise HTTPException(403, ONLY)
+    reason = " ".join(str(reason or "").split())[:200]
+    if len(reason) < 3:
+        raise HTTPException(400, NO_REASON)
     target = await db.users.find_one({"employee_id": str(target_id).strip(), "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_test_account": 1})
     if not target:
         raise HTTPException(404, "Choose an active member of staff")
@@ -130,11 +144,55 @@ async def start(actor: dict, claims: dict, target_id: str, surface: str, request
     await db[EVENTS].insert_one({"id": vid, "type": SCOPE, "employee_id": by, "name": actor.get("name") or "", "role": actor.get("role") or "", "target_id": target["employee_id"],
                                  "target_name": target.get("name") or "", "target_role": target.get("role") or "", "surface": "portal" if surface == "portal" else "app",
                                  "at": now.isoformat(), "expires_at": exp.isoformat(), "ended_at": None, "requests": 0, "ip": client_ip(request),
-                                 "device_label": info["device_label"], "platform": info["platform"]})
+                                 "device_label": info["device_label"], "platform": info["platform"], "reason": reason, **(extra or {})})
+    return vid, now, exp, target["employee_id"]
+
+
+def _grant(vid: str, by: str, bsid: str, target: str, now: datetime, exp: datetime) -> str:
+    from helpers.session_auth import JWT_ISSUER
     secret, alg, _ = _keys()
-    grant = jwt.encode({"scope": SCOPE, "vid": vid, "by": by, "bsid": claims.get("sid") or "", "sub": target["employee_id"], "iss": JWT_ISSUER, "iat": now, "exp": exp}, secret, algorithm=alg)
-    return {"grant": grant, "vid": vid, "expires_at": exp.isoformat(), "minutes": MINUTES, "user": await profile(target["employee_id"]),
-            "by": {"employee_id": by, "name": actor.get("name") or ""}}
+    return jwt.encode({"scope": SCOPE, "vid": vid, "by": by, "bsid": bsid, "sub": target, "iss": JWT_ISSUER, "iat": now, "exp": exp}, secret, algorithm=alg)
+
+
+async def start(actor: dict, claims: dict, target_id: str, surface: str, request, reason: str = "") -> dict:
+    by = str(actor.get("employee_id") or "")
+    vid, now, exp, target = await _open(actor, target_id, surface, request, reason)
+    return {"grant": _grant(vid, by, claims.get("sid") or "", target, now, exp), "vid": vid, "expires_at": exp.isoformat(), "minutes": MINUTES,
+            "user": await profile(target), "by": {"employee_id": by, "name": actor.get("name") or ""}}
+
+
+async def handoff(actor: dict, target_id: str, request, reason: str) -> dict:
+    """One click from the portal: the view is opened and a single-use code (kept only as a hash) goes to the staff app."""
+    code = secrets.token_urlsafe(32)
+    until = datetime.now(timezone.utc) + timedelta(seconds=HANDOFF_SECONDS)
+    vid, _, _, _ = await _open(actor, target_id, "app", request, reason,
+                               {"one_click": True, "handoff_hash": hashlib.sha256(code.encode()).hexdigest(), "handoff_until": until.isoformat()})
+    return {"code": code, "vid": vid, "seconds": HANDOFF_SECONDS}
+
+
+async def redeem(code: str, request) -> dict:
+    """The staff app trades the code for a view-only token + grant. The code works once, for 60 seconds."""
+    from fastapi import HTTPException
+    from helpers.session_auth import JWT_ALG, JWT_ISSUER, JWT_SECRET, client_ip, describe_client
+    now = datetime.now(timezone.utc)
+    row = await db[EVENTS].find_one_and_update(
+        {"type": SCOPE, "handoff_hash": hashlib.sha256(str(code or "").encode()).hexdigest(), "handoff_until": {"$gt": now.isoformat()}, "ended_at": None},
+        {"$unset": {"handoff_hash": ""}, "$set": {"opened_at": now.isoformat(), "app_ip": client_ip(request), "app_device_label": describe_client(request)["device_label"]}},
+        projection={"_id": 0})
+    if not row:
+        raise HTTPException(400, LINK_DEAD)
+    by, vid = str(row["employee_id"]), row["id"]
+    viewer = await db.users.find_one({"employee_id": by}, {"_id": 0, "employee_id": 1, "name": 1, "role": 1, "is_active": 1, "session_epoch": 1})
+    target = await profile(row["target_id"])
+    if not viewer or viewer.get("is_active") is False or not can_use(viewer) or not target or target.get("is_active") is False:
+        await stop(vid, by)
+        raise HTTPException(403, ONLY)
+    exp = datetime.fromisoformat(row["expires_at"])
+    sid = "va-" + uuid.uuid4().hex
+    token = jwt.encode({"sub": by, "ver": int(viewer.get("session_epoch") or 0), "sid": sid, "jti": uuid.uuid4().hex, "iss": JWT_ISSUER, "iat": now, "exp": exp, "vo": vid},
+                       JWT_SECRET, algorithm=JWT_ALG)
+    return {"token": token, "grant": _grant(vid, by, sid, str(row["target_id"]), now, exp), "vid": vid, "expires_at": row["expires_at"], "minutes": MINUTES,
+            "user": target, "by": {"employee_id": by, "name": viewer.get("name") or ""}}
 
 
 async def stop(vid: str, by: str) -> bool:

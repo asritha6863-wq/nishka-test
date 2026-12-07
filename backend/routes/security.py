@@ -525,13 +525,17 @@ async def list_view_as(request: Request, days: int = Query(30, ge=1, le=365), q:
         query["$or"] = [{"name": rx}, {"employee_id": rx}, {"target_name": rx}, {"target_id": rx}]
     rows = await db[EVENTS_COL].find(query, {"_id": 0}).sort("at", -1).limit(500).to_list(500)
     for r in rows:
+        waiting = bool(r.pop("handoff_hash", None))   # pt.619 — a one-click link that was never opened in the staff app
         end = r.get("ended_at") or (r.get("expires_at") if (r.get("expires_at") or "") <= now.isoformat() else None)
         last = min(end or now.isoformat(), r.get("last_seen_at") or end or now.isoformat()) if end else None
-        r["open"] = end is None
+        r["open"] = end is None and not waiting
+        r["state"] = "not_opened" if waiting else "open" if end is None else "ended"
         r["until"] = end
         try:
             r["minutes"] = max(1, round((datetime.fromisoformat(last or now.isoformat()) - datetime.fromisoformat(r["at"])).total_seconds() / 60))
         except Exception:  # noqa: BLE001
+            r["minutes"] = None
+        if waiting:
             r["minutes"] = None
     return {"views": rows, "total": len(rows), "days": days, "scoped": scope is not None}
 

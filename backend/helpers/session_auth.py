@@ -61,6 +61,7 @@ _PUBLIC_EXACT = {
     ("POST", "/api/auth/unlock/request"),   # pt.345 — self-unlock with a WhatsApp / e-mail code
     ("POST", "/api/auth/unlock/verify"),
     ("POST", "/api/auth/device-login"),
+    ("POST", "/api/view-as/redeem"),   # pt.619 — the staff app trades the portal's single-use, 60-second code for a view-only token
     ("GET", "/api/auth/session-policy"),
     ("GET", "/api/health"),
     ("GET", "/api/health/ping"),
@@ -593,11 +594,20 @@ async def _session_gate(request: Request, call_next):
         return _deny(401, "password_change_required", "For your security you need to set a new password. Please sign in again and choose one")
 
     # pt.617 — View As Staff: the viewer's own sign-in + a grant → answered as the other person, reads only
+    from helpers import view_as
     view, real = None, user
     grant = (claims.get("va") if is_download else request.headers.get("x-view-as")) or None
-    if grant and not path.startswith(("/api/view-as/", "/api/auth/logout")):
-        from helpers import view_as
+    own = path.startswith(view_as.OWN_PATHS)
+    vo = claims.get("vo")   # pt.619 — a one-click view from the portal: this token is not a sign-in, it only looks as that one person
+    if vo and path not in view_as.VO_PATHS:
+        if own:
+            return _deny(403, "view_only", "View only — this tab can only look as the person. Nothing was changed.")
+        if not grant:
+            return _deny(403, "view_as_ended", view_as.ENDED)
+    if grant and not own:
         view, why = await view_as.resolve(grant, user, claims)
+        if view and vo and view["vid"] != vo:
+            view, why = None, view_as.ENDED
         if not view:
             return _deny(403, "view_as_ended", why)
         if method not in ("GET", "HEAD") and path not in view_as.WRITES_OK:
@@ -645,6 +655,8 @@ async def _session_gate(request: Request, call_next):
     except Exception as e:  # noqa: BLE001
         logger.warning(f"download log failed: {e}")
     if is_download:
+        return response
+    if vo:   # never renewed: it ends with the view
         return response
     if time.time() - int(claims.get("iat") or 0) > REFRESH_AFTER_SECONDS:
         fresh = create_access_token(eid, real.get("session_epoch", 0), claims.get("sid"))
