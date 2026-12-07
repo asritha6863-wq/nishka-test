@@ -1,5 +1,6 @@
 """pt.617 — View As Staff (Super Admin and 007 only): pick a person, get a 60-minute view-only grant, end it. The gate that answers
-as the other person lives in helpers/session_auth.py + helpers/view_as.py; the list of views is GET /api/security/view-as."""
+as the other person lives in helpers/session_auth.py + helpers/view_as.py; the list of views is GET /api/security/view-as.
+pt.620 — the same people keep the list of ready reasons (GET / PUT /api/view-as/reasons)."""
 import os
 import re
 
@@ -28,6 +29,10 @@ class RedeemIn(BaseModel):
     code: str
 
 
+class ReasonsIn(BaseModel):
+    reasons: list = []
+
+
 def _viewer(request: Request) -> dict:
     actor = dict(current_actor(request) or {})
     if not actor.get("employee_id"):
@@ -42,7 +47,23 @@ async def access(request: Request):
     """Whether this person may view as others (the apps show the entry only then)."""
     from routes.procurement_alerts import app_url
     return {"allowed": view_as.can_use(current_actor(request)), "minutes": view_as.MINUTES, "app_url": app_url() if os.environ.get("RENDER") else "",
-            "reasons": list(view_as.REASONS)}
+            "reasons": await view_as.reasons()}
+
+
+@router.get("/reasons")
+async def get_reasons(request: Request):
+    """pt.620 — the ready reasons as the editor needs them (the list, the standard list, who changed it last)."""
+    _viewer(request)
+    return await view_as.reasons_info()
+
+
+@router.put("/reasons")
+async def put_reasons(body: ReasonsIn, request: Request):
+    """pt.620 — Super Admin and 007 add, reword or remove the ready reasons shown before a view starts."""
+    actor = _viewer(request)
+    if request.headers.get(view_as.HEADER):
+        raise HTTPException(403, "You are viewing as somebody else — press Exit view first, then change the list")
+    return await view_as.save_reasons(body.reasons, actor)
 
 
 @router.get("/people")

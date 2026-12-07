@@ -1,4 +1,4 @@
-import { Tabs } from 'expo-router';
+import { Tabs, Redirect } from 'expo-router';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { useModulesStore } from '../../store/modulesStore';
@@ -134,6 +134,7 @@ const TAB_PERMISSION_MAP: Record<string, string> = {
 
 export default function TabsLayout() {
   const user = useAuthStore((state) => state.user);
+  const isLoading = useAuthStore((state) => state.isLoading);
   const unreadCount = useNotificationStore((state) => state.unreadCount);
   const fetchUnreadCount = useNotificationStore((state) => state.fetchUnreadCount);
   const tasksUnread = useTaskBadgeStore((state) => state.unread);
@@ -233,6 +234,9 @@ export default function TabsLayout() {
   
   // Get label for a tab
   const getTabLabel = (tabName: string) => config.labels[tabName] || (tabName === 'sales' ? 'Sales' : tabName);
+
+  // pt.620 — nobody is signed in here: the sign-in screen, never an empty Home / Profile
+  if (!user) return isLoading ? null : <Redirect href="/login" />;
 
   return (
     <Tabs

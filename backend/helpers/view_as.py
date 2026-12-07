@@ -27,6 +27,7 @@ WRITES_OK = {"/api/auth/download-token"}             # the only non-GET call tha
 ENDED = "This View As session has ended. Start it again from View As Staff."
 ONLY = "View As Staff is only for Super Admin and 007"
 REASONS = ("Staff complaint or issue reported", "Helping the person use the app", "Checking access and permissions", "Audit or compliance check", "Training or demonstration")
+REASONS_KEY, MAX_REASONS = "view_as_reasons", 12   # pt.620 — the admins' own list of ready reasons (settings), else REASONS above
 NO_REASON = "Say why you are viewing — pick a reason or type your own"
 HANDOFF_SECONDS = 60
 VO_PATHS = {"/api/view-as/me", "/api/view-as/stop"}   # the only calls a one-click view makes as the viewer himself
@@ -43,6 +44,42 @@ def viewing() -> Optional[dict]:
 
 def can_use(user: Optional[dict]) -> bool:
     return bool(user) and is_full_access(str(user.get("employee_id") or ""), (user.get("role") or "").strip().lower())
+
+
+async def reasons_info() -> dict:
+    """The ready reasons shown before a view (pt.620: Super Admin and 007 add, reword and remove them) + who changed them last."""
+    doc = await db.settings.find_one({"setting_type": REASONS_KEY}, {"_id": 0}) or {}
+    own = isinstance(doc.get("reasons"), list)
+    return {"reasons": list(doc["reasons"]) if own else list(REASONS), "standard": list(REASONS), "max": MAX_REASONS, "is_standard": not own or list(doc["reasons"]) == list(REASONS),
+            "changed_by": doc.get("changed_by") or "", "changed_by_name": doc.get("changed_by_name") or "", "changed_at": doc.get("changed_at") or ""}
+
+
+async def reasons() -> list:
+    return (await reasons_info())["reasons"]
+
+
+async def save_reasons(items, actor: dict) -> dict:
+    """Tidy and keep the list: 3–80 letters each, no doubles, at most 12. An empty list = viewers always type their own."""
+    from fastapi import HTTPException
+    from helpers.audit import log_audit
+    new = []
+    for raw in items or []:
+        r = " ".join(str(raw or "").split())
+        if not r:
+            continue
+        if not 3 <= len(r) <= 80:
+            raise HTTPException(400, f"“{r[:40]}” — a reason needs 3 to 80 letters")
+        if r.lower() in {x.lower() for x in new}:
+            raise HTTPException(400, f"“{r}” is in the list twice")
+        new.append(r)
+    if len(new) > MAX_REASONS:
+        raise HTTPException(400, f"At most {MAX_REASONS} ready reasons — remove one first")
+    old, by = await reasons(), str(actor.get("employee_id") or "")
+    if new != old:
+        await db.settings.update_one({"setting_type": REASONS_KEY}, {"$set": {"reasons": new, "changed_by": by, "changed_by_name": actor.get("name") or "",
+                                                                             "changed_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+        await log_audit(by, "view_as_reasons_changed", f"Ready reasons for View As Staff: {old} → {new}"[:1500])
+    return await reasons_info()
 
 
 def _keys() -> tuple:

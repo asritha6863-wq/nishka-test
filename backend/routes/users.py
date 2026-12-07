@@ -2889,11 +2889,13 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
     update_data.pop("employee_id", None)
     update_data.pop("session_epoch", None)
     await _gate_employee_write(request, employee_id, update_data)
+    _left_now = False
     if update_data.get("is_active") is False or str(update_data.get("status") or "").lower() in ("inactive", "resigned", "terminated"):
         if existing.get("is_active") is not False:  # pt.524 — safety lock, max 5 switched off a day
             from helpers.deactivation_guard import guard_deactivations
             await guard_deactivations([employee_id])
             update_data.setdefault("deactivated_at", datetime.utcnow().isoformat())
+            _left_now = True
 
     # v213.148 — "Always include in targets" HR override → store a real boolean.
     if "always_include_in_targets" in update_data:
@@ -3117,6 +3119,9 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
             logger.warning(f"rename-guard failed for {employee_id}: {_rge}")
 
     await fill_blank_heads([employee_id])
+    if _left_now:   # pt.620 — a store's Director / Manager has left: HR and 007 are told
+        from helpers import head_left
+        head_left.kick([employee_id], current_actor(request))
     return {"success": True, "message": "Employee updated successfully", "stale_targets_cleared": stale_cleared,
             "roster_warning": roster_warning, "rename_guard": rename_guard}
 
@@ -3566,11 +3571,13 @@ async def bulk_assign_by_branch(req: BulkAssignByBranchRequest, request: Request
 async def update_user(employee_id: str, update_data: UserUpdate, request: Request, requested_by: Optional[str] = None):
     update_dict = {k: v for k, v in update_data.dict().items() if v is not None}
     await _gate_employee_write(request, employee_id, update_dict)
+    _left_now = False
     if update_dict.get("is_active") is False:  # pt.524 — safety lock, max 5 switched off a day
         if await db.users.find_one({"employee_id": employee_id, "is_active": {"$ne": False}}, {"_id": 1}):
             from helpers.deactivation_guard import guard_deactivations
             await guard_deactivations([employee_id])
             update_dict.setdefault("deactivated_at", datetime.utcnow().isoformat())
+            _left_now = True
 
     # pt.403 — normalise branch codes (alias map) and de-duplicate, same as /employees/{id}/full
     if isinstance(update_dict.get("assigned_branches"), list):
@@ -3699,6 +3706,9 @@ async def update_user(employee_id: str, update_data: UserUpdate, request: Reques
         except Exception as _rge:  # noqa: BLE001
             logger.warning(f"rename-guard failed for {employee_id}: {_rge}")
     await fill_blank_heads([employee_id])
+    if _left_now:   # pt.620 — a store's Director / Manager has left: HR and 007 are told
+        from helpers import head_left
+        head_left.kick([employee_id], current_actor(request))
     updated = await db.users.find_one({"employee_id": employee_id})
     updated["id"] = str(updated["_id"])
     updated.pop("_id")
@@ -3996,7 +4006,8 @@ async def deactivate_user(employee_id: str, request: Request, requested_by: Opti
     """Deactivate a user (soft delete - sets is_active to false)"""
     await require_actor_permission(request, "employees", "update")
     from helpers.deactivation_guard import guard_deactivations  # pt.524 — max 5 switched off a day
-    if await db.users.find_one({"employee_id": employee_id, "is_active": {"$ne": False}}, {"_id": 1}):
+    _left_now = bool(await db.users.find_one({"employee_id": employee_id, "is_active": {"$ne": False}}, {"_id": 1}))
+    if _left_now:
         await guard_deactivations([employee_id])
     
     # Soft delete - set is_active to false instead of deleting
@@ -4008,6 +4019,9 @@ async def deactivate_user(employee_id: str, request: Request, requested_by: Opti
         raise HTTPException(status_code=404, detail="User not found")
     _bump_users_cache()
     invalidate_user_cache(employee_id)
+    if _left_now:   # pt.620 — a store's Director / Manager has left: HR and 007 are told
+        from helpers import head_left
+        head_left.kick([employee_id], current_actor(request))
     # Cascade: shed current/future GP targets so the user disappears from
     # Target vs Actual and target-setting screens (past months kept for history).
     from helpers.target_cleanup import remove_current_future_targets

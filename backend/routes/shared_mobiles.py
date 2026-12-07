@@ -137,6 +137,8 @@ async def switch_off(body: SwitchOffIn, request: Request):
     _bump_users_cache()
     invalidate_user_cache(eid)
     removed = await remove_current_future_targets(db, eid)
+    from helpers import head_left   # pt.620 — a store's Director / Manager has left: HR and 007 are told
+    head_left.kick([eid], who)
     kept = ", ".join(f"{p['name']} ({p['employee_id']})" for p in others[:4])
     await log_audit(who["employee_id"], "shared_mobile_switch_off", f"Switched off {u.get('name')} ({eid}) — shares +{body.number.lstrip('+')} with {kept}. Reason: {reason}",
                     ip_address=request.headers.get("x-forwarded-for", "").split(",")[0].strip())

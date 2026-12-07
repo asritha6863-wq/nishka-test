@@ -19,12 +19,12 @@ async function renderViewAs(c) {
     + '<p style="color:#666;font-size:13.5px;margin:0 0 6px;max-width:820px">See the admin portal or the staff app exactly as another person sees it — no password needed. You only look: nothing can be saved, approved or sent while you view, and the person is not told. Every view is kept in the Security Log.</p>'
     + '<p style="color:#92400E;background:#FFFBEB;border:1px solid #FDE68A;border-radius:10px;padding:8px 12px;font-size:12.5px;margin:0 0 16px;max-width:820px" data-testid="va-rule">A view ends by itself after ' + (a.minutes || 60) + ' minutes, or as soon as you press <b>Exit view</b>.</p>'
     + '<div id="va-reason-box" data-testid="va-reason-box" style="border:1.5px solid #E5E7EB;border-radius:14px;padding:12px 14px;margin:0 0 16px;max-width:820px;box-sizing:border-box">'   // pt.619
-    + '<div style="font-weight:700;font-size:13.5px;margin-bottom:8px">1. Why are you viewing? <span style="color:#B91C1C">*</span></div>'
-    + '<div id="va-reasons" style="display:flex;gap:8px;flex-wrap:wrap">' + (a.reasons || []).map(function (r, i) {
-      return '<button type="button" data-testid="va-reason-' + i + '" onclick="_vaPickReason(' + i + ')" style="border:1.5px solid #E5E7EB;background:#fff;color:#1E1B2E;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer">' + _vaEsc(r) + '</button>';
-    }).join('') + '</div>'
+    + '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><div style="font-weight:700;font-size:13.5px">1. Why are you viewing? <span style="color:#B91C1C">*</span></div>'
+    + '<button type="button" id="va-reasons-edit" data-testid="va-reasons-edit" onclick="_vaEdOpen()" style="margin-left:auto;border:none;background:none;color:#1D4ED8;font-size:12.5px;font-weight:700;cursor:pointer;padding:0"><i class="fas fa-pen" style="margin-right:5px"></i>Edit the ready reasons</button></div>'
+    + '<div id="va-reasons" style="display:flex;gap:8px;flex-wrap:wrap">' + _vaChips(a.reasons) + '</div>'
     + '<input data-testid="va-reason-own" id="va-reason-own" maxlength="200" placeholder="Or type your own reason…" autocomplete="off" oninput="_vaReasonTyped(this.value)" style="width:100%;max-width:520px;box-sizing:border-box;margin-top:10px;padding:9px 13px;border:1.5px solid #E5E7EB;border-radius:10px;font-size:13.5px;outline:none;text-transform:none">'
-    + '<div style="font-size:12px;color:#64748B;margin-top:6px">Kept with the view in the Security Log.</div></div>'
+    + '<div style="font-size:12px;color:#64748B;margin-top:6px">Kept with the view in the Security Log.</div>'
+    + '<div id="va-reasons-editor" data-testid="va-reasons-editor" style="display:none"></div></div>'
     + '<div style="font-weight:700;font-size:13.5px;margin-bottom:8px">2. Who?</div>'
     + '<input data-testid="va-search" id="va-search" placeholder="Type a name or employee ID…" autocomplete="off" oninput="_vaSearch(this.value)" style="width:100%;max-width:520px;box-sizing:border-box;padding:11px 14px;border:1.5px solid #E5E7EB;border-radius:12px;font-size:14px;outline:none">'
     + '<div id="va-results" data-testid="va-results" style="margin-top:12px"></div>'
@@ -35,6 +35,79 @@ async function renderViewAs(c) {
   try { var note = sessionStorage.getItem('view_as_note'); if (note) { sessionStorage.removeItem('view_as_note'); _vaMsg(note, true); } } catch (e) {}
   _va.reason = '';
   _vaHistory(30);
+}
+
+function _vaChips(list) {
+  if (!(list || []).length) return '<span data-testid="va-reasons-none" style="color:#64748B;font-size:13px">No ready reasons — type your own below.</span>';
+  return list.map(function (r, i) {
+    return '<button type="button" data-testid="va-reason-' + i + '" onclick="_vaPickReason(' + i + ')" style="border:1.5px solid #E5E7EB;background:#fff;color:#1E1B2E;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer">' + _vaEsc(r) + '</button>';
+  }).join('');
+}
+
+// pt.620 — the ready reasons are the admins' own list: add one, change the wording, remove one. Views already in the Security Log
+// keep the reason they were given.
+var _vaEd = null;
+async function _vaEdOpen() {
+  var ed = document.getElementById('va-reasons-editor');
+  document.getElementById('va-reasons-edit').style.display = 'none';
+  ed.style.display = 'block';
+  ed.innerHTML = '<p style="color:#666;font-size:13px;margin:12px 0 0">Loading…</p>';
+  try {
+    var r = await fetch(API + '/view-as/reasons');
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    _vaEd = { list: (d.reasons || []).slice(), standard: d.standard || [], max: d.max || 12, by: d.changed_by_name || d.changed_by || '', at: d.changed_at || '' };
+    _vaEdPaint();
+  } catch (e) { _vaEdClose(); _vaMsg('Could not open the list: ' + e.message, true); }
+}
+function _vaEdRead() { document.querySelectorAll('#va-reasons-editor input[data-i]').forEach(function (el) { _vaEd.list[+el.dataset.i] = el.value; }); }
+function _vaEdPaint(msg, bad) {
+  var btn = 'border:1.5px solid #E5E7EB;background:#fff;color:#1E1B2E;border-radius:8px;padding:7px 13px;font-size:12.5px;font-weight:700;cursor:pointer';
+  var full = _vaEd.list.length >= _vaEd.max;
+  document.getElementById('va-reasons-editor').innerHTML = '<div style="border-top:1px dashed #D1D5DB;margin-top:14px;padding-top:12px">'
+    + '<div style="font-weight:700;font-size:13px;margin-bottom:3px">Ready reasons</div>'
+    + '<div style="font-size:12px;color:#64748B;margin-bottom:10px;max-width:640px">Everyone who uses View As Staff picks from this list, in the portal and in the staff app. Change the wording, remove a reason or add your own (up to ' + _vaEd.max + '). Views already in the Security Log keep the reason they were given.</div>'
+    + (_vaEd.list.length ? _vaEd.list.map(function (r, i) {
+      return '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span style="width:18px;color:#94A3B8;font-size:12px;text-align:right">' + (i + 1) + '.</span>'
+        + '<input data-i="' + i + '" data-keep-case="1" data-testid="va-reason-edit-' + i + '" maxlength="80" value="' + _vaEsc(r) + '" placeholder="Type the reason" autocomplete="off" style="flex:1;max-width:460px;box-sizing:border-box;padding:8px 11px;border:1.5px solid #E5E7EB;border-radius:8px;font-size:13px;outline:none;text-transform:none">'
+        + '<button type="button" data-testid="va-reason-remove-' + i + '" onclick="_vaEdRemove(' + i + ')" title="Remove this reason" style="' + btn + ';color:#B91C1C;border-color:#FCA5A5"><i class="fas fa-trash" style="margin-right:5px"></i>Remove</button></div>';
+    }).join('') : '<p data-testid="va-reasons-edit-empty" style="color:#64748B;font-size:13px;margin:0 0 8px">No ready reasons — everyone types their own reason.</p>')
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'
+    + '<button type="button" data-testid="va-reason-add" onclick="_vaEdAdd()"' + (full ? ' disabled title="The list is full"' : '') + ' style="' + btn + (full ? ';opacity:.5;cursor:not-allowed' : '') + '"><i class="fas fa-plus" style="margin-right:5px"></i>Add a reason</button>'
+    + '<button type="button" data-testid="va-reasons-save" onclick="_vaEdSave()" style="' + btn + ';background:#1E1B2E;color:#fff;border-color:#1E1B2E">Save the list</button>'
+    + '<button type="button" data-testid="va-reasons-cancel" onclick="_vaEdClose()" style="' + btn + '">Cancel</button>'
+    + '<button type="button" data-testid="va-reasons-standard" onclick="_vaEdStandard()" style="' + btn + ';margin-left:auto;border-style:dashed;color:#475569">Put back the standard list</button></div>'
+    + '<p data-testid="va-reasons-msg" style="font-size:12.5px;font-weight:600;min-height:17px;margin:8px 0 0;color:' + (bad ? '#B91C1C' : '#047857') + '">' + _vaEsc(msg || '') + '</p>'
+    + (_vaEd.at ? '<div data-testid="va-reasons-changed" style="font-size:11.5px;color:#94A3B8">Last changed by ' + _vaEsc(_vaEd.by || 'an admin') + ' on ' + _vaEsc(_vaWhen(_vaEd.at)) + '</div>' : '') + '</div>';
+}
+function _vaEdAdd() {
+  _vaEdRead();
+  if (_vaEd.list.length >= _vaEd.max) return;
+  _vaEd.list.push('');
+  _vaEdPaint();
+  var last = document.querySelector('#va-reasons-editor input[data-i="' + (_vaEd.list.length - 1) + '"]');
+  if (last) last.focus();
+}
+function _vaEdRemove(i) { _vaEdRead(); _vaEd.list.splice(i, 1); _vaEdPaint(); }
+function _vaEdStandard() { _vaEd.list = _vaEd.standard.slice(); _vaEdPaint('The standard list is back — press Save the list to keep it.'); }
+function _vaEdClose() {
+  _vaEd = null;
+  var ed = document.getElementById('va-reasons-editor'), link = document.getElementById('va-reasons-edit');
+  if (ed) { ed.style.display = 'none'; ed.innerHTML = ''; }
+  if (link) link.style.display = '';
+}
+async function _vaEdSave() {
+  _vaEdRead();
+  try {
+    var r = await fetch(API + '/view-as/reasons', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reasons: _vaEd.list }) });
+    var d = await r.json().catch(function () { return {}; });
+    if (!r.ok) return _vaEdPaint(typeof d.detail === 'string' ? d.detail : 'Could not save the list', true);
+    _va.access.reasons = d.reasons || [];
+    document.getElementById('va-reasons').innerHTML = _vaChips(_va.access.reasons);
+    _vaReasonClear();
+    _vaEdClose();
+    _vaMsg('The ready reasons are saved — ' + (_va.access.reasons.length ? _va.access.reasons.length + ' in the list.' : 'the list is empty, everyone types their own.'));
+  } catch (e) { _vaEdPaint('Could not save the list: ' + e.message, true); }
 }
 
 // pt.619 — a view cannot start without a reason: a ready one, or the viewer's own words

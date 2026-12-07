@@ -476,7 +476,7 @@ async def import_employees_from_excel(
     only_new: bool = Query(False, description="pt.524 — add only employees not already in the system; existing ones are left untouched"),
 ):
     """Import employees from Excel file. Updates existing, creates new."""
-    await require_importer(request)
+    _importer = await require_importer(request)
     if not file.filename.endswith(('.xlsx', '.xls')):
         raise HTTPException(status_code=400, detail="Only Excel files (.xlsx, .xls) are supported")
 
@@ -615,6 +615,8 @@ async def import_employees_from_excel(
         except Exception as e:  # noqa: BLE001
             logger.warning(f"transfer announce failed for {_plan.get('employee_id')}: {e}")
 
+    from helpers import head_left   # pt.620 — a store's Director / Manager has left: HR and 007 are told
+    head_left.kick(to_off, _importer)
     return {
         "success": True,
         "message": (
@@ -643,7 +645,7 @@ async def import_employees_from_excel(
 @router.post("/employees/import-url")
 async def import_employees_from_url(body: dict, request: Request):
     """Import employees from a URL to an Excel file. Used for server-side processing."""
-    await require_importer(request)
+    _importer = await require_importer(request)
     import aiohttp
 
     url = body.get("url")
@@ -724,6 +726,9 @@ async def import_employees_from_url(body: dict, request: Request):
             emp_id_val = row_values[1] if len(row_values) > 1 else f"row {row_idx}"
             errors.append(f"Row {row_idx} (ID: {emp_id_val}): {str(e)}")
 
+    if mark_as_inactive:   # pt.620 — a store's Director / Manager has left: HR and 007 are told
+        from helpers import head_left
+        head_left.kick(_ids, _importer)
     return {
         "success": True,
         "message": (
@@ -754,7 +759,7 @@ async def migrate_employees(
     One-click data migration: clears old employees, imports active + resigned lists.
     Keeps superadmin account intact.
     """
-    await require_importer(request)
+    _importer = await require_importer(request)
     results = {"steps": [], "success": True}
 
     # pt.524 — safety lock: wiping every employee is blocked on a live system; resigned lists obey the 5-a-day limit
@@ -770,12 +775,12 @@ async def migrate_employees(
     book, _folded, refusal = await check_branches(_files)
     if refusal:
         return refusal
+    _ids = []
     if resigned_file and resigned_file.filename:
         _rc = await resigned_file.read()
         await resigned_file.seek(0)
         _h, _rows = read_excel_to_rows(_rc, file_password=file_password)
         _active = set(await db.users.distinct("employee_id", {"is_active": {"$ne": False}}))
-        _ids = []
         for rv in _rows:
             try:
                 _e = parse_excel_row(_h, rv, is_resigned=True)
@@ -883,4 +888,6 @@ async def migrate_employees(
     inactive = await db.users.count_documents({"is_active": False})
     results["final_count"] = {"total": total, "active": active, "inactive": inactive}
 
+    from helpers import head_left   # pt.620 — a store's Director / Manager has left: HR and 007 are told
+    head_left.kick(_ids, _importer)
     return results

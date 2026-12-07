@@ -1,3 +1,10 @@
+## pt.620 — 2026-12-07
+- Signed-Out Home Fix: opening the staff app (Home, Profile or any tab) with nobody signed in goes straight to the sign-in screen — before it showed an empty Home that kept 'Loading modules…' (`(tabs)/_layout.tsx`)
+- Head Left Alert: when a store's Director or Manager (Branch Management) is switched off — employee edit, Disable, Excel resigned / active list, Shared Mobiles — HR (role hr) and 007 get a bell + phone alert, WhatsApp and e-mail at once: who, which post and store(s), when, by whom, 'choose a new head'. Kept in `head_left_alerts`. QA accounts → QA admin's bell only (`helpers/head_left.py`)
+- Reason List Editor: Super Admin and 007 add, reword and remove the ready reasons of View As Staff in the portal ('Edit the ready reasons'); up to 12, standard list one click away; the staff app shows the same list; old views keep their reason; audit `view_as_reasons_changed` (`GET / PUT /api/view-as/reasons`)
+- Tests: t620_head_left_reasons (45/45), ui620_signed_out_reasons (23/23); re-run t619, t617, ui619, ui617
+- Test fixtures kept in the preview DB, switched off: staff QA620H / QA620S (test accounts, inactive), store row 'QA620 STORE' (parked as master_type `qa_fixture`, in no branch list)
+
 ## pt.619 — 2026-12-07
 - One-Click App View: 'See the staff app as this person' in the portal opens the staff app in a new tab as the person with no second sign-in. A single-use, 60-second code (only its hash is stored) is traded by the app for a view-only token (claim `vo`): never a sign-in, useless without the view's grant, never renewed, dies with the view. Exit view closes the tab; the device's own sign-in (if any) is left alone
 - View Reason Note: a view cannot start without a reason — ready reasons to pick or own words (portal + staff app); shown as 'Why' in Who viewed as whom and Security Log → View As Staff. A one-click link nobody opened shows 'Not opened'
