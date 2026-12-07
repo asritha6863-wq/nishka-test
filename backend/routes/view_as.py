@@ -30,7 +30,7 @@ class RedeemIn(BaseModel):
 
 
 class ReasonsIn(BaseModel):
-    reasons: list = []
+    reasons: list   # required — a call without it must not empty the list
 
 
 def _viewer(request: Request) -> dict:
