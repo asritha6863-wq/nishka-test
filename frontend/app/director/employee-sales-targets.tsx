@@ -42,20 +42,13 @@ interface Salesperson {
   branch_mismatch?: boolean;
   total_sales: number;
   total_profit: number;
+  gp_target_amount?: number;
+  sales_target_amount?: number;
   promo_adjustment?: number;
   true_gp?: number;
   invoice_count?: number;
   bills?: number;
   total_gross_wt?: number;
-}
-
-interface TargetItem {
-  type: 'branch' | 'salesperson';
-  name: string;
-  branch?: string;
-  target: number;
-  gp_target?: number;
-  actual: number;
 }
 
 interface BranchSummary {
@@ -241,9 +234,8 @@ export default function EmployeeSalesTargets() {
 
   const load = useCallback(async () => {
     try {
-      const [perfRes, targetsRes, sugRes, compRes, unassignedRes, lastEditedRes, coverageRes, unlinkedRes, schemeRes] = await Promise.all([
+      const [perfRes, sugRes, compRes, unassignedRes, lastEditedRes, coverageRes, unlinkedRes, schemeRes] = await Promise.all([
         api.get(`/sales-dashboard/performance?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`),
-        api.get(`/sales-dashboard/v2/targets?employee_id=${user?.employee_id || 'superadmin'}&year=${year}&month=${month}`),
         api.get(`/sales-dashboard/targets/suggestions?year=${year}&month=${month}&growth_pct=${growthPct}&employee_id=${user?.employee_id || ''}`),
         api.get(`/branch-targets/comprehensive?year=${year}&month=${month}&employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { branches: [] } })),
         api.get(`/sales-dashboard/targets/unassigned-salespeople?employee_id=${user?.employee_id || ''}`).catch(() => ({ data: { count: 0, can_assign: false, salespeople: [] } })),
@@ -258,14 +250,15 @@ export default function EmployeeSalesTargets() {
       (schemeRes.data?.rows || []).forEach((r: SchemeRow) => { schemeMap[(r.name || '').toUpperCase()] = r; });
       setSchemeRows(schemeMap);
       setSchemeMeta({ last_upload: schemeRes.data?.last_upload, totals: schemeRes.data?.totals, basis: schemeRes.data?.basis });
+      // pt.621 — the saved targets come with the roster row itself (attached by employee code). They used to be read from
+      // /v2/targets by NAME, which lists a seller under the spelling on the bills ('RAHUL MADHUSOODANAN') — so everyone
+      // whose bill spelling differs from the HR name got an empty GP box although the target was saved.
       const targetMap: Record<string, number> = {};
       const gpTargetMap: Record<string, number> = {};
-      (targetsRes.data?.items || [])
-        .filter((i: TargetItem) => i.type === 'salesperson')
-        .forEach((i: TargetItem) => {
-          targetMap[i.name] = i.target;
-          if (i.gp_target !== undefined) gpTargetMap[i.name] = i.gp_target;
-        });
+      (perfRes.data?.salespeople || []).forEach((s: Salesperson) => {
+        targetMap[s.sales_person] = s.sales_target_amount || 0;
+        gpTargetMap[s.sales_person] = s.gp_target_amount || 0;
+      });
       setExistingTargets(targetMap);
       setExistingGpTargets(gpTargetMap);
       const sugMap: Record<string, Suggestion> = {};
@@ -1411,7 +1404,7 @@ export default function EmployeeSalesTargets() {
                               const clean = String(v).replace(/[^0-9]/g, '');
                               setGpEdits(prev => ({ ...prev, [sp.sales_person]: clean }));
                             }}
-                            data-testid={`est-gp-input-${sp.sales_person}`}
+                            testID={`est-gp-input-${sp.sales_person}`} data-testid={`est-gp-input-${sp.sales_person}`}
                           />
                         ) : (
                           <View style={styles.targetReadOnly} data-testid={`est-gp-readonly-${sp.sales_person}`}>
@@ -1559,7 +1552,7 @@ export default function EmployeeSalesTargets() {
                           the FULL setter name + role + exact UAE date/time so
                           directors can trace exactly who set a target and when. */}
                       {lastEdited[sp.sales_person]?.by_name && (
-                        <View style={styles.lastEditedRow} data-testid={`est-lastedit-${sp.sales_person}`}>
+                        <View style={styles.lastEditedRow} testID={`est-lastedit-${sp.sales_person}`} data-testid={`est-lastedit-${sp.sales_person}`}>
                           <Ionicons name="person-circle-outline" size={12} color="#6B7280" style={{ marginTop: 1 }} />
                           <Text style={styles.lastEditedText} numberOfLines={2}>
                             Set by{' '}

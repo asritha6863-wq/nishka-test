@@ -49,10 +49,43 @@ def _branch_completeness(doc: dict) -> tuple:
     return (has_dir + has_mgr, distinct_bid, has_created)
 
 
+PERSON_NAME_FIELDS = ("name", "first_name", "middle_name", "last_name")
+
+
+def one_space(v) -> str:
+    """'SYAM KUMAR  K ' → 'SYAM KUMAR K'."""
+    return " ".join(str(v or "").split())
+
+
+async def tidy_person_names(db) -> list:
+    """pt.621 — an employee's name keeps single spaces only. The Set-Targets / Performance / Payout roster is keyed by the name
+    as stored, a person's targets by the name with single spaces: one doubled space (219 SYAM KUMAR, typed in the middle
+    name) and the saved target attached to nobody. Only the spaces change; idempotent."""
+    done = []
+    q = {"$or": [{f: {"$regex": r"\s{2,}|^\s|\s$"}} for f in PERSON_NAME_FIELDS]}
+    async for u in db.users.find(q, {"_id": 0, "employee_id": 1, **{f: 1 for f in PERSON_NAME_FIELDS}}):
+        fix = {f: one_space(u[f]) for f in PERSON_NAME_FIELDS if isinstance(u.get(f), str) and u[f] != one_space(u[f])}
+        if fix and u.get("employee_id"):
+            await db.users.update_one({"employee_id": u["employee_id"]}, {"$set": fix})
+            done.append(f"{u['employee_id']} {fix.get('name') or u.get('name')}")
+    if done:
+        from helpers.salesperson_match import clear_salesperson_match_cache
+        clear_salesperson_match_cache()
+    return done
+
+
 async def run_data_hygiene(db) -> dict:
     """Run all hygiene passes. Returns a summary dict."""
     summary = {"junk_targets_deleted": 0, "duplicate_branches_deleted": 0,
-               "departments_added": 0, "departments_merged": 0, "branches_merged": 0}
+               "departments_added": 0, "departments_merged": 0, "branches_merged": 0, "names_tidied": []}
+
+    # --- 0. Doubled spaces in employee names (pt.621) ---
+    try:
+        summary["names_tidied"] = await tidy_person_names(db)
+        if summary["names_tidied"]:
+            logger.info(f"[data-hygiene] extra spaces removed from {len(summary['names_tidied'])} employee name(s): {summary['names_tidied'][:20]}")
+    except Exception as e:
+        logger.warning(f"[data-hygiene] name tidy failed: {e}")
 
     # --- 1. Junk salesperson target rows ---
     try:

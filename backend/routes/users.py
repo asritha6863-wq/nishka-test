@@ -866,7 +866,7 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
     NAME_FIELDS = {"name", "first_name", "middle_name", "last_name", "emergency_contact_name"}
     for field in NAME_FIELDS:
         if field in employee_dict and isinstance(employee_dict[field], str):
-            employee_dict[field] = re.sub(r'[0-9]', '', employee_dict[field]).strip()
+            employee_dict[field] = " ".join(re.sub(r'[0-9]', '', employee_dict[field]).split())   # pt.621 — single spaces only
     if "work_email" in employee_dict and isinstance(employee_dict["work_email"], str):
         employee_dict["work_email"] = employee_dict["work_email"].strip().lower()
     if "personal_email" in employee_dict and isinstance(employee_dict["personal_email"], str):
@@ -878,7 +878,7 @@ async def create_employee_full(employee_data: EmployeeCreateFull, request: Reque
         name_parts.append(employee_data.middle_name)
     if (employee_data.last_name or "").strip():
         name_parts.append(employee_data.last_name)
-    employee_dict["name"] = " ".join(name_parts)
+    employee_dict["name"] = " ".join(" ".join(name_parts).split())   # pt.621 — single spaces only (targets attach by this name)
     employee_dict["email"] = (employee_data.work_email or "").strip().lower() or None
     # Legacy `mobile_number` is kept only as a hidden fallback for notifications/OTP
     # (official → personal). The UI now collects just Official + Personal.
@@ -2945,7 +2945,7 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
     NAME_FIELDS_UPDATE = {"name", "first_name", "middle_name", "last_name", "emergency_contact_name"}
     for field in NAME_FIELDS_UPDATE:
         if field in update_data and isinstance(update_data[field], str):
-            update_data[field] = re.sub(r'[0-9]', '', update_data[field]).strip()
+            update_data[field] = " ".join(re.sub(r'[0-9]', '', update_data[field]).split())   # pt.621 — single spaces only
     if "email" in update_data and isinstance(update_data["email"], str):
         update_data["email"] = update_data["email"].strip().lower()
     if "hobbies" in update_data and isinstance(update_data["hobbies"], list):
@@ -2972,7 +2972,7 @@ async def update_employee_full(employee_id: str, update_data: dict, request: Req
         if middle:
             name_parts.append(middle)
         name_parts.append(last)
-        update_data["name"] = " ".join(p for p in name_parts if p)
+        update_data["name"] = " ".join(" ".join(p for p in name_parts if p).split())   # pt.621
     else:
         # Never allow direct name override without changing name parts
         update_data.pop("name", None)
@@ -3639,7 +3639,7 @@ async def update_user(employee_id: str, update_data: UserUpdate, request: Reques
         if middle:
             parts.append(middle)
         parts.append(last)
-        update_dict["name"] = " ".join(p for p in parts if p)
+        update_dict["name"] = " ".join(" ".join(p for p in parts if p).split())   # pt.621
 
     # Validate hierarchy rules when hierarchy-related fields change
     merged = {**existing, **update_dict}
@@ -3983,7 +3983,7 @@ async def direct_profile_update(employee_id: str, changes: dict):
         if middle:
             parts.append(middle)
         parts.append(last)
-        safe_changes["name"] = " ".join(p for p in parts if p)
+        safe_changes["name"] = " ".join(" ".join(p for p in parts if p).split())   # pt.621
     
     # Validate phone numbers
     phone_errors = validate_all_phones(safe_changes)

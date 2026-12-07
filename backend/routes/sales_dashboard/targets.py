@@ -594,7 +594,9 @@ async def get_target_audit(
     q: Dict = {}
     if year is not None: q["year"] = int(year)
     if month is not None: q["month"] = int(month)
-    if employee_name: q["employee_name"] = employee_name.upper()
+    if employee_name:   # pt.621 — changes logged while the name still had a doubled space are found too
+        import re as _re
+        q["employee_name"] = {"$regex": "^" + r"\s+".join(_re.escape(w) for w in employee_name.upper().split()) + "$"}
     if branch: q["branch"] = branch.upper()
     out = []
     async for r in db.employee_target_audit.find(q, {"_id": 0}).sort("changed_at", -1).limit(max(1, min(int(limit), 1000))):
@@ -729,7 +731,10 @@ async def get_target_last_edited(
     ]
     out: Dict[str, Dict] = {}
     async for r in db.employee_target_audit.aggregate(pipeline):
-        out[r["_id"]] = {
+        key = " ".join(str(r["_id"] or "").split())   # pt.621 — single spaces, like the roster name
+        if key in out and str(out[key].get("at") or "") >= str(r.get("changed_at") or ""):
+            continue
+        out[key] = {
             "by_id": r.get("changed_by"),
             "by_name": r.get("changed_by_name"),
             "by_role": r.get("changed_by_role"),

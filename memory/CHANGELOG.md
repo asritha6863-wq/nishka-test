@@ -1,3 +1,9 @@
+## pt.621 — 2026-12-07
+- Bug: Set Salesperson Targets showed an EMPTY GP box for a saved target ('Set by Jiji / Shinoj' under it). Cause 1: the page read saved targets from /v2/targets by name = the bill spelling (pt.405), not the HR name of its roster row (19 of 91 people in Nov). Cause 2: 219 SYAM KUMAR had a doubled space in his name → target attached nowhere.
+- Fix: page reads targets from the roster rows of /sales-dashboard/performance (employee-code based); employee names keep single spaces (boot hygiene `tidy_person_names` + all write paths); last-edited / audit tolerant of old spacing
+- Also fixed by it: a GP save from the page no longer zeroes the Sales target of people whose bill spelling differs
+- Tests: t621_target_boxes 19/19 (API + UI), t620 45/45; preview copy only — live values appear after publish
+
 ## pt.620 — 2026-12-07
 - Signed-Out Home Fix: opening the staff app (Home, Profile or any tab) with nobody signed in goes straight to the sign-in screen — before it showed an empty Home that kept 'Loading modules…' (`(tabs)/_layout.tsx`)
 - Head Left Alert: when a store's Director or Manager (Branch Management) is switched off — employee edit, Disable, Excel resigned / active list, Shared Mobiles — HR (role hr) and 007 get a bell + phone alert, WhatsApp and e-mail at once: who, which post and store(s), when, by whom, 'choose a new head'. Kept in `head_left_alerts`. QA accounts → QA admin's bell only (`helpers/head_left.py`)

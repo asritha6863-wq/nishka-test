@@ -1095,7 +1095,7 @@ async def _deferred_boot():
             from helpers.data_hygiene import run_data_hygiene
             from database import db as _db2
             _hy = await run_data_hygiene(_db2)
-            if _hy.get("junk_targets_deleted") or _hy.get("duplicate_branches_deleted") or _hy.get("branches_merged"):
+            if _hy.get("junk_targets_deleted") or _hy.get("duplicate_branches_deleted") or _hy.get("branches_merged") or _hy.get("names_tidied"):
                 logger.info(f"[data-hygiene] {_hy}")
         except Exception as _he:
             logger.warning(f"Data hygiene skipped: {_he}")

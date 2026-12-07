@@ -329,7 +329,7 @@ def parse_excel_row(headers, row_values, is_resigned=False):
     emp_id_str = emp_id_str.zfill(3)
 
     # Parse name parts
-    name = clean_text_upper(emp_name) or "UNKNOWN"
+    name = " ".join((clean_text_upper(emp_name) or "UNKNOWN").split())   # pt.621 — single spaces only
     name_parts = name.split()
     first_name = name_parts[0] if name_parts else name
     last_name = name_parts[-1] if len(name_parts) > 1 else ""
