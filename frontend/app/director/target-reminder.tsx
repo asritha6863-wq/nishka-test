@@ -4,7 +4,8 @@
  * can tag a reason per staffer and email themselves the reminder. HR/HQ see a
  * "resigned staff still in the sales roster" list to action removals.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, RefreshControl, Modal, TextInput, Platform,
@@ -16,6 +17,9 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { MissingTargetAlertCard } from '../../components/sales/MissingTargetAlertCard';
+import { MissingTargetList, GapData, GapPerson } from '../../components/sales/MissingTargetList';
+import { SetGpTargetBox } from '../../components/sales/SetGpTargetBox';
+import { TargetSaveReceipt, Receipt } from '../../components/sales/TargetSaveReceipt';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const HQ_ROLES = ['superadmin', 'coo', 'md', 'chairman', 'hr', 'hod'];
@@ -23,7 +27,10 @@ const HQ_ROLES = ['superadmin', 'coo', 'md', 'chairman', 'hr', 'hod'];
 const REASONS: { key: string; label: string; icon: any; color: string }[] = [
   { key: 'needs_target', label: 'Needs target', icon: 'alert-circle', color: '#B45309' },
   { key: 'on_annual_leave', label: 'On annual leave', icon: 'airplane', color: '#2563EB' },
+  { key: 'sick_leave', label: 'Sick / medical leave', icon: 'medkit', color: '#DB2777' },
   { key: 'new_joiner', label: 'New joiner', icon: 'person-add', color: '#7C3AED' },
+  { key: 'transferred', label: 'Transferred to another store', icon: 'swap-horizontal', color: '#0D9488' },
+  { key: 'not_sales', label: 'Not in a sales role', icon: 'briefcase', color: '#475569' },
   { key: 'resigned', label: 'Resigned', icon: 'exit', color: '#B91C1C' },
   { key: 'other', label: 'Other', icon: 'ellipsis-horizontal-circle', color: '#6B7280' },
 ];
@@ -76,6 +83,13 @@ export default function TargetReminderPage() {
   const [reasonNote, setReasonNote] = useState('');
   const [savingReason, setSavingReason] = useState(false);
 
+  // pt.623 — the people of the daily note (HR: every store · a Store Director: own stores): tap a name → set the GP target
+  const params = useLocalSearchParams<{ set?: string }>();
+  const [gaps, setGaps] = useState<GapData | null>(null);
+  const [setFor, setSetFor] = useState<GapPerson | null>(null);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const openedFromLink = useRef(false);
+
   const load = useCallback(async () => {
     try {
       const calls: Promise<any>[] = [
@@ -84,7 +98,9 @@ export default function TargetReminderPage() {
       if (isHQ) {
         calls.push(api.get(`/sales-dashboard/targets/resigned-in-roster?employee_id=${eid}&year=${period.year}&month=${period.month}`).catch(() => ({ data: { items: [] } })));
       }
+      const gapCall = api.get(`/sales-dashboard/targets/missing-alert/list?employee_id=${eid}&year=${period.year}&month=${period.month}`, { timeout: 120000 }).catch(() => ({ data: null }));
       const res = await Promise.all(calls);
+      setGaps((await gapCall).data || null);
       setReminder(res[0]?.data || null);
       if (isHQ) setGlobalResigned(res[1]?.data?.items || []);
     } finally {
@@ -94,6 +110,20 @@ export default function TargetReminderPage() {
   }, [eid, isHQ, period.year, period.month]);
 
   useEffect(() => { load(); }, [load]);
+
+  // a name tapped in the e-mail (…/director/target-reminder?set=<id>) opens that person's box straight away
+  useEffect(() => {
+    if (!gaps || !params.set || openedFromLink.current) return;
+    const p = gaps.stores.flatMap(st => [...st.missing, ...st.reasoned]).find(x => String(x.employee_id) === String(params.set));
+    openedFromLink.current = true;
+    if (p) setSetFor(p);
+  }, [gaps, params.set]);
+
+  const reasonForGap = (p: GapPerson) => {
+    setReasonFor({ employee_id: p.employee_id, name: p.name, branch: p.branch, designation: p.designation, net_sales: 0, gp: 0,
+      reason: p.reason || 'needs_target', reason_label: p.reason_label || '', reason_note: p.note || '', tagged_by_name: p.by || '', tagged_at: '' });
+    setReasonNote(p.note || '');
+  };
 
   const saveReason = async (reasonKey: string) => {
     if (!reasonFor) return;
@@ -131,6 +161,9 @@ export default function TargetReminderPage() {
   const needs: NeedItem[] = reminder?.needs || [];
   const myResigned: ResignedItem[] = reminder?.resigned || [];
   const periodLabel = `${MONTHS[period.month - 1]} ${period.year}`;
+  const useGaps = !!gaps && gaps.scope !== 'none';
+  const gapIds = new Set((gaps?.stores || []).flatMap(st => [...st.missing, ...st.reasoned]).map(x => String(x.employee_id)));
+  const otherNeeds = useGaps ? needs.filter(n => !gapIds.has(String(n.employee_id))) : needs;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -163,8 +196,10 @@ export default function TargetReminderPage() {
           {/* pt.488 — HR / owner: the 3rd-of-month WhatsApp to Store Directors */}
           {(['hr', 'superadmin'].includes(String(user?.role || '').toLowerCase()) || eid === '007') && <MissingTargetAlertCard employeeId={eid} />}
 
+          {useGaps && gaps && <MissingTargetList data={gaps} onSet={setSetFor} onReason={reasonForGap} />}
+
           {/* Summary */}
-          {reminder && (
+          {reminder && !useGaps && (
             <View style={styles.summaryCard} testID="reminder-summary">
               <View style={styles.summaryTop}>
                 <Text style={styles.summaryBig}>{reminder.without_target}</Text>
@@ -189,10 +224,10 @@ export default function TargetReminderPage() {
           )}
 
           {/* Needs-target list (directors tag reasons) */}
-          {needs.length > 0 && (
+          {otherNeeds.length > 0 && (
             <>
-              <Text style={styles.sectionTitle}>Staff without a target ({needs.length})</Text>
-              {needs.map(item => {
+              <Text style={[styles.sectionTitle, useGaps && { marginTop: 14 }]}>{useGaps ? 'Others in your team without a target' : 'Staff without a target'} ({otherNeeds.length})</Text>
+              {otherNeeds.map(item => {
                 const m = reasonMeta(item.reason);
                 return (
                   <View key={item.employee_id || item.name} style={styles.row} testID={`reminder-row-${item.employee_id || item.name}`}>
@@ -216,7 +251,7 @@ export default function TargetReminderPage() {
             </>
           )}
 
-          {needs.length === 0 && reminder && (
+          {needs.length === 0 && reminder && !useGaps && (
             <View style={styles.emptyOk} testID="reminder-all-set">
               <Ionicons name="checkmark-circle" size={30} color="#16A34A" />
               <Text style={styles.emptyOkText}>Every sales-eligible staffer has a {MONTHS[period.month - 1]} target. 🎉</Text>
@@ -262,6 +297,7 @@ export default function TargetReminderPage() {
               <TouchableOpacity onPress={() => setReasonFor(null)}><Ionicons name="close" size={22} color={Colors.textSecondary} /></TouchableOpacity>
             </View>
             <Text style={styles.sheetHelp}>Why is there no GP target for {periodLabel}?</Text>
+            <ScrollView style={{ maxHeight: 330 }}>
             {REASONS.map(r => (
               <TouchableOpacity
                 key={r.key}
@@ -275,6 +311,7 @@ export default function TargetReminderPage() {
                 {reasonFor?.reason === r.key && <Ionicons name="checkmark" size={16} color={Colors.primary} />}
               </TouchableOpacity>
             ))}
+            </ScrollView>
             <TextInput
               style={styles.noteInput}
               placeholder="Optional note (e.g. back on 15th)"
@@ -287,6 +324,10 @@ export default function TargetReminderPage() {
           </View>
         </View>
       </Modal>
+
+      <SetGpTargetBox person={setFor} monthLabel={periodLabel} year={period.year} month={period.month} assignedBy={eid}
+        onClose={() => setSetFor(null)} onDone={(r) => { setSetFor(null); setReceipt(r); load(); }} />
+      <TargetSaveReceipt receipt={receipt} onClose={() => setReceipt(null)} />
     </SafeAreaView>
   );
 }

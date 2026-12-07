@@ -233,7 +233,7 @@ def hr_part(A, S, Mg, t0):
     d = r.json()
     title = f"{LABEL}: {d.get('staff_missing')} sales staff still have no GP target"
     ok(f"preview: goes to everyone with the HR role ({', '.join(hr)}), with today's text — nothing is sent", r.status_code == 200 and d.get("dry_run") is True and sorted(p["employee_id"] for p in d["to"]) == hr
-       and "110" in hr and d["staff_missing"] == st["staff_missing"] > 0 and d["title"] == title and d["text"].startswith(title) and "/director/employee-sales-targets" in d["text"]
+       and "110" in hr and d["staff_missing"] == st["staff_missing"] > 0 and d["title"] == title and d["text"].startswith(title) and "/director/target-reminder" in d["text"]
        and db[LOG].count_documents({"kind": "hr_daily"}) == n_log and db.notifications.count_documents({"notification_type": "targets_missing_hr"}) == n_bell, {k: v for k, v in d.items() if k != "missing"})
     miss = d["missing"]
     ok("the note lists every store with its people", sum(len(p) for p in miss.values()) == d["staff_missing"] and all(f"• {b} {len(p)} (" in d["text"] for b, p in miss.items()), d["text"][:300])
@@ -268,19 +268,22 @@ async def clock_part():
     from database import db as adb
     from helpers import notifications
     from routes import email_service, target_gap_ops as g, whatsapp_service
-    real = (notifications.create_notification, email_service.send_email, whatsapp_service.send_whatsapp_text, g._uae_now, g.missing_targets)
-    sent = {"bell": [], "wa": [], "mail": []}
+    real = (notifications.create_notification, email_service.send_email, whatsapp_service.send_whatsapp_text, g._uae_now, g.target_gaps)
+    sent = {"bell": [], "wa": [], "mail": []}   # HR's own sends only — the Store Directors' copies (pt.623) are checked in t623
 
     async def bell(**kw):
-        sent["bell"].append(kw)
+        if kw.get("notification_type") == "targets_missing_hr":
+            sent["bell"].append(kw)
         return {}
 
     async def mail(to, subject, html, **kw):
-        sent["mail"].append((to, subject, html))
+        if "sales staff still have no GP target" in subject:
+            sent["mail"].append((to, subject, html))
         return {"success": True}
 
     async def wa(mobile, text, **kw):
-        sent["wa"].append((mobile, text, kw.get("context") or {}))
+        if (kw.get("context") or {}).get("kind") == "missing_gp_targets_hr":
+            sent["wa"].append((mobile, text, kw.get("context") or {}))
         return {"success": True}
 
     clock = {}
@@ -312,10 +315,10 @@ async def clock_part():
         b0, w0, m0 = sent["bell"][0], sent["wa"][0], sent["mail"][0]
         ok("…bell: the title with the count, the stores and names in the message", b0["title"] == title and b0["notification_type"] == "targets_missing_hr" and b0["recipient_employee_id"] == hr[0]["employee_id"]
            and all(f"{s} {len(p)} (" in b0["message"] for s, p in missing.items()), b0)
-        ok("…WhatsApp: title, one line per store, what to do and the link to Set Targets", w0[1].startswith(title) and all(f"• {s} {len(p)} (" in w0[1] for s, p in missing.items()) and "/director/employee-sales-targets" in w0[1]
+        ok("…WhatsApp: title, one line per store, what to do and the link to Target Reminder", w0[1].startswith(title) and all(f"• {s} {len(p)} (" in w0[1] for s, p in missing.items()) and "/director/target-reminder" in w0[1]
            and w0[2].get("kind") == "missing_gp_targets_hr" and len(w0[1]) < 4096, w0[1][:300])
         first = next(iter(missing.values()))[0]
-        ok("…e-mail: subject with the count, every store and person in the table, a button to Set Targets", m0[1] == "[Nishka One] " + title and "Open Set Targets" in m0[2] and all(f"{s} · {len(p)}" in m0[2] for s, p in missing.items())
+        ok("…e-mail: subject with the count, every store and person in the table, a button to the list", m0[1] == "[Nishka One] " + title and "Open the list" in m0[2] and all(f"{s} · {len(p)}" in m0[2] for s, p in missing.items())
            and (first["name"] or "").replace("&", "&amp;") in m0[2], m0[1])
         last = (await adb[SET].find_one({"_id": "settings"}) or {}).get("hr_last") or {}
         ok("…the day is marked done", last.get("date") == f"{Y}-{M:02d}-04" and last.get("staff_missing") == n and last.get("told") == len(hr), last)
@@ -332,19 +335,19 @@ async def clock_part():
         await adb[SET].update_one({"_id": "settings"}, {"$set": {"hr_daily": True}})
 
         async def nobody(y, m):
-            return {}
-        g.missing_targets = nobody
+            return {}, {}
+        g.target_gaps = nobody
         r = await g.run_hr_daily_note()
         last = (await adb[SET].find_one({"_id": "settings"}) or {}).get("hr_last") or {}
         logs = await adb[LOG].count_documents({"kind": "hr_daily", "date": f"{Y}-{M:02d}-06", "at": {"$gte": START}})   # this run's rows only
         ok("everybody has a GP target: it stops by itself — nothing is sent, the day is done", r.get("staff_missing") == 0 and r.get("told") == [] and n_sent() == tuple(2 * x for x in want)
            and last.get("date") == f"{Y}-{M:02d}-06" and last.get("staff_missing") == 0 and logs == 0, (r, last, logs))
-        g.missing_targets = real[4]
+        g.target_gaps = real[4]
         r = await g.run_hr_daily_note(force=True, requested_by="9001")
         ok("a QA account in the scheduler path: the QA admin's bell only", [x["employee_id"] for x in r["told"]] == ["9001"] and r["told"][0]["whatsapp"] is None and r["told"][0]["email"] is None
            and n_sent() == (2 * want[0] + 1, 2 * want[1], 2 * want[2]), (r.get("told"), n_sent()))
     finally:
-        notifications.create_notification, email_service.send_email, whatsapp_service.send_whatsapp_text, g._uae_now, g.missing_targets = real
+        notifications.create_notification, email_service.send_email, whatsapp_service.send_whatsapp_text, g._uae_now, g.target_gaps = real
 
 
 # ───────────────────────── 4 · the screens ─────────────────────────

@@ -2,9 +2,33 @@
 import React from 'react';
 import { Modal, View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { formatDateTimeDDMMYYYY } from '../../utils/dateFormat';
 
 export type ReceiptRow = { name: string; branch?: string; gp?: number; gpWas?: number; scheme?: number; schemeWas?: number };
-export type Receipt = { kind: 'saved' | 'error' | 'info'; title: string; sub?: string; rows?: ReceiptRow[]; notes?: string[] };
+export type Receipt = { kind: 'saved' | 'error' | 'info'; title: string; sub?: string; message?: string; rows?: ReceiptRow[]; notes?: string[]; ask?: { yes: string; onYes: () => void } };
+
+type SavedRow = { employee_name: string; branch: string; gp_target_amount: number; gp_was: number; gp_sent: boolean; scheme_target_amount: number; scheme_was: number; scheme_sent: boolean };
+
+// The answer of POST /sales-dashboard/targets/employee/bulk → the receipt (what the server now holds, and what it refused).
+export const receiptFromSave = (data: any, monthLabel: string, extra: string[] = []): Receipt => {
+  const rows: ReceiptRow[] = ((data?.saved || []) as SavedRow[]).map((r) => ({
+    name: r.employee_name, branch: r.branch,
+    ...(r.gp_sent ? { gp: r.gp_target_amount, gpWas: r.gp_was } : {}),
+    ...(r.scheme_sent ? { scheme: r.scheme_target_amount, schemeWas: r.scheme_was } : {}),
+  }));
+  const locked: string[] = data?.skipped_locked || [];
+  const closed: string[] = data?.skipped_closed || [];
+  const unmatched = ((data?.warnings || []) as { kind: string; name: string }[]).filter((w) => w.kind === 'unmatched');
+  const notes = [
+    ...extra,
+    locked.length > 0 ? `${locked.length} row(s) not saved — outside your branch scope: ${locked.slice(0, 4).join(', ')}` : '',
+    closed.length > 0 ? `${closed.length} row(s) not saved — ${closed[0].split(': ').slice(1).join(': ')}` : '',
+    unmatched.length > 0 ? `${unmatched.length} name(s) not found in Employee Management (saved by name only, will not link to bills): ${unmatched.slice(0, 4).map((w) => w.name).join(', ')}` : '',
+  ].filter(Boolean);
+  return rows.length
+    ? { kind: 'saved', title: `Saved — ${rows.length} ${rows.length === 1 ? 'person' : 'people'}`, sub: `${monthLabel} · ${formatDateTimeDDMMYYYY(data?.saved_at || new Date().toISOString())}`, rows, notes }
+    : { kind: 'info', title: 'Nothing was saved', sub: monthLabel, notes };
+};
 
 const aed = (n?: number) => `AED ${Math.round(n || 0).toLocaleString('en-US')}`;
 const TONE = { saved: '#15803D', error: '#B91C1C', info: '#B45309' };
@@ -32,6 +56,7 @@ export const TargetSaveReceipt: React.FC<{ receipt: Receipt | null; onClose: () 
             </View>
           </View>
           <ScrollView style={s.list}>
+            {receipt.message ? <Text style={s.message} testID="est-receipt-message">{receipt.message}</Text> : null}
             {(receipt.rows || []).map((r) => (
               <View key={r.name} style={s.row} testID={`est-receipt-row-${r.name}`}>
                 <View style={{ flex: 1 }}>
@@ -48,9 +73,20 @@ export const TargetSaveReceipt: React.FC<{ receipt: Receipt | null; onClose: () 
               <Text key={i} style={s.note} testID={`est-receipt-note-${i}`}>{n}</Text>
             ))}
           </ScrollView>
-          <TouchableOpacity style={[s.done, { backgroundColor: tone }]} onPress={onClose} testID="est-receipt-done">
-            <Text style={s.doneText}>{receipt.kind === 'saved' ? 'Done' : 'OK'}</Text>
-          </TouchableOpacity>
+          {receipt.ask ? (
+            <View style={s.askRow}>
+              <TouchableOpacity style={s.cancel} onPress={onClose} testID="est-ask-cancel">
+                <Text style={s.cancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.done, s.yes, { backgroundColor: tone }]} onPress={receipt.ask.onYes} testID="est-ask-yes">
+                <Text style={s.doneText}>{receipt.ask.yes}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity style={[s.done, { backgroundColor: tone }]} onPress={onClose} testID="est-receipt-done">
+              <Text style={s.doneText}>{receipt.kind === 'saved' ? 'Done' : 'OK'}</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
     </Modal>
@@ -64,6 +100,7 @@ const s = StyleSheet.create({
   title: { fontSize: 17, fontWeight: '800' },
   sub: { fontSize: 12, color: '#6B7280', marginTop: 2 },
   list: { flexGrow: 0 },
+  message: { fontSize: 13.5, color: '#1F2937', lineHeight: 20, marginBottom: 4 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
   name: { fontSize: 13, fontWeight: '700', color: '#111827' },
   branch: { fontSize: 11, color: '#6B7280', marginTop: 1 },
@@ -73,6 +110,10 @@ const s = StyleSheet.create({
   note: { fontSize: 12, color: '#92400E', backgroundColor: '#FFFBEB', borderRadius: 8, padding: 8, marginTop: 8, lineHeight: 17 },
   done: { marginTop: 14, borderRadius: 999, paddingVertical: 11, alignItems: 'center' },
   doneText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  askRow: { flexDirection: 'row', gap: 10 },
+  yes: { flex: 1 },
+  cancel: { flex: 1, marginTop: 14, borderRadius: 999, paddingVertical: 11, alignItems: 'center', borderWidth: 1, borderColor: '#D1D5DB' },
+  cancelText: { color: '#374151', fontWeight: '700', fontSize: 14 },
 });
 
 export default TargetSaveReceipt;

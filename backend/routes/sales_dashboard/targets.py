@@ -69,21 +69,26 @@ _DIRECTOR_ROLES_FOR_ALERT = ("director", "cluster_director")
 _FIELD_LABEL = {"target_amount": "Sales", "gp_target_amount": "GP", "scheme_target_amount": "Scheme"}
 
 
-async def branch_directors(branch: str) -> List[str]:
-    """Store Director(s) of a branch: Duty-Roster approvers for the store ∪ directors whose branch scope contains it."""
+async def directors_by_branch() -> Dict[str, List[str]]:
+    """{STORE: [Store Director ids]} — Duty-Roster approvers for the store ∪ directors whose branch scope contains it."""
     from helpers.branch_scope import get_user_allowed_branches, normalize_branch
-    key = normalize_branch(branch) or (branch or "").upper()
-    ids: set = set()
+    out: Dict[str, set] = {}
     try:
         from routes.duty_roster import get_settings as _dr_settings
-        ids |= {str(x) for x in ((await _dr_settings()).get("store_roles") or {}).get(key, {}).get("approvers") or []}
+        for key, v in (((await _dr_settings()).get("store_roles") or {}).items()):
+            out.setdefault(key, set()).update(str(x) for x in (v or {}).get("approvers") or [])
     except Exception:  # noqa: BLE001
         pass
     async for u in db.users.find({"role": {"$in": list(_DIRECTOR_ROLES_FOR_ALERT)}, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1}):
-        allowed = await get_user_allowed_branches(db, u["employee_id"])
-        if allowed and key in {normalize_branch(b) or b for b in allowed}:
-            ids.add(str(u["employee_id"]))
-    return sorted(ids)
+        for b in await get_user_allowed_branches(db, u["employee_id"]) or []:
+            out.setdefault(normalize_branch(b) or b, set()).add(str(u["employee_id"]))
+    return {k: sorted(v) for k, v in out.items()}
+
+
+async def branch_directors(branch: str) -> List[str]:
+    """Store Director(s) of a branch."""
+    from helpers.branch_scope import normalize_branch
+    return (await directors_by_branch()).get(normalize_branch(branch) or (branch or "").upper(), [])
 
 
 def _fmt_aed(v) -> str:
@@ -445,7 +450,7 @@ async def set_employee_targets_bulk(
                 branch = _hb_canon_v235
         month = item["month"]
         year = item["year"]
-        new_sales = float(item.get("target_amount") or 0)
+        new_sales = float(item.get("target_amount") or 0) if item.get("target_amount") is not None else None
         new_gp = float(item.get("gp_target_amount") or 0) if item.get("gp_target_amount") is not None else None
         # pt.380 — scheme target (AED of new monthly instalment value); optional, same row as GP
         new_scheme = float(item.get("scheme_target_amount") or 0) if item.get("scheme_target_amount") is not None else None
@@ -482,6 +487,8 @@ async def set_employee_targets_bulk(
                 {"_id": 0, "target_amount": 1, "gp_target_amount": 1, "scheme_target_amount": 1}
             ) or {}
         old_sales = float(existing.get("target_amount") or 0)
+        if new_sales is None:   # pt.623 — no Sales figure sent (one-tap GP target) → the Sales target stays
+            new_sales = old_sales
         old_gp = float(existing.get("gp_target_amount") or 0)
         old_scheme = float(existing.get("scheme_target_amount") or 0)
 
@@ -1475,14 +1482,17 @@ async def get_my_team(
 
 
 # ═══════════════ Target Reminder — gaps, reasons & resigned-in-roster ═══════════════
-REMINDER_REASONS = {"needs_target", "on_annual_leave", "new_joiner", "resigned", "other"}
 REMINDER_REASON_LABELS = {
     "needs_target": "Needs target",
     "on_annual_leave": "On annual leave",
+    "sick_leave": "Sick / medical leave",          # pt.623
     "new_joiner": "New joiner",
+    "transferred": "Transferred to another store",  # pt.623
+    "not_sales": "Not in a sales role",             # pt.623
     "resigned": "Resigned",
     "other": "Other",
 }
+REMINDER_REASONS = set(REMINDER_REASON_LABELS)
 
 
 async def _compute_target_reminder(target_id: str, target_name: str, yr: int, mo: int) -> Dict:
@@ -1595,10 +1605,11 @@ async def tag_target_reason(data: Dict, tagged_by: str = Query("system")):
         raise HTTPException(400, "year and month are required")
     key = ({"employee_id": emp_id, "year": yr, "month": mo}
            if emp_id else {"sales_person_name": name, "year": yr, "month": mo})
-    if reason == "needs_target":
-        await db.staff_target_reasons.delete_one(key)
-        return {"success": True, "cleared": True}
     actor = await db.users.find_one({"employee_id": tagged_by}, {"_id": 0, "name": 1})
+    if reason == "needs_target":   # pt.623 — the reason is taken back: the row stays (who / when), it just no longer counts
+        await db.staff_target_reasons.update_one(key, {"$set": {"reason": "needs_target", "note": "", "tagged_by": tagged_by,
+                                                                "tagged_by_name": (actor or {}).get("name", ""), "updated_at": datetime.now(timezone.utc).isoformat()}})
+        return {"success": True, "cleared": True}
     doc = {**key, "employee_id": emp_id, "sales_person_name": name, "reason": reason, "note": note,
            "tagged_by": tagged_by, "tagged_by_name": (actor or {}).get("name", ""),
            "updated_at": datetime.now(timezone.utc).isoformat()}

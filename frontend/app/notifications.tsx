@@ -65,6 +65,8 @@ export default function NotificationsScreen() {
       router.push('/help/tutorials' as any);  // pt.598 — the new-joiner pack opens the guide list
     } else if (n.reference_type === 'tutorial' && n.reference_id) {
       router.push(`/help/tutorial/${n.reference_id}` as any);  // pt.597 — a guide sent by HR opens in the app
+    } else if (n.reference_type === 'targets') {
+      router.push('/director/target-reminder' as any);  // pt.623 — missing GP targets: the list where a tap on a name sets the target
     } else if (n.reference_type === 'gp_flags') {
       router.push(`/director/profit-warnings?ref=${encodeURIComponent(n.reference_id || '')}` as any);  // pt.359 — capped-bill alerts open the review list
     }

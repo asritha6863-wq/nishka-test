@@ -8,7 +8,6 @@ import {
   TextInput,
   ActivityIndicator,
   RefreshControl,
-  Alert,
   Platform,
   Modal,
 } from 'react-native';
@@ -18,7 +17,7 @@ import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { NameMismatchCard } from '../../components/sales/NameMismatchCard';
-import { TargetSaveReceipt, Receipt, ReceiptRow } from '../../components/sales/TargetSaveReceipt';
+import { TargetSaveReceipt, Receipt, receiptFromSave } from '../../components/sales/TargetSaveReceipt';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { OpeningPackCard, PackStaff } from '../../components/sales/OpeningPackCard';
@@ -74,19 +73,6 @@ const MONTHS_FULL = [
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-// Web-aware notification. Alert.alert silently no-ops on react-native-web, so
-// users got NO confirmation/error on the web app (they thought saves failed).
-// On web we fall back to window.alert; native keeps the RN dialog.
-const notify = (title: string, message?: string) => {
-  if (Platform.OS === 'web') {
-    // eslint-disable-next-line no-alert
-    if (typeof window !== 'undefined' && window.alert) {
-      window.alert(message ? `${title}\n\n${message}` : title);
-    }
-    return;
-  }
-  Alert.alert(title, message);
-};
 
 interface Suggestion {
   suggested_target: number;
@@ -140,6 +126,11 @@ export default function EmployeeSalesTargets() {
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);   // pt.622 — on-screen save receipt
+  // pt.623 — every notice of this page shows ON the page (the same box as the save receipt), never as a browser pop-up
+  const notify = (title: string, message?: string) => setReceipt({
+    kind: /error|failed/i.test(title) ? 'error' : /^(nothing|already|pick)/i.test(title) ? 'info' : 'saved',
+    title, message,
+  });
 
   const today = new Date();
   const [year, setYear] = useState(today.getFullYear());
@@ -373,28 +364,10 @@ export default function EmployeeSalesTargets() {
         `/sales-dashboard/targets/employee/bulk?assigned_by=${encodeURIComponent(assignedBy)}`,
         payload,
       );
-      const serverSkipped: string[] = res.data?.skipped_locked || [];
-      const closedSkipped: string[] = res.data?.skipped_closed || [];   // pt.484
-      // pt.406 — name check from the server: bill spelling differs (auto-mapped by code) / not linked to anyone
-      const warns: Array<{ kind: string; name: string; pos_name?: string; code?: string }> = res.data?.warnings || [];
-      const unmatched = warns.filter(w => w.kind === 'unmatched');
       // pt.622 — an on-screen receipt with what the server now holds for each person (was: a browser pop-up with counts only)
-      type SavedRow = { employee_name: string; branch: string; gp_target_amount: number; gp_was: number; gp_sent: boolean; scheme_target_amount: number; scheme_was: number; scheme_sent: boolean };
-      const rows: ReceiptRow[] = ((res.data?.saved || []) as SavedRow[]).map(r => ({
-        name: r.employee_name, branch: r.branch,
-        ...(r.gp_sent ? { gp: r.gp_target_amount, gpWas: r.gp_was } : {}),
-        ...(r.scheme_sent ? { scheme: r.scheme_target_amount, schemeWas: r.scheme_was } : {}),
-      }));
-      const notes = [
-        blocked.length > 0 ? `${blocked.length} row(s) not sent — they are in a branch you don't own.` : '',
-        serverSkipped.length > 0 ? `${serverSkipped.length} row(s) not saved — outside your branch scope: ${serverSkipped.slice(0, 4).join(', ')}` : '',
-        closedSkipped.length > 0 ? `${closedSkipped.length} row(s) not saved — ${closedSkipped[0].split(': ').slice(1).join(': ')}` : '',
-        unmatched.length > 0 ? `${unmatched.length} name(s) not found in Employee Management (saved by name only, will not link to bills): ${unmatched.slice(0, 4).map(w => w.name).join(', ')}` : '',
-      ].filter(Boolean);
-      const when = formatDateTimeDDMMYYYY(res.data?.saved_at || new Date().toISOString());
-      setReceipt(rows.length
-        ? { kind: 'saved', title: `Saved — ${rows.length} ${rows.length === 1 ? 'person' : 'people'}`, sub: `${MONTHS_FULL[month-1]} ${year} · ${when}`, rows, notes }
-        : { kind: 'info', title: 'Nothing was saved', sub: `${MONTHS_FULL[month-1]} ${year}`, notes });
+      const rcpt = receiptFromSave(res.data, `${MONTHS_FULL[month-1]} ${year}`, blocked.length > 0 ? [`${blocked.length} row(s) not sent — they are in a branch you don't own.`] : []);
+      const rows = rcpt.rows || [];
+      setReceipt(rcpt);
       // the boxes show the saved amounts at once (the reload below takes a few seconds — the old amount must not flash back)
       setExistingGpTargets(prev => {
         const next = { ...prev };
@@ -440,15 +413,17 @@ export default function EmployeeSalesTargets() {
     }
   };
 
-  const assignToMe = async (entries: Array<{ name: string; employee_id: string }>, confirmLabel: string) => {
+  // pt.623 — the question is asked on the page (no browser pop-up)
+  const assignToMe = (entries: Array<{ name: string; employee_id: string }>, confirmLabel: string) => {
     if (!user?.employee_id || !canSelfAssign || entries.length === 0) return;
-    if (Platform.OS === 'web') {
-      // eslint-disable-next-line no-alert
-      const ok = (typeof window !== 'undefined' && window.confirm)
-        ? window.confirm(`${confirmLabel}\n\nThis sets you as the primary director for ${entries.length} salesperson(s).`)
-        : true;
-      if (!ok) return;
-    }
+    setReceipt({
+      kind: 'info', title: confirmLabel, message: `This sets you as the primary director for ${entries.length} salesperson(s).`,
+      ask: { yes: 'Assign to me', onYes: () => { setReceipt(null); runAssign(entries); } },
+    });
+  };
+
+  const runAssign = async (entries: Array<{ name: string; employee_id: string }>) => {
+    if (!user?.employee_id) return;
     setAssignBusy(entries.length === 1 ? entries[0].name : '__all__');
     try {
       const res = await api.post(
@@ -588,17 +563,20 @@ export default function EmployeeSalesTargets() {
   // One-tap copy of the PREVIOUS month's targets into the selected month, grown
   // by the currently-selected Smart-Suggest growth %. Non-destructive (skips
   // staff who already have a target). Persists server-side then reloads.
-  const copyPreviousMonth = useCallback(async () => {
+  const copyPreviousMonth = () => {
     const pm = month > 1 ? month - 1 : 12;
     const py = month > 1 ? year : year - 1;
-    const ok = (typeof window !== 'undefined' && window.confirm)
-      ? window.confirm(`Copy ${String(pm).padStart(2, '0')}/${py} targets into ${String(month).padStart(2, '0')}/${year}` +
-          (growthPct ? ` with +${growthPct}% growth` : '') +
-          (copyOverwrite
-            ? `?\n\n⚠️ OVERWRITE is ON — every staff member's ${MONTHS_FULL[month - 1]} target will be REPLACED with last month's value.`
-            : `?\n\nOnly staff who don't have a ${MONTHS_FULL[month - 1]} target yet will be filled — existing targets are left untouched.`))
-      : true;
-    if (!ok) return;
+    setReceipt({
+      kind: 'info',
+      title: `Copy ${String(pm).padStart(2, '0')}/${py} targets into ${String(month).padStart(2, '0')}/${year}` + (growthPct ? ` with +${growthPct}% growth` : '') + '?',
+      message: copyOverwrite
+        ? `OVERWRITE is ON — every staff member's ${MONTHS_FULL[month - 1]} target will be REPLACED with last month's value.`
+        : `Only staff who don't have a ${MONTHS_FULL[month - 1]} target yet will be filled — existing targets are left untouched.`,
+      ask: { yes: 'Copy targets', onYes: () => { setReceipt(null); runCopy(); } },
+    });
+  };
+
+  const runCopy = useCallback(async () => {
     setCopyingPrev(true);
     try {
       const r = await api.post(
@@ -853,6 +831,7 @@ export default function EmployeeSalesTargets() {
                       notify('Already Filled', 'All targets already set. Use ✨ on rows to override.');
                     }
                   }}
+                  testID="est-apply-all-btn"
                   data-testid="est-apply-all-btn"
                 >
                   <Text style={styles.applyAllText}>Apply All</Text>

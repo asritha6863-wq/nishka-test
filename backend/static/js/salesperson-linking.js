@@ -155,6 +155,7 @@ async function _spRenderMismatches() {
     if (!res.ok) throw new Error(d.detail || 'HTTP ' + res.status);
   } catch (e) { host.innerHTML = ''; return; }
   window._spMismatch = d;
+  if (typeof _loadSpLinkNavBadge === 'function') _loadSpLinkNavBadge(d.can_link ? (d.count || 0) : 0);
   const rows = d.rows || [];
   const body = rows.map(function (r, i) {
     return '<tr data-testid="sp-mismatch-row-' + i + '">'

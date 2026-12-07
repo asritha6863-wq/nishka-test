@@ -496,6 +496,27 @@ function _loadSecurityNavBadge() {
     }
   }).catch(function () {});
 }
+// pt.623 — amber number on the Salesperson Linking menu item: bill names matched only by a guess, waiting to be linked
+// (only for the people who can link them). `n` given → paint it (the page already has the list); else ask the server.
+function _loadSpLinkNavBadge(n) {
+  const paint = function (count) {
+    const el = document.querySelector('.nav-item[data-nav="salesperson-linking"]');
+    if (!el) return;
+    const old = el.querySelector('.nav-badge'); if (old) old.remove();
+    if (!(count > 0)) return;
+    const b = document.createElement('span');
+    b.className = 'nav-badge'; b.setAttribute('data-testid', 'sp-linking-nav-badge');
+    b.title = count + ' bill name(s) matched only by a guess — open to link them';
+    b.style.cssText = 'display:inline-block;margin-left:8px;background:#B45309;color:#fff;border-radius:999px;font-size:10px;font-weight:800;padding:1px 7px;vertical-align:middle;line-height:16px';
+    b.textContent = count > 99 ? '99+' : String(count);
+    el.appendChild(b);
+  };
+  if (typeof n === 'number') { paint(n); return; }
+  if (!document.querySelector('.nav-item[data-nav="salesperson-linking"]') || !isSignedIn()) return;
+  fetch(API + '/salesperson-aliases/mismatches').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    paint(d && d.can_link ? d.count : 0);
+  }).catch(function () {});
+}
 // Cross-tab safety: if another tab signs in/out (different user), this tab's
 // in-memory user would no longer match the shared session → reload to follow it.
 window.addEventListener('storage', function (e) {
@@ -1090,6 +1111,7 @@ function renderSidebar() {
   if (_sbq && _sbq.value.trim()) filterSidebarItems(_sbq.value);
   if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); else window.addEventListener('load', function () { if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); });
   _loadSecurityNavBadge();
+  _loadSpLinkNavBadge();
   _procLoadSidebarMeta();
   _travelLoadSidebarMeta();
   // pt.126.14 — remember the first module this user can open so login / refresh

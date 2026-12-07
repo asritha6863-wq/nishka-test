@@ -87,11 +87,11 @@ export const MissingTargetAlertCard: React.FC<{ employeeId: string }> = ({ emplo
       <View style={s.hr} testID="hr-note-box">
         <View style={s.head}>
           <Ionicons name="notifications-outline" size={16} color="#15803D" />
-          <Text style={s.title}>Daily note to HR</Text>
+          <Text style={s.title}>Daily note to HR and Store Directors</Text>
           <Switch value={!!cfg.hr_daily} onValueChange={toggleHr} testID="hr-note-toggle" />
         </View>
         <Text style={s.sub} testID="hr-note-schedule">
-          {cfg.hr_daily ? `Every day from the ${nth(cfg.hr_from_day)} at ${String(cfg.hour_uae).padStart(2, '0')}:00 UAE while somebody has no GP target` : 'Switched off'} — bell, WhatsApp and e-mail to everyone with the HR role. It stops by itself once nobody is missing.
+          {cfg.hr_daily ? `Every day from the ${nth(cfg.hr_from_day)} at ${String(cfg.hour_uae).padStart(2, '0')}:00 UAE while somebody has no GP target` : 'Switched off'} — bell, WhatsApp and e-mail. HR gets every store with the reasons given; each Store Director gets their own store. It stops by itself once nobody is missing.
         </Text>
         {cfg.hr_last ? <Text style={s.meta} testID="hr-note-last">Last run {when(cfg.hr_last.at)} · {cfg.hr_last.staff_missing ? `${cfg.hr_last.staff_missing} staff missing · ${cfg.hr_last.told} told` : 'nobody missing, nothing sent'}</Text> : null}
         <View style={s.btns}>
@@ -105,6 +105,10 @@ export const MissingTargetAlertCard: React.FC<{ employeeId: string }> = ({ emplo
               <>
                 <Text style={s.msgTo} testID="hr-note-preview-to">To: {(hrPreview.to || []).map((p: any) => `${p.name} (${p.employee_id})${p.whatsapp ? '' : ' · no WhatsApp number'}${p.email ? '' : ' · no e-mail'}`).join(', ') || 'nobody has the HR role'}</Text>
                 <Text style={s.msgText} testID="hr-note-preview-text">{hrPreview.text}</Text>
+                <Text style={[s.msgTo, { marginTop: 8 }]} testID="hr-note-preview-directors">
+                  Store Directors (own store only): {(hrPreview.directors || []).map((d: any) => `${d.name} (${d.employee_id}) — ${Object.entries(d.stores || {}).map(([b, n]) => `${b} ${n}`).join(', ')}${d.whatsapp ? '' : ' · no WhatsApp number'}${d.email ? '' : ' · no e-mail'}`).join(' · ') || 'none'}
+                </Text>
+                {(hrPreview.no_director || []).length > 0 && <Text style={s.msgText} testID="hr-note-preview-nodir">No Store Director is named for {(hrPreview.no_director || []).join(', ')}.</Text>}
               </>
             )}
           </View>
