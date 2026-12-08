@@ -111,6 +111,8 @@ from routes import ticket_store_confirm  # pt.593 — store confirms + rates a f
 from routes import ticket_desk  # pt.594 — portal ticket desk: remind / escalate / approve on behalf / reassign
 from routes import ticket_extra_approval, mistake_fines  # pt.595 — IT asks one more leader · mistake fines + Monday store-head e-mail
 app.include_router(ticket_store_confirm.router)
+from routes import ticket_handler_mail  # pt.627 — e-mail to the ticket handler + 24-hourly reminders until they react ('Checking now' page)
+app.include_router(ticket_handler_mail.router)
 app.include_router(ticket_desk.router)
 app.include_router(ticket_extra_approval.router)
 app.include_router(mistake_fines.router)

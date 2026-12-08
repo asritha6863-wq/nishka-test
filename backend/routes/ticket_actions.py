@@ -128,7 +128,7 @@ async def do_reopen(ticket_id: str, eid: str, reason: str) -> dict:
 @router.post("/{ticket_id}/quick-reply")
 async def quick_reply(ticket_id: str, body: QuickReplyIn, request: Request):
     """One-tap reply by the IT side: posts the comment, applies the configured action (In Progress / Waiting on store / Resolve), tells the requester."""
-    from routes.tickets import _it_side, resolve_ticket
+    from routes.tickets import _it_side
     ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
@@ -139,9 +139,16 @@ async def quick_reply(ticket_id: str, body: QuickReplyIn, request: Request):
     qr = next((q for q in s["quick_replies"] if q["key"] == body.key), None)
     if not qr:
         raise HTTPException(status_code=404, detail="Unknown quick reply")
+    return await apply_quick_reply(ticket, actor, qr, body.note or "")
+
+
+async def apply_quick_reply(ticket: dict, actor: dict, qr: dict, note: str = "") -> dict:
+    """The quick reply itself — also behind the 'Checking now' button of the handler's e-mail (pt.627)."""
+    from routes.tickets import resolve_ticket
+    ticket_id = ticket["ticket_id"]
     eid, name = str(actor.get("employee_id") or ""), actor.get("name") or ""
     now = _now()
-    text = qr["label"] + (f" — {body.note.strip()[:300]}" if body.note and body.note.strip() else "")
+    text = qr["label"] + (f" — {note.strip()[:300]}" if note and note.strip() else "")
     await db.ticket_comments.insert_one({"comment_id": f"CMT-{str(uuid.uuid4())[:8]}", "ticket_id": ticket_id, "comment": text, "comment_type": "quick_reply", "created_by": eid, "created_by_name": name,
                                          "created_by_role": actor.get("role") or "", "is_internal": False, "attachments": [], "created_at": now})
     result = {"success": True, "reply": qr["label"], "status": ticket.get("status")}

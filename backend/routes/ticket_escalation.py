@@ -159,7 +159,7 @@ async def _qa_to_real(ticket: dict, eid: str) -> bool:
 
 
 async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str = "") -> list:
-    """WhatsApp + in-app to the Level-1 assignee the moment a ticket lands on them (created by a manager, or approved)."""
+    """WhatsApp + in-app + e-mail (pt.627) to the Level-1 assignee the moment a ticket lands on them (created by a manager, or approved)."""
     if not assignee_id or await _qa_to_real(ticket, assignee_id):
         return []
     tid = ticket.get("ticket_id")
@@ -167,6 +167,14 @@ async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str 
     lead = f"Raised by {ticket.get('created_by_name')}" + (f", approved by {approved_by_name}" if approved_by_name else "") + f". {ticket.get('title')}.{due}"
     wa = f"🎫 New ticket assigned to you · {_summary(ticket)} | {lead} | Open: {ticket_link(tid)}"
     rows = [await _ping(assignee_id, f"🎫 New ticket · {tid}" + (" · EMERGENCY" if ticket.get("emergency") else ""), lead, wa, "ticket_assigned", tid)]
+    try:   # pt.627 — the same alert by e-mail; then a reminder e-mail every 24 hours until they do something on the ticket
+        from routes.ticket_approver_alerts import say
+        from routes.ticket_handler_mail import send_first
+        rows[0]["email"] = await send_first(ticket, str(assignee_id))
+        mail = f" · E-mail: {say(rows[0]['email'])['text']}"
+    except Exception as e:  # noqa: BLE001
+        mail = ""
+        logger.warning("[ticket-notify] handler e-mail for %s failed: %s", tid, e)
     if ticket.get("payment_correction"):  # pt.538 — Finance (e.g. Bimal) kept informed of every cash / card difference reaching its owner
         pm = ticket["payment_correction"]
         info = f"{ticket.get('store_name') or ''}: invoice {pm.get('invoice_no')} · {pm.get('wrong_mode')} → {pm.get('correct_mode')} · AED {pm.get('amount')} — handled by {ticket.get('assigned_to_name') or assignee_id}."
@@ -174,7 +182,7 @@ async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str 
             if str(fid) != str(assignee_id):
                 await _ping(str(fid), f"💳 Payment-mode correction · {tid}", info, "", "ticket_pm_informed", tid, whatsapp=False)
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "assignee_notified", "performed_by": "system", "performed_by_name": "Nishka One",
-                                         "details": f"{rows[0]['name'] or assignee_id} notified (WhatsApp {rows[0]['whatsapp'] or 'off'} + in-app)", "created_at": _now()})
+                                         "details": f"{rows[0]['name'] or assignee_id} notified (WhatsApp {rows[0]['whatsapp'] or 'off'} + in-app){mail}", "created_at": _now()})
     return rows
 
 
@@ -582,8 +590,9 @@ async def _loop():
         from routes.approval_engine import run_reminders as run_approval_reminders  # pt.508 — e-mail-only approval reminders, every module
         from routes.mistake_fines import run_mistake_alerts, run_mistakes_summary, run_mistakes_weekly   # pt.595/596 — Monday e-mails · a message on every mistake
         from routes.ticket_approver_alerts import mail_waiting_once   # pt.625 — once: approval e-mail to every approver + the tickets waiting now
+        from routes.ticket_handler_mail import run_handler_reminders   # pt.627 — a reminder e-mail every 24 hours until the handler reacts
         for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders,
-                    run_mistakes_weekly, run_mistakes_summary, run_mistake_alerts, mail_waiting_once):
+                    run_mistakes_weekly, run_mistakes_summary, run_mistake_alerts, mail_waiting_once, run_handler_reminders):
             try:
                 res = await job()
                 hits = {k: res[k] for k in ("escalated", "nudged", "sent", "auto_closed", "breached", "copied") if res.get(k)}

@@ -37,7 +37,7 @@ def login(eid):
 # ───────────────── 1 · rule for the real owner-named people (pure, in-process, no HTTP) ─────────────────
 async def rule_real_people():
     from routes import tickets as TK
-    # 007 is Super on every category; 006 (Vibin) on gold/diamond only; 005 (Nithin) on marketing only.
+    # 007 on every ticket that can be bought for (pt.627); 006 (Vibin) on gold/diamond only; 005 (Nithin) on marketing only.
     mk_tk = {"category": "marketing", "routed_to_department": "Marketing Department", "assigned_to": "058", "status": "assigned", "created_by": "034"}
     gold = {**mk_tk, "category": "inventory_gold", "routed_to_department": "Inventory Department"}
     diam = {**mk_tk, "category": "inventory_diamond", "routed_to_department": "Inventory Department"}
@@ -51,9 +51,9 @@ async def rule_real_people():
          "003 (Sameer, COO) on general (no)": await TK.may_send_to_procurement(gen, "003"),
          "007 on general": await TK.may_send_to_procurement(gen, "007")}
     want = {"007 on marketing": True, "006 on gold": True, "006 on diamond": True, "005 on gold (no)": False, "006 on marketing (no)": False, "005 on marketing": True,
-            "003 (Sameer, COO) on general (no)": False, "007 on general": True}
+            "003 (Sameer, COO) on general (no)": False, "007 on general": False}   # pt.627 — a General ticket has no button for anyone
     ok("the owner's rule for real people (reads users.department only — no ticket is written to): "
-       "007 on every ticket; 006 Vibin on gold/diamond; 005 Nithin on marketing; nobody else by role (003 Sameer COO has no button on general)",
+       "007 on marketing (pt.627: not on a General ticket any more); 006 Vibin on gold/diamond; 005 Nithin on marketing; nobody else by role (003 Sameer COO has no button on general)",
        r == want, r)
 
 

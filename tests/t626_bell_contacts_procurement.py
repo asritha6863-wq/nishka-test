@@ -82,10 +82,12 @@ async def rule_part():
         tk = {"category": cat, "routed_to_department": dept, "assigned_to": assigned}
         return sorted([e for e in ("003", "005", "006", "007", "019", "058", "113", "132", "superadmin", "9001") if await TK.may_send_to_procurement(tk, e)])
     got = {c: await can(c, d, a) for c, d, a in (("inventory_gold", "Inventory Department", "058"), ("inventory_diamond", "Inventory Department", "058"), ("marketing", "Marketing Department", "058"),
-                                                 ("general", "General Support", "058"), ("hr_admin", "HR Department", "058"), ("it_software", "IT Department", "019"))}
-    ok("gold and diamond tickets: Vibin (006) and 007 · marketing: Nithin (005) and 007 · every other ticket: 007 only — not the person it is assigned to, not IT, not Super Admin",
-       got == {"inventory_gold": ["006", "007"], "inventory_diamond": ["006", "007"], "marketing": ["005", "007"], "general": ["007"], "hr_admin": ["007"],
-               "it_software": ["007", "019", "113", "9001"]}, got)
+                                                 ("general", "General Support", "058"), ("hr_admin", "HR Department", "058"), ("it_software", "IT Department", "019"),
+                                                 ("maintenance", "Maintenance Department", "105"), ("inventory_general", "Inventory Department", "006"), ("finance", "Finance Department", "081"),
+                                                 ("operations", "Operations Department", "110"), ("investment", "Investment Department", "109"))}
+    ok("gold and diamond tickets: Vibin (006) and 007 · marketing: Nithin (005) and 007 · maintenance and general inventory: 007 only · HR, Finance, Operations, Investment, General: nobody (pt.627)",
+       got == {"inventory_gold": ["006", "007"], "inventory_diamond": ["006", "007"], "marketing": ["005", "007"], "general": [], "hr_admin": [],
+               "it_software": ["007", "019", "113", "9001"], "maintenance": ["007"], "inventory_general": ["007"], "finance": [], "operations": [], "investment": []}, got)
     st = {"closed": {**it, "status": "closed"}, "with procurement": {**it, "status": "pending_procurement"}, "request open": {**it, "linked_pr": {"status": "pending_finance"}},
           "request cancelled": {**it, "linked_pr": {"status": "cancelled"}}, "own ticket": {**it, "created_by": "019"}, "no decision": {**it, "hardware_decision": None},
           "repair": {**it, "hardware_decision": {"decision": "repair"}}, "software": {**it, "category": "it_software", "hardware_decision": None, "status": "approved"}, "as it is": it}
@@ -99,8 +101,8 @@ async def rule_part():
            await TK.can_send_to_procurement(real, "003") is False and await TK.can_send_to_procurement(real, "019") is True and await TK.can_send_to_procurement(real, "007") is True)
     from routes import procurement_catalog as catalog
     cats = {c["category_id"] for c in await catalog.list_categories()}
-    ok("a gold / diamond / marketing ticket becomes a request in Gold Ornaments / Diamond Ornaments / Marketing & Advertising (those categories exist)",
-       P.TICKET_CATEGORY == {"inventory_gold": "gold_stock", "inventory_diamond": "diamond_stock", "marketing": "marketing"} and set(P.TICKET_CATEGORY.values()) <= cats, cats)
+    ok("a gold / diamond / marketing / maintenance ticket becomes a request in Gold Ornaments / Diamond Ornaments / Marketing & Advertising / Maintenance & Repairs (those categories exist)",
+       P.TICKET_CATEGORY == {"inventory_gold": "gold_stock", "inventory_diamond": "diamond_stock", "marketing": "marketing", "maintenance": "maintenance"} and set(P.TICKET_CATEGORY.values()) <= cats, cats)
 
 
 def rule_http(Ad, Mg, St):

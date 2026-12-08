@@ -1547,15 +1547,23 @@ async def _it_side(ticket: dict, request: Request) -> dict:
 
 # pt.626 — owner (09/12/2026): 'Send to Procurement' is the IT team's on IT tickets; 007 on every ticket; Vibin (006) on gold and
 # diamond tickets; Nithin (005) on marketing tickets. The other management / Super Admin accounts no longer have it by role.
-PROC_SENDERS = {"*": ("007",), "inventory_gold": ("006",), "inventory_diamond": ("006",), "marketing": ("005",)}
+# pt.627 — owner (08/12/2026, on an HR ticket): the button only on tickets where something can be bought — IT, gold, diamond, marketing,
+# and (007 only) maintenance and general inventory. Never on HR, Finance, Operations, Investment or General tickets, for anyone.
+PROC_ALL = ("007",)
+PROC_SENDERS = {"inventory_gold": ("006",), "inventory_diamond": ("006",), "marketing": ("005",), "maintenance": (), "inventory_general": ()}
 PROC_OPEN = ("open", "approved", "assigned", "in_progress", "waiting_user", "escalated")
+
+
+def proc_ticket(ticket: dict) -> bool:
+    cat = str(ticket.get("category") or "")
+    return cat.startswith("it_") or cat in PROC_SENDERS
 
 
 async def may_send_to_procurement(ticket: dict, eid: str) -> bool:
     cat = str(ticket.get("category") or "")
-    if not eid:
+    if not eid or not proc_ticket(ticket):
         return False
-    if eid in PROC_SENDERS["*"] or eid in PROC_SENDERS.get(cat, ()):
+    if eid in PROC_ALL or eid in PROC_SENDERS.get(cat, ()):
         return True
     if not cat.startswith("it_"):
         return False
@@ -1607,7 +1615,7 @@ async def set_hardware_decision(ticket_id: str, body: HardwareDecisionIn, reques
 
 @router.post("/tickets/{ticket_id}/send-to-procurement")
 async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, request: Request):
-    """The IT team on an IT ticket (pt.626: + 007 on any ticket, Vibin on gold / diamond, Nithin on marketing) converts the ticket into a
+    """The IT team on an IT ticket (pt.626 / 627: + 007, Vibin on gold / diamond, Nithin on marketing; 007 on maintenance / general inventory) converts the ticket into a
     submitted Purchase Request on behalf of the requester. Ticket → 'With Procurement'; the PR mirrors its progress back onto the ticket."""
     from routes import procurement as proc
     ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
@@ -1625,9 +1633,10 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
     eid = str(actor.get("employee_id") or "")
     _it = str(ticket.get("category") or "").startswith("it_")
     if not await may_send_to_procurement(ticket, eid):
-        raise HTTPException(status_code=403, detail="Only the IT team handling this ticket can send it to Procurement" if _it else "Your account cannot send this ticket to Procurement")
+        raise HTTPException(status_code=403, detail="Only the IT team handling this ticket can send it to Procurement" if _it else "Your account cannot send this ticket to Procurement"
+                            if proc_ticket(ticket) else "This kind of ticket cannot be sent to Procurement")
     actor["name"] = actor.get("name") or (await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1}) or {}).get("name") or eid
-    _who = f"IT ({actor['name']})" if _it and eid not in PROC_SENDERS["*"] else actor["name"]
+    _who = f"IT ({actor['name']})" if _it and eid not in PROC_ALL else actor["name"]
     # pt.308 — hardware tickets need IT's Repair-or-Buy call first; only 'Replace (buy)' goes to Procurement
     if ticket.get("category") == "it_hardware" and (ticket.get("hardware_decision") or {}).get("decision") != "buy":
         raise HTTPException(status_code=400, detail="Record the Repair-or-Buy decision as 'Replace (buy)' before sending this to Procurement")

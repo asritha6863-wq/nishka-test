@@ -4210,7 +4210,7 @@ async def create_pr_auto(*, requester_id: str, actor: dict, branch: str, lines_i
     return doc
 
 
-TICKET_CATEGORY = {"inventory_gold": "gold_stock", "inventory_diamond": "diamond_stock", "marketing": "marketing"}   # pt.626 — a gold / diamond / marketing ticket
+TICKET_CATEGORY = {"inventory_gold": "gold_stock", "inventory_diamond": "diamond_stock", "marketing": "marketing", "maintenance": "maintenance"}   # pt.626 — a gold / diamond / marketing ticket
 
 
 async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str = "", qty: float = 1, est_unit_price: float = 0,
