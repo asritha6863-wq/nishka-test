@@ -619,7 +619,7 @@ export const ticketAPI = {
   approve: (ticketId: string, approvedBy: string, notes?: string) =>
     api.post(`/tickets/${ticketId}/approve?approved_by=${approvedBy}`, { notes }),
   reject: (ticketId: string, rejectedBy: string, reason: string) =>
-    api.post(`/tickets/${ticketId}/reject?rejected_by=${rejectedBy}`, { reason }),
+    api.post(`/tickets/${ticketId}/reject?rejected_by=${rejectedBy}&reason=${encodeURIComponent(reason || '')}`, { reason }),   // pt.626 — the server reads the reason from the address
   assign: (ticketId: string, assignedTo: string, assignedBy: string) =>
     api.post(`/tickets/${ticketId}/assign?assigned_by=${assignedBy}`, { assigned_to: assignedTo }),
   start: (ticketId: string, engineerId: string) =>

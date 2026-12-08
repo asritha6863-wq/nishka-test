@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { MessageComposer } from '../components/MessageComposer';
 import { CurText } from '../components/travel/shared';  // pt.354 — travel notifications show currency logos, never codes
 import { PushAlertsCard } from '../components/PushAlertsCard';
+import { BellDecide } from '../components/tickets/BellDecide';  // pt.626 — Approve / Reject a ticket from the list
 
 interface Notification {
   id: string;
@@ -34,6 +35,7 @@ interface Notification {
   created_at: string;
   action_done?: boolean;   // pt.368 — "Set targets requested" → granted from the notification
   action_label?: string;
+  can_decide?: boolean;    // pt.626 — a ticket still waiting for this person's approval
 }
 
 export default function NotificationsScreen() {
@@ -107,6 +109,12 @@ export default function NotificationsScreen() {
       showAlert('Done', r.data?.message || 'Granted');
     } catch (e: any) { showAlert('Could not grant', e?.response?.data?.detail || e?.message || 'Try from Permission Center'); }
     finally { setGranting(null); }
+  };
+  // pt.626 — the ticket was approved / rejected from the list: every note of that ticket shows the result
+  const decided = (n: Notification, label: string) => {
+    setNotifications((list) => list.map((x) => (x.notification_type === 'ticket_approval_needed' && x.reference_id === n.reference_id
+      ? { ...x, can_decide: false, action_done: true, action_label: label, is_read: true } : x)));
+    notificationsAPI.markAsRead(n.notification_id).catch(() => {}).finally(() => { if (user?.employee_id) fetchUnreadCount(user.employee_id); });
   };
   const markAsRead = async (notification: Notification) => {
     if (notification.is_read) return;
@@ -203,6 +211,12 @@ export default function NotificationsScreen() {
         </View>
         {item.reference_type === 'travel_request' ? <CurText text={item.message} style={styles.message} /> : <Text style={styles.message} numberOfLines={2}>{item.message}</Text>}
         <Text style={styles.time}>{formatTime(item.created_at)}{item.notification_type === 'direct_message' ? '  ·  Tap to reply' : ''}</Text>
+        {item.notification_type === 'ticket_approval_needed' && !!item.reference_id && (item.action_done
+          ? <Text style={{ marginTop: 6, fontSize: 12, fontWeight: '700', color: /^Rejected/.test(item.action_label || '') ? '#B91C1C' : /approved/i.test(item.action_label || '') ? '#16A34A' : '#6B7280' }}
+              testID={`notif-decided-${item.notification_id}`}>{/^Rejected/.test(item.action_label || '') ? '✕' : /approved/i.test(item.action_label || '') ? '✓' : '•'} {item.action_label}</Text>
+          : item.can_decide && !!user?.employee_id
+            ? <BellDecide noteId={item.notification_id} ticketId={item.reference_id} userId={user.employee_id} onDone={(label) => decided(item, label)} />
+            : null)}
         {item.notification_type === 'stock_turn_access_request' && (
           item.action_done
             ? <Text style={{ marginTop: 6, fontSize: 12, fontWeight: '700', color: '#16A34A' }} testID={`notif-granted-${item.notification_id}`}>✓ {item.action_label || 'Granted'}</Text>

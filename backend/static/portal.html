@@ -517,6 +517,24 @@ function _loadSpLinkNavBadge(n) {
     paint(d && d.can_link ? d.count : 0);
   }).catch(function () {});
 }
+// pt.626 — red number on the Approver Contacts menu item: approvers with no e-mail or no mobile on their profile
+function _loadApproverContactsBadge(n) {
+  const paint = function (count) {
+    const el = document.querySelector('.nav-item[data-nav="approver-contacts"]');
+    if (!el) return;
+    const old = el.querySelector('.nav-badge'); if (old) old.remove();
+    if (!(count > 0)) return;
+    const b = document.createElement('span');
+    b.className = 'nav-badge'; b.setAttribute('data-testid', 'approver-contacts-nav-badge');
+    b.title = count + ' approver(s) with no e-mail or no mobile on their profile — open to fix them';
+    b.style.cssText = 'display:inline-block;margin-left:8px;background:#B91C1C;color:#fff;border-radius:999px;font-size:10px;font-weight:800;padding:1px 7px;vertical-align:middle;line-height:16px';
+    b.textContent = count > 99 ? '99+' : String(count);
+    el.appendChild(b);
+  };
+  if (typeof n === 'number') { paint(n); return; }
+  if (!document.querySelector('.nav-item[data-nav="approver-contacts"]') || !isSignedIn()) return;
+  fetch(API + '/approver-contacts').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { paint(d ? d.count : 0); }).catch(function () {});
+}
 // Cross-tab safety: if another tab signs in/out (different user), this tab's
 // in-memory user would no longer match the shared session → reload to follow it.
 window.addEventListener('storage', function (e) {
@@ -982,6 +1000,7 @@ function renderSidebar() {
     html += '<div class="nav-item" data-nav="' + key + '" data-testid="nav-' + key + '" onclick="navigate(\'' + key + '\')">' + label + '</div>';
   };
   _addRoot('users', 'Employee Management');
+  if (canSeeModule('users')) html += '<div class="nav-item" data-nav="approver-contacts" data-testid="nav-approver-contacts" onclick="navigate(\'approver-contacts\')">Approver Contacts</div>';   // pt.626
   _addRoot('scores', 'Score Dashboard');
   _addRoot('store-ranking', 'Store Ranking');
   _addRoot('employee-positions', 'Employee Positions');
@@ -1112,6 +1131,7 @@ function renderSidebar() {
   if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); else window.addEventListener('load', function () { if (typeof _loadAttBoardNav === 'function') _loadAttBoardNav(); });
   _loadSecurityNavBadge();
   _loadSpLinkNavBadge();
+  _loadApproverContactsBadge();
   _procLoadSidebarMeta();
   _travelLoadSidebarMeta();
   // pt.126.14 — remember the first module this user can open so login / refresh
@@ -2122,7 +2142,7 @@ function navigate(page) {
 }
 
 function getPageTitle(page) {
-  const titles = {dashboard:'Dashboard',manual:'Manual / Help',tutorials:'Tutorials — step-by-step guides',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-escalation':'Store Ticket Escalation','training-planner':'Training Planner','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','password-progress':'Password Progress','message-log':'Message Log','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','branches-admin':'Branches','licence-calendar':'Licence Calendar','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','nexus-settings':'Messaging Provider — e& Nexus','ai-assistant':'Nishka AI Assistant','scheduled-jobs':'Scheduled Jobs','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','scheme-customers':'Scheme Customers','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel','branch-locations':'Store GPS pins','mobile-checkin-config':'Mobile Check-in Config','attendance-board':'Staff Attendance'};
+  const titles = {dashboard:'Dashboard',manual:'Manual / Help',tutorials:'Tutorials — step-by-step guides',upload:'Data Upload',reports:'Reports & Download',users:'Employee Management',forms:'Form Management',scores:'Score Dashboard','store-ranking':'Store Ranking','employee-positions':'Employee Positions','hr-completed':'Completed Reviews',branches:'Branches',departments:'Departments',categories:'Categories','api-config':'API Configuration','api-docs':'API Documentation',settings:'System Settings','incentive-settings':'Incentive Settings','incentive-pool':'Pool Distribution','incentive-calculator':'Incentive Calculator','incentive-exemptions':'Zero-Making Exemptions','sales-analysis':'Sales Analysis','target-audit':'Target Audit Log','stock-turn':'Stock Turn','sales-dashboard':'Sales Dashboard','salesperson-linking':'Salesperson Linking','approver-contacts':'Approver Contacts','scheduled-reports':'Scheduled Reports','audit-signoffs':'Audit Sign-Off Dashboard','walkins-admin':'Walk-Ins Admin','crm-customers':'CRM Customers','erp-integration':'JewelStep ERP Integration','helpdesk-settings':'Helpdesk / SLA Settings','ticket-categories-mgmt':'Ticket Categories','ticket-dashboard':'Ticketing Dashboard','ticket-routing':'Ticket Routing Settings','ticket-escalation':'Store Ticket Escalation','training-planner':'Training Planner','escalation-board':'Escalation Board','ticket-visibility':'Ticket Visibility Settings','sop-management':'SOP Management','rbac':'Roles & Permissions','module-perms':'Module Permissions','user-perms':'User Permission Control','permission-center':'Permission Center','password-mgmt':'Password Management','password-progress':'Password Progress','message-log':'Message Log','audit-log':'Audit Log','employee-feedback':'Employee Feedback','notification-report':'Notification Report','profile-approvals':'Profile Approvals','db-backup':'Database Backup','team-assignment':'Team Assignment','branches-admin':'Branches','licence-calendar':'Licence Calendar','payroll-analytics':'Payroll Analytics','notification-center':'Notification Center','email-settings':'Email Settings','nexus-settings':'Messaging Provider — e& Nexus','ai-assistant':'Nishka AI Assistant','scheduled-jobs':'Scheduled Jobs','performance-reports':'Performance Reports','hr-scheduler':'HR Scheduler','data-migration':'Data Migration','task-management':'Task Management','crm-admin':'CRM Management','scheme-customers':'Scheme Customers','analytics-dashboard':'Analytics Dashboard','alert-config':'Alert Configuration','trusted-devices-admin':'Trusted Devices','category-remap':'Category Re-map','security-log':'Security Log','procurement':'Procurement','it-assets':'IT Assets',travel:'Travel','branch-locations':'Store GPS pins','mobile-checkin-config':'Mobile Check-in Config','attendance-board':'Staff Attendance'};
   // pt.526 — payroll pages had no title (the bar showed the raw key); fall back to the sidebar / command labels
   const cmd = (typeof CMD_MODULES !== 'undefined') && CMD_MODULES.find(m => m.key === page);
   return titles[page] || ({'attendance-sheet': 'Monthly Attendance Sheet', 'employee-salary': 'Employee Salary', 'late-rules': 'Late & Salary Cut-off Rules', 'view-as': 'View As Staff', 'training-status': 'Training Status', 'download-log': 'Download Log'})[page] || (cmd && cmd.label) || page;
@@ -2253,6 +2273,7 @@ async function renderPage(page) {
     case 'stock-turn': await renderStockTurn(c); break;
     case 'sales-dashboard': await renderSalesDashboard(c); break;
     case 'salesperson-linking': renderSalespersonLinking(c); break;
+    case 'approver-contacts': await renderApproverContacts(c); break;
     case 'scheduled-reports': await renderScheduledReports(c); break;
     case 'audit-signoffs': await renderAuditSignoffs(c); break;
     case 'walkins-admin': await renderWalkInsAdmin(c); break;
@@ -2969,6 +2990,7 @@ async function loadSubmissionStatus() {
 <script src="/api/portal-assets/stock-turn.js"></script>
 <script src="/api/portal-assets/sales-dashboard.js"></script>
 <script src="/api/portal-assets/salesperson-linking.js"></script>
+<script src="/api/portal-assets/approver-contacts.js"></script>
 <script src="/api/portal-assets/unassigned-sales.js"></script>
 <script src="/api/portal-assets/zero-cost-sales.js"></script>
 <script src="/api/portal-assets/scheduled-reports.js"></script>

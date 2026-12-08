@@ -1219,7 +1219,8 @@ function _tkToldHtml(told, sec) {
     const notes = [];
     if (p.bell) notes.push('App bell: ' + p.bell.count + ' note' + (p.bell.count === 1 ? '' : 's') + ' · latest ' + fmtDate(p.bell.last_at) + ' · ' + (p.bell.opened ? 'opened' : 'not opened yet'));
     if ((p.mornings || []).length) notes.push('Also on their 10:00 morning WhatsApp list: ' + p.mornings.map(m => _ebEsc(m.day) + ' ' + (m.ok ? '✓' : m.ok === false ? '✗' : '–')).join(' · '));
-    notes.push(p.reminders && p.reminders.on ? 'E-mail reminder every 48 hours (09:00–18:00, Mon–Sat)' + (p.reminders.sent ? ' · ' + p.reminders.sent + ' sent' : '') + (p.reminders.next_after ? ' · next after ' + fmtDate(p.reminders.next_after) : '')
+    if (p.requester) notes.push('The person who raised it was told on ' + fmtDate(p.requester.at) + ' that they could not be reached — app bell' + (p.requester.whatsapp ? ' · WhatsApp: ' + _ebEsc(p.requester.whatsapp.text) : ''));
+    if (p.reminders) notes.push(p.reminders.on ? 'E-mail reminder every 48 hours (09:00–18:00, Mon–Sat)' + (p.reminders.sent ? ' · ' + p.reminders.sent + ' sent' : '') + (p.reminders.next_after ? ' · next after ' + fmtDate(p.reminders.next_after) : '')
       : 'No automatic e-mail reminder yet — the approval e-mail has not gone to them. “Send reminder” sends it.');
     return x + '<div data-testid="tk-desk-told-notes-' + id + '" style="font-size:11.5px;color:#6B7280;margin-top:6px;line-height:1.5">' + notes.join('<br>') + '</div>';
   }).join('');

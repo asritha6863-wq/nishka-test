@@ -301,8 +301,7 @@ export default function TicketDetailPage() {
   const isHardware = ticket?.category === 'it_hardware';
   const decision = ticket?.hardware_decision?.decision;
   const decisionOpen = !!ticket && isITSide && isHardware && !prOpen && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status);
-  const canSendToProcurement = !!ticket && isITSide && !prOpen && (ticket.category || '').startsWith('it_') && (!isHardware || decision === 'buy')
-    && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status);
+  const canSendToProcurement = !!(ticket as any)?.can_send_to_procurement;   // pt.626 — decided by the server: the IT team on IT tickets, 007, Vibin (gold / diamond), Nithin (marketing)
 
   const notify = (title: string, msg: string) => {
     if (Platform.OS === 'web') window.alert(msg);

@@ -1,4 +1,4 @@
-/** pt.625 — a ticket waiting for approval: what its approver was sent (WhatsApp / e-mail / app bell), when, and whether it went. */
+/** pt.625 — a ticket (pt.626: or a purchase request) waiting for approval: what its approver was sent (WhatsApp / e-mail / app bell), when, and whether it went. */
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,7 +9,8 @@ type Row = { at: string; what: string; whatsapp: Res; email: Res; bell: Res };
 type Person = {
   employee_id: string; name: string; ok: boolean; headline: string; rows: Row[];
   bell: { count: number; last_at: string; opened: boolean } | null;
-  reminders: { on: boolean; sent: number; next_after: string | null };
+  reminders: { on: boolean; sent: number; next_after: string | null } | null;
+  requester?: { at: string; whatsapp: Res } | null;
   mornings: { day: string; ok: boolean | null; text: string }[];
 };
 export type Told = { people: Person[]; mail_to?: string } | null | undefined;
@@ -63,20 +64,27 @@ function PersonBlock({ p }: { p: Person }) {
           Also on their 10:00 morning WhatsApp list: {p.mornings.map((m) => `${m.day} ${m.ok ? '✓' : m.ok === false ? '✗' : '–'}`).join(' · ')}
         </Text>
       )}
-      <Text style={s.note} testID={`approver-told-reminders-${id}`}>
-        {p.reminders.on
-          ? `E-mail reminder every 48 hours (09:00–18:00, Mon–Sat)${p.reminders.sent ? ` · ${p.reminders.sent} sent` : ''}${p.reminders.next_after ? ` · next after ${when(p.reminders.next_after)}` : ''}`
-          : 'No automatic e-mail reminder yet — the approval e-mail has not gone to them. “Resend approval link” sends it.'}
-      </Text>
+      {!!p.requester && (
+        <Text style={s.note} testID={`approver-told-requester-${id}`}>
+          The person who raised it was told on {when(p.requester.at)} that they could not be reached — app bell{p.requester.whatsapp ? ` · WhatsApp: ${p.requester.whatsapp.text}` : ''}
+        </Text>
+      )}
+      {!!p.reminders && (
+        <Text style={s.note} testID={`approver-told-reminders-${id}`}>
+          {p.reminders.on
+            ? `E-mail reminder every 48 hours (09:00–18:00, Mon–Sat)${p.reminders.sent ? ` · ${p.reminders.sent} sent` : ''}${p.reminders.next_after ? ` · next after ${when(p.reminders.next_after)}` : ''}`
+            : 'No automatic e-mail reminder yet — the approval e-mail has not gone to them. “Resend approval link” sends it.'}
+        </Text>
+      )}
     </View>
   );
 }
 
-export function ApproverTold({ told }: { told: Told }) {
+export function ApproverTold({ told, flat }: { told: Told; flat?: boolean }) {
   if (!told?.people?.length) return null;
   const one = told.people.length === 1;
   return (
-    <View style={s.card} testID="approver-told">
+    <View style={[s.card, flat && { marginHorizontal: 0 }]} testID="approver-told">
       <Text style={s.title}>{one ? `What ${told.people[0].name} was sent` : 'What the approvers were sent'}</Text>
       {told.people.map((p) => (
         <View key={p.employee_id}>

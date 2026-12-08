@@ -15,6 +15,7 @@ import { CommentsCard } from '../../components/procurement/CommentsCard';
 import { GrnList } from '../../components/procurement/GrnList';
 import { PoDateSheet } from '../../components/procurement/PoDateSheet';
 import { ResendApprovalCard } from '../../components/procurement/ResendApprovalCard';
+import { ApproverTold } from '../../components/tickets/ApproverTold';  // pt.626 — what the approvers of this step were sent
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
 type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null; price_is_total?: boolean; gross_weight?: number | null; net_weight?: number | null; brand?: string; model?: string; ornament_text?: string; list_price?: number | null; discount?: number | null };
@@ -101,6 +102,7 @@ export default function RequisitionDetail() {
               <ResendApprovalCard title={`Waiting for ${pr.waiting_on.map((w) => w.name).slice(0, 3).join(', ')}`} path={`/procurement/requisitions/${pr.pr_id}/resend-approval`}
                 last={pr.approval_resent?.stage === pr.status ? pr.approval_resent : null} onSent={load} testID="pr-resend-approval" />
             )}
+            <ApproverTold told={(pr as any).approver_told} flat />
             <View style={styles.kv}><Text style={styles.k}>Requested by</Text><Text style={styles.v}>{pr.requested_by?.name}{forName(pr.for_employee) ? ` · for ${forName(pr.for_employee)}` : ''}</Text></View>
             {!!(pr.for_department || pr.department) && <View style={styles.kv}><Text style={styles.k}>Department</Text><Text style={styles.v}>{pr.for_department || pr.department}</Text></View>}
             {!!pr.needed_by && <View style={styles.kv}><Text style={styles.k}>Needed by</Text><Text style={styles.v}>{ddmmyyyy(pr.needed_by)}</Text></View>}

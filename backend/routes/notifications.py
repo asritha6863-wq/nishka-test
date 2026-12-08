@@ -44,6 +44,11 @@ async def get_employee_notifications(employee_id: str, request: Request, limit: 
         query["is_read"] = False
     
     notifications = await db.notifications.find(query, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
+    try:   # pt.626 — Approve / Reject straight from the list
+        from routes.ticket_approver_alerts import bell_actions
+        await bell_actions(notifications, employee_id)
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[notifications] ticket actions failed: %s", e)
     
     # Get unread count
     unread_count = await db.notifications.count_documents({

@@ -1993,6 +1993,12 @@ async def get_requisition(pr_id: str, request: Request):
     pr["can_resend_approval"] = bool(pr["waiting_on"] and (caps["admin"] or caps["procurement"] or pr["is_owner"]))   # pt.572
     await setup.enrich(pr, actor, caps)  # pt.316 — setup tickets (live status) + can_raise
     pr.update(alerts.aging_info(pr, settings))
+    try:   # pt.626 — what the approvers of the present step were sent, and did it go
+        from routes.procurement_approver_told import told as _approver_told
+        pr["approver_told"] = await _approver_told(pr, pr["waiting_on"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[proc] approver alerts failed for %s: %s", pr_id, e)
+        pr["approver_told"] = None
     pr["notifications"] = await db[alerts.NOTIFY_LOG].find({"pr_id": pr_id}, {"_id": 0, "message": 0}).sort("at", -1).to_list(12)
     # pt.317 — WhatsApp delivery ticks per recipient (send log paired with provider receipts), matched to the alert by time
     try:
@@ -4204,6 +4210,9 @@ async def create_pr_auto(*, requester_id: str, actor: dict, branch: str, lines_i
     return doc
 
 
+TICKET_CATEGORY = {"inventory_gold": "gold_stock", "inventory_diamond": "diamond_stock", "marketing": "marketing"}   # pt.626 — a gold / diamond / marketing ticket
+
+
 async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str = "", qty: float = 1, est_unit_price: float = 0,
                                 justification: str = "", category_id: Optional[str] = None, needed_by: Optional[str] = None, lines: Optional[list] = None) -> dict:
     """A Helpdesk hardware/software ticket becomes a SUBMITTED Purchase Request on behalf of the ticket's creator
@@ -4214,7 +4223,7 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
         raise HTTPException(status_code=404, detail="The ticket's creator was not found")
     branch = str(ticket.get("store_id") or requester.get("branch_id") or settings.get("ho_branch") or "HO").upper()
     cats = await catalog.list_categories()
-    cid = (category_id or "").strip().lower() or ("it" if str(ticket.get("category") or "").startswith("it_") else "")
+    cid = (category_id or "").strip().lower() or ("it" if str(ticket.get("category") or "").startswith("it_") else TICKET_CATEGORY.get(str(ticket.get("category") or ""), ""))
     if not cid or not any(c["category_id"] == cid for c in cats):
         cid = catalog.suggest_category(" ".join(str(ticket.get(k) or "") for k in ("title", "description", "device_name")), cats) or "other"
     cat = next((c for c in cats if c["category_id"] == cid), None) or {}

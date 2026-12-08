@@ -1471,6 +1471,7 @@ async def get_ticket(ticket_id: str, request: Request):
     ticket["reopen"] = await reopen_state(ticket, _viewer)
     from routes.ticket_delete import can_delete   # pt.585 — SuperAdmin / 007: delete a test or mistaken ticket
     ticket["can_delete"] = can_delete(_actor)
+    ticket["can_send_to_procurement"] = await can_send_to_procurement(ticket, _viewer)   # pt.626
     from routes.ticket_edit import edit_rights   # pt.588 — raiser edits · approver / IT fix the type within the department
     ticket["edit_rights"] = await edit_rights(ticket, _actor)
     from routes.ticket_extra_approval import can_ask_extra   # pt.595
@@ -1544,6 +1545,38 @@ async def _it_side(ticket: dict, request: Request) -> dict:
     return actor
 
 
+# pt.626 — owner (09/12/2026): 'Send to Procurement' is the IT team's on IT tickets; 007 on every ticket; Vibin (006) on gold and
+# diamond tickets; Nithin (005) on marketing tickets. The other management / Super Admin accounts no longer have it by role.
+PROC_SENDERS = {"*": ("007",), "inventory_gold": ("006",), "inventory_diamond": ("006",), "marketing": ("005",)}
+PROC_OPEN = ("open", "approved", "assigned", "in_progress", "waiting_user", "escalated")
+
+
+async def may_send_to_procurement(ticket: dict, eid: str) -> bool:
+    cat = str(ticket.get("category") or "")
+    if not eid:
+        return False
+    if eid in PROC_SENDERS["*"] or eid in PROC_SENDERS.get(cat, ()):
+        return True
+    if not cat.startswith("it_"):
+        return False
+    if str(ticket.get("assigned_to") or "") == eid:
+        return True
+    me = await db.users.find_one({"employee_id": eid}, {"_id": 0, "department": 1}) or {}
+    routed = str(ticket.get("routed_to_department") or ticket.get("department") or "")
+    return bool(routed) and routed in ticket_departments_for(me.get("department") or "")
+
+
+async def can_send_to_procurement(ticket: dict, eid: str) -> bool:
+    """The button on the ticket: the right person, and the ticket still open, not with Procurement already, not their own,
+    and a hardware ticket decided as 'Replace (buy)'."""
+    lp = ticket.get("linked_pr") or {}
+    if ticket.get("status") not in PROC_OPEN or (lp and lp.get("status") not in ("cancelled", "rejected")) or str(ticket.get("created_by") or "") == eid:
+        return False
+    if ticket.get("category") == "it_hardware" and (ticket.get("hardware_decision") or {}).get("decision") != "buy":
+        return False
+    return await may_send_to_procurement(ticket, eid)
+
+
 @router.post("/tickets/{ticket_id}/hardware-decision")
 async def set_hardware_decision(ticket_id: str, body: HardwareDecisionIn, request: Request):
     """pt.308 — IT records Repair / Replace (buy) / Reuse spare on a hardware ticket. 'Replace (buy)' unlocks Send to Procurement."""
@@ -1574,8 +1607,8 @@ async def set_hardware_decision(ticket_id: str, body: HardwareDecisionIn, reques
 
 @router.post("/tickets/{ticket_id}/send-to-procurement")
 async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, request: Request):
-    """IT (assignee / IT queue / IT department / admin) converts the ticket into a submitted Purchase Request
-    on behalf of the requester. Ticket → 'With Procurement'; the PR mirrors its progress back onto the ticket."""
+    """The IT team on an IT ticket (pt.626: + 007 on any ticket, Vibin on gold / diamond, Nithin on marketing) converts the ticket into a
+    submitted Purchase Request on behalf of the requester. Ticket → 'With Procurement'; the PR mirrors its progress back onto the ticket."""
     from routes import procurement as proc
     ticket = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
     if not ticket:
@@ -1585,8 +1618,16 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
         raise HTTPException(status_code=409, detail=f"This ticket is already with Procurement ({lp.get('number') or 'PR'})")
     if ticket.get("status") in ("closed", "resolved", "rejected", "pending_confirmation", "ready_for_collection"):
         raise HTTPException(status_code=400, detail=f"A ticket in status '{ticket.get('status')}' cannot be sent to Procurement")
-    actor = await _it_side(ticket, request)
+    from helpers.session_auth import current_actor
+    actor = dict(current_actor(request) or {})
+    if not actor:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
     eid = str(actor.get("employee_id") or "")
+    _it = str(ticket.get("category") or "").startswith("it_")
+    if not await may_send_to_procurement(ticket, eid):
+        raise HTTPException(status_code=403, detail="Only the IT team handling this ticket can send it to Procurement" if _it else "Your account cannot send this ticket to Procurement")
+    actor["name"] = actor.get("name") or (await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1}) or {}).get("name") or eid
+    _who = f"IT ({actor['name']})" if _it and eid not in PROC_SENDERS["*"] else actor["name"]
     # pt.308 — hardware tickets need IT's Repair-or-Buy call first; only 'Replace (buy)' goes to Procurement
     if ticket.get("category") == "it_hardware" and (ticket.get("hardware_decision") or {}).get("decision") != "buy":
         raise HTTPException(status_code=400, detail="Record the Repair-or-Buy decision as 'Replace (buy)' before sending this to Procurement")
@@ -1609,7 +1650,7 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
         waiting = ", ".join(p.get("name") or p["employee_id"] for p in await _pa.stage_approvers(pr["status"], await proc.get_settings(), pr)) if pr["status"] in _pa.STAGE_LABEL else ""
         item = str(((pr.get("lines") or [{}])[0]).get("description") or "item").split("—")[0].strip()
         await tracker(ticket, f"🛒 Sent to Procurement · {pr['number']}",
-                      f"IT ({actor.get('name') or eid}) raised purchase request {pr['number']} for your {item.lower()} ({ticket.get('ticket_number')}). First approval: {proc.STAGE_LABELS.get(pr['status'], pr['status'])}"
+                      f"{_who} raised purchase request {pr['number']} for your {item.lower()} ({ticket.get('ticket_number')}). First approval: {proc.STAGE_LABELS.get(pr['status'], pr['status'])}"
                       + (f" — {waiting}" if waiting else "") + ". You will be updated in the app at every step, and on WhatsApp when it is fully approved and when it arrives.",
                       "ticket_procurement", whatsapp=True)
     except Exception as _e:  # noqa: BLE001

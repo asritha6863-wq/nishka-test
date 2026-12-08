@@ -46,6 +46,8 @@ def say(raw) -> dict:
         return {"ok": False, "text": "No mobile number on their profile"}
     if v == "no email":
         return {"ok": False, "text": "No e-mail address on their profile"}
+    if v.startswith("same ") and v.endswith("sent once"):   # procurement: two staff records share one number / address
+        return {"ok": True, "text": "Sent once — " + v.split(" — ")[0]}
     if v.startswith("suppressed"):
         return {"ok": None, "text": "Held back — not sent"}
     if v.startswith("failed"):
@@ -67,8 +69,8 @@ def _entries(r: Optional[dict]) -> list:
     return [e for e in out if e.get("at")]
 
 
-def _person(eid: str, name: str, r: Optional[dict], bells: list, mornings: list) -> dict:
-    rows = []
+def _person(eid: str, name: str, r: Optional[dict], bells: list, mornings: list, what: Optional[dict] = None, reminders: bool = True) -> dict:
+    rows, labels = [], what or WHAT
     for e in _entries(r)[-8:]:
         at, reminder = _utc(e["at"]), e.get("why") == "reminder"
         if e.get("bell"):
@@ -78,7 +80,7 @@ def _person(eid: str, name: str, r: Optional[dict], bells: list, mornings: list)
         else:
             hit = any(abs((_utc(n["created_at"]) - at).total_seconds()) <= 180 for n in bells)
             bell = {"ok": True, "text": "Sent"} if hit else {"ok": None, "text": "No record"}
-        rows.append({"at": at.isoformat(), "what": WHAT.get(e.get("why"), "Asked") + (f" #{e['n']}" if reminder and e.get("n") else ""),
+        rows.append({"at": at.isoformat(), "what": labels.get(e.get("why"), "Asked") + (f" #{e['n']}" if reminder and e.get("n") else ""),
                      "whatsapp": None if reminder else say(e.get("whatsapp")), "email": say(e.get("email")), "bell": bell})
     went = [lbl for k, lbl in (("whatsapp", "WhatsApp"), ("email", "e-mail"), ("bell", "the app bell")) if any((x.get(k) or {}).get("ok") for x in rows)]
     last_try = next((x for x in reversed(rows) if x["whatsapp"] is not None), None) or {}
@@ -96,7 +98,8 @@ def _person(eid: str, name: str, r: Optional[dict], bells: list, mornings: list)
     b = bells[-1] if bells else None
     return {"employee_id": eid, "name": name or eid, "ok": reached, "headline": head, "rows": rows,
             "bell": {"count": len(bells), "last_at": _iso(b["created_at"]), "opened": bool(b.get("is_read"))} if b else None,
-            "reminders": {"on": on, "sent": int((r or {}).get("reminders") or 0), "next_after": due.isoformat() if due else None},
+            "reminders": {"on": on, "sent": int((r or {}).get("reminders") or 0), "next_after": due.isoformat() if due else None} if reminders else None,
+            "requester": {"at": _iso(r["req_told_at"]), "whatsapp": say(r.get("req_told_wa"))} if (r or {}).get("req_told_at") else None,   # pt.626
             "mornings": mornings[:7]}
 
 
@@ -140,10 +143,10 @@ def problems(row: dict) -> list:
 
 
 async def requester_note(ticket: dict, approver_id: str, row: dict) -> Optional[dict]:
-    """An app note to the person who raised the ticket when WhatsApp or the e-mail to the approver could not go —
-    once per ticket + approver + reason (asking again with the same problem stays quiet)."""
+    """An app note + WhatsApp (pt.626) to the person who raised the ticket when WhatsApp or the e-mail to the approver could
+    not go — once per ticket + approver + reason (asking again with the same problem stays quiet)."""
     from routes import approval_engine
-    from routes.ticket_escalation import _ping
+    from routes.ticket_escalation import _ping, ticket_link
     bad = problems(row or {})
     tid, req = ticket.get("ticket_id"), str(ticket.get("created_by") or "")
     if not bad or (row or {}).get("skipped") or not tid or not req or req == str(approver_id):
@@ -160,7 +163,35 @@ async def requester_note(ticket: dict, approver_id: str, row: dict) -> Optional[
     lead = (f"Your ticket '{ticket.get('title')}' waits for {name}'s approval, but {'; '.join(f'{c} — {w}' for c, w in bad)}. "
             + (f"They did get it by {' and '.join(went)} and the app bell." if went else "Only the app bell reached them — please remind them yourself.")
             + " HR can correct the contact details on their profile.")
-    return await _ping(req, title[:80], lead[:400], "", "ticket_approver_not_reached", tid, whatsapp=False)
+    out = await _ping(req, title[:80], lead[:400], f"{title} | {lead} | Open: {ticket_link(tid)}", "ticket_approver_not_reached", tid, whatsapp=True)
+    await db[approval_engine.REQS].update_one({"key": key}, {"$set": {"req_told_wa": (out or {}).get("whatsapp")}})
+    return out
+
+
+async def bell_actions(notes: list, eid: str) -> None:
+    """pt.626 — Approve / Reject straight from the bell: the newest 'approval needed' note of a ticket that still waits for this
+    person gets `can_decide`; a note whose ticket was decided (or moved on) says what happened instead."""
+    from routes.ticket_escalation import _ddmm_date
+    rows = [n for n in notes if n.get("notification_type") == "ticket_approval_needed" and n.get("reference_id") and not n.get("action_done")]
+    if not rows:
+        return
+    tickets = {t["ticket_id"]: t async for t in db.tickets.find({"ticket_id": {"$in": list({n["reference_id"] for n in rows})}},
+               {"_id": 0, "ticket_id": 1, "status": 1, "pending_approval_by": 1, "pending_approval_ids": 1, "pending_approval_by_name": 1, "approved_by_name": 1, "approved_at": 1})}
+    offered = set()
+    for n in rows:   # newest first
+        t = tickets.get(n["reference_id"])
+        if not t:
+            n["action_done"], n["action_label"] = True, "This ticket no longer exists"
+        elif t.get("status") == "pending_approval" and str(eid) in [str(x) for x in (t.get("pending_approval_ids") or [t.get("pending_approval_by")]) if x]:
+            n["can_decide"] = t["ticket_id"] not in offered
+            offered.add(t["ticket_id"])
+        elif t.get("status") == "pending_approval":
+            n["action_done"], n["action_label"] = True, f"Now waiting for {t.get('pending_approval_by_name') or 'the next approver'}"
+        elif t.get("status") == "rejected" or t.get("approved_at"):
+            by, on = t.get("approved_by_name") or "", _ddmm_date(_utc(t.get("approved_at")))
+            n["action_done"], n["action_label"] = True, ("Rejected" if t.get("status") == "rejected" else "Approved") + (f" by {by}" if by else "") + (f" on {on}" if on else "")
+        else:
+            n["action_done"], n["action_label"] = True, "No longer waiting for approval"
 
 
 async def mail_waiting_once(now: Optional[datetime] = None) -> dict:
