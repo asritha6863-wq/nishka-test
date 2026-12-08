@@ -2,6 +2,7 @@
 own requests, get the requester's reminders, ask Accounts for the payment and confirm the goods. Who may: the person it is under,
 or an admin (007 / SuperAdmin). The giver keeps following it (can open it, in-app updates). Nothing is removed: the history keeps
 who gave it to whom, and the PO keeps who created it."""
+import html
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -102,7 +103,7 @@ async def _tell(pr: dict, po: Optional[dict], prev: dict, new: dict, actor: dict
         link = alerts.pr_link(pr["pr_id"])
         rows = alerts._pr_rows(pr) + [("Handed over by", by), ("Was under", prev.get("name") or "—")]
         await alerts._dispatch(kind="requester_handed_over", pr=pr, people=people, wa_text=f"{head} | {lead} | Open: {link}", subject=f"[Nishka One] {head}",
-                               html=alerts._html(head.replace("🤝 ", ""), lead, rows, "Open the request", link, "#0F766E"), settings=settings,
+                               html=alerts._html(head.replace("🤝 ", ""), html.escape(lead), rows, "Open the request", link, "#0F766E"), settings=settings,
                                notif_title=head[:80], notif_type="proc_handed_over", notif_message=lead)
     if str(prev.get("employee_id") or "") not in ("", me, new["employee_id"]):
         await create_bulk_notifications([str(prev["employee_id"])], f"{pr['number']} is now under {alerts._first(new['name'])}",
