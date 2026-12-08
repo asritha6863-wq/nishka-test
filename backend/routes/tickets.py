@@ -1484,6 +1484,12 @@ async def get_ticket(ticket_id: str, request: Request):
     ticket["rating"] = await rating_state(ticket, _actor)
     from routes.ticket_payment import ticket_repeat_state  # pt.332 — coaching note / Finance review on the repeat-offender alert
     ticket["repeat"] = await ticket_repeat_state(ticket, _actor)
+    try:   # pt.625 — waiting for approval: what the approver was sent, and did it go
+        from routes.ticket_approver_alerts import told
+        ticket["approver_told"] = await told(ticket)
+    except Exception as _ae:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[tickets] approver alerts failed for %s: %s", ticket_id, _ae)
+        ticket["approver_told"] = None
     from routes.ticket_timeline import build_timeline  # pt.341 — "Where is my request?"
     try:
         ticket["timeline"] = await build_timeline(ticket)

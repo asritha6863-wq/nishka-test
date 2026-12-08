@@ -43,7 +43,8 @@ DEFAULT_ENGINE = {"nudge_hours": 4, "work_start": 9, "work_end": 21, "esc_start"
                   "pm_repeat_threshold": 3, "pm_repeat_window_days": 30,
                   "rating_days": 14, "low_rating_max": 2,
                   # pt.595 — owner: the "Click here to approve" e-mail goes to the store head only; the store head approves by e-mail / app / portal (no WhatsApp)
-                  "approval_email_scope": "store_head", "store_head_whatsapp": False}
+                  # pt.625 — owner (08/12/2026): every approver gets the e-mail; "store_head" can still be chosen in the portal
+                  "approval_email_scope": "everyone", "store_head_whatsapp": False}
 QUICK_REPLY_STATUSES = {"in_progress": "Mark In Progress", "waiting_user": "Waiting on store", "resolve": "Resolve (store confirms)", "none": "Comment only"}
 DEFAULT_EMERGENCY_DAYS = {"level_2_days": 1, "level_3_days": 2}
 EMERGENCY_HOURS = 24
@@ -235,6 +236,11 @@ async def notify_approver(ticket: dict, approver_id: str, lead: Optional[str] = 
     extra = {"kind": "tickets", "ref": f"{req}~{approver_id}", "label": f"Approve all {n} from {(ticket.get('created_by_name') or req).split(' ')[0].title()}"} if n >= 2 else None
     row = await approval_engine.request("ticket", tid, str(approver_id), head=f"🎫 Ticket awaiting your approval · {_summary(ticket)}", lead=lead,
                                         notif_type="ticket_approval_needed", reference_type="ticket", reference_id=tid, extra=extra, resend=resend, whatsapp=wa, email=mail)
+    try:   # pt.625 — WhatsApp / e-mail could not go → the person who raised it is told in the app
+        from routes.ticket_approver_alerts import requester_note
+        await requester_note(ticket, str(approver_id), row)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ticket-notify] requester note for %s failed: %s", tid, e)
     return [{**row, "store_head": is_head}]
 
 
@@ -575,8 +581,9 @@ async def _loop():
         from routes.ticket_store_flow import run_store_flow_escalations
         from routes.approval_engine import run_reminders as run_approval_reminders  # pt.508 — e-mail-only approval reminders, every module
         from routes.mistake_fines import run_mistake_alerts, run_mistakes_summary, run_mistakes_weekly   # pt.595/596 — Monday e-mails · a message on every mistake
+        from routes.ticket_approver_alerts import mail_waiting_once   # pt.625 — once: approval e-mail to every approver + the tickets waiting now
         for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders,
-                    run_mistakes_weekly, run_mistakes_summary, run_mistake_alerts):
+                    run_mistakes_weekly, run_mistakes_summary, run_mistake_alerts, mail_waiting_once):
             try:
                 res = await job()
                 hits = {k: res[k] for k in ("escalated", "nudged", "sent", "auto_closed", "breached", "copied") if res.get(k)}

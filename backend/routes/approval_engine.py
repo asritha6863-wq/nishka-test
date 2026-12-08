@@ -169,7 +169,7 @@ async def request(kind: str, ref: str, approver_id: str, *, head: str, lead: str
     if s.get("test") and not p["test"]:
         return {"employee_id": eid, "skipped": "QA item — real people are never contacted"}
     key, now = _key(kind, ref, sub, eid), _now()
-    prev = await db[REQS].find_one({"key": key}, {"_id": 0, "wa_at": 1}) or {}
+    prev = await db[REQS].find_one({"key": key}, {"_id": 0, "wa_at": 1, "first_at": 1}) or {}
     row = {"employee_id": eid, "name": p.get("name"), "whatsapp": None, "email": None}
     if whatsapp and (resend or not prev.get("wa_at")):
         if p.get("mobile"):
@@ -182,7 +182,8 @@ async def request(kind: str, ref: str, approver_id: str, *, head: str, lead: str
                 wa = f"{head} | {lead} | {PORTAL_TAIL}"
             try:
                 from routes.whatsapp_service import send_whatsapp_text
-                r = await send_whatsapp_text(p["mobile"], wa.replace("\n", " "), context={"module": "routes.approval_engine", "kind": notif_type, "employee_id": eid, "ref": ref})
+                r = await send_whatsapp_text(p["mobile"], wa.replace("\n", " "), context={"module": "routes.approval_engine", "kind": notif_type, "employee_id": eid, "ref": ref,
+                                                                                                    "ticket_id": reference_id if reference_type == "ticket" else None})
                 row["whatsapp"] = "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
             except Exception as e:  # noqa: BLE001
                 row["whatsapp"] = f"failed: {e}"
@@ -193,16 +194,19 @@ async def request(kind: str, ref: str, approver_id: str, *, head: str, lead: str
     if email:
         xl = (extra["label"], await _link(extra["kind"], extra["ref"], "", eid, "email")) if extra else None
         row["email"] = await _send_mail(p, f"[Nishka One] {head}", _mail(head, lead, s, await _link(kind, ref, sub, eid, "email"), extra=xl, approve_label=APPROVE_LABEL.get(kind, "✓ Approve")))
+    bell = "sent"
     try:
         from helpers.notifications import create_notification
         await create_notification(title=head[:80], message=lead[:240], notification_type=notif_type, recipient_employee_id=eid, reference_type=reference_type, reference_id=reference_id)
     except Exception as e:  # noqa: BLE001
+        bell = f"failed: {e}"
         logger.warning("[approvals] in-app for %s failed: %s", eid, e)
     upd = {"kind": kind, "ref": ref, "sub": sub, "employee_id": eid, "head": head, "lead": lead, "notif_type": notif_type, "open": True, "asked_at": now,
            "email_at": now if email else None, "mail": bool(email), "last": row}
     if row["whatsapp"] not in (None, "already sent once"):
         upd["wa_at"] = now
-    await db[REQS].update_one({"key": key}, {"$set": upd, "$setOnInsert": {"key": key, "first_at": now, "reminders": 0}}, upsert=True)
+    entry = {"at": now, "why": "resend" if resend else "again" if prev.get("first_at") else "first", "whatsapp": row["whatsapp"], "email": row["email"], "bell": bell}   # pt.625 — what went, each time
+    await db[REQS].update_one({"key": key}, {"$set": upd, "$setOnInsert": {"key": key, "first_at": now, "reminders": 0}, "$push": {"log": {"$each": [entry], "$slice": -30}}}, upsert=True)
     return row
 
 
@@ -240,7 +244,8 @@ async def run_reminders(force: bool = False, dry_run: bool = False) -> dict:
         note = f"Reminder #{n} — waiting for your decision for {waited} hours"
         res = await _send_mail(p, f"[Nishka One] ⏳ Reminder · {r['head']}", _mail(r["head"], r["lead"], s, await _link(r["kind"], r["ref"], r["sub"], r["employee_id"], "email"), note,
                                                                                   approve_label=APPROVE_LABEL.get(r["kind"], "✓ Approve"))) if p else "no active approver"
-        await db[REQS].update_one({"key": r["key"]}, {"$set": {"email_at": now, "last_reminder": {"at": now, "email": res}}, "$inc": {"reminders": 1}})
+        await db[REQS].update_one({"key": r["key"]}, {"$set": {"email_at": now, "last_reminder": {"at": now, "email": res}}, "$inc": {"reminders": 1},
+                                                      "$push": {"log": {"$each": [{"at": now, "why": "reminder", "n": n, "email": res}], "$slice": -30}}})
         if a.on_reminded:
             try:
                 await a.on_reminded(item, r["sub"], r["employee_id"])

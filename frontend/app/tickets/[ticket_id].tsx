@@ -38,6 +38,7 @@ import { CoachingPanel } from '../../components/tickets/CoachingPanel';
 import { SparesBlock } from '../../components/tickets/SparesBlock';
 import { RequestTimeline } from '../../components/tickets/RequestTimeline';
 import { ResendApprovalLink } from '../../components/tickets/ResendApprovalLink';
+import { ApproverTold } from '../../components/tickets/ApproverTold';
 import { DeleteTicket } from '../../components/tickets/DeleteTicket';
 import { EditTicket } from '../../components/tickets/EditTicket';
 import { ProcurementLines, ProcLine, linesFor, linesProblem } from '../../components/tickets/ProcurementLines';
@@ -778,6 +779,8 @@ export default function TicketDetailPage() {
 
             {/* pt.569 — anyone who sees a waiting ticket can send the approver a fresh link */}
             <ResendApprovalLink ticket={ticket as any} me={user?.employee_id || ''} onSent={loadTicket} />
+            {/* pt.625 — what the approver was sent (WhatsApp / e-mail / app bell) and whether it went */}
+            <ApproverTold told={(ticket as any).approver_told} />
 
             {/* pt.341 — "Where is my request?" — ticket hops + Procurement steps + delivery in one strip */}
             <RequestTimeline timeline={(ticket as any).timeline} />

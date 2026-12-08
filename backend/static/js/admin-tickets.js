@@ -300,7 +300,7 @@ async function renderEngineSettings(users) {
     // pt.595 — who gets the "Click here to approve" e-mail for a ticket
     html += '<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;align-items:flex-end;padding-top:12px;border-top:1px dashed #E2E8F0" data-testid="eng-approval-mail-row">';
     html += '<div style="font-size:12px;color:#334155;font-weight:600;flex-basis:100%">✉ Approval e-mail — the "Click here to approve the ticket" e-mail (official e-mail only). Everyone always gets the app bell and the portal.</div>';
-    html += lbl('Approval e-mail goes to', '<select id="eng-approval-mail" '+(ro?'disabled':'')+' style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eng-approval-mail"><option value="store_head"'+((s.approval_email_scope||'store_head')==='store_head'?' selected':'')+'>The store head only</option><option value="everyone"'+(s.approval_email_scope==='everyone'?' selected':'')+'>Every approver</option></select>');
+    html += lbl('Approval e-mail goes to', '<select id="eng-approval-mail" '+(ro?'disabled':'')+' style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px" data-testid="eng-approval-mail"><option value="everyone"'+((s.approval_email_scope||'everyone')==='everyone'?' selected':'')+'>Every approver</option><option value="store_head"'+(s.approval_email_scope==='store_head'?' selected':'')+'>The store head only</option></select>');
     html += '<label style="font-size:12px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="eng-head-wa" '+(s.store_head_whatsapp?'checked ':'')+(ro?'disabled ':'')+'data-testid="eng-head-wa"> Also WhatsApp the store head</label>';
     html += '</div><div id="eng-job-out" style="font-size:12px;color:#334155;white-space:pre-wrap;margin-top:8px"></div>';
     html += '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed #E2E8F0"><strong style="font-size:12.5px;color:#334155">Quick replies for the IT assignee</strong><span style="font-size:11px;color:#64748B"> · one tap posts the comment, applies the action and tells the store</span>';
@@ -1205,6 +1205,27 @@ async function tkOpen(id, note) {
   }
 }
 
+function _tkToldHtml(told, sec) {
+  if (!told || !(told.people || []).length) return '';
+  const fmtDate = iso => { try { return new Date(iso).toLocaleString('en-GB', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai'}).replace(', ', ' '); } catch (e) { return ''; } };   // dd/mm/yyyy hh:mm, UAE
+  const col = r => r && r.ok ? '#047857' : r && r.ok === false ? '#B91C1C' : '#6B7280';
+  const chip = (label, r, tid) => r ? '<span data-testid="' + tid + '" style="display:inline-block;border:1px solid ' + col(r) + '55;border-radius:999px;padding:2px 9px;margin:0 6px 4px 0;font-size:11.5px;font-weight:700;color:' + col(r) + '"><span style="font-weight:500;color:#4B5563">' + label + ': </span>' + _ebEsc(r.text) + '</span>' : '';
+  const body = told.people.map(p => {
+    const id = _ebEsc(p.employee_id);
+    let x = (told.people.length > 1 ? '<div style="font-size:13px;font-weight:800;margin-top:6px">' + _ebEsc(p.name) + '</div>' : '')
+      + '<div data-testid="tk-desk-told-headline-' + id + '" style="font-size:13.5px;font-weight:700;color:' + (p.ok ? '#065F46' : '#B91C1C') + '">' + (p.ok ? '✓ ' : '⚠ ') + _ebEsc(p.headline) + '</div>';
+    x += (p.rows || []).map((r, i) => '<div data-testid="tk-desk-told-row-' + id + '-' + i + '" style="border-top:1px solid #F3F4F6;margin-top:6px;padding-top:6px"><div style="font-size:12px;font-weight:700;color:#374151">' + fmtDate(r.at) + ' <span style="font-weight:500;color:#6B7280">· ' + _ebEsc(r.what) + '</span></div><div style="margin-top:4px">'
+      + chip('WhatsApp', r.whatsapp, 'tk-desk-told-wa-' + id + '-' + i) + chip('E-mail', r.email, 'tk-desk-told-mail-' + id + '-' + i) + chip('App bell', r.bell, 'tk-desk-told-bell-' + id + '-' + i) + '</div></div>').join('');
+    const notes = [];
+    if (p.bell) notes.push('App bell: ' + p.bell.count + ' note' + (p.bell.count === 1 ? '' : 's') + ' · latest ' + fmtDate(p.bell.last_at) + ' · ' + (p.bell.opened ? 'opened' : 'not opened yet'));
+    if ((p.mornings || []).length) notes.push('Also on their 10:00 morning WhatsApp list: ' + p.mornings.map(m => _ebEsc(m.day) + ' ' + (m.ok ? '✓' : m.ok === false ? '✗' : '–')).join(' · '));
+    notes.push(p.reminders && p.reminders.on ? 'E-mail reminder every 48 hours (09:00–18:00, Mon–Sat)' + (p.reminders.sent ? ' · ' + p.reminders.sent + ' sent' : '') + (p.reminders.next_after ? ' · next after ' + fmtDate(p.reminders.next_after) : '')
+      : 'No automatic e-mail reminder yet — the approval e-mail has not gone to them. “Send reminder” sends it.');
+    return x + '<div data-testid="tk-desk-told-notes-' + id + '" style="font-size:11.5px;color:#6B7280;margin-top:6px;line-height:1.5">' + notes.join('<br>') + '</div>';
+  }).join('');
+  return sec(told.people.length === 1 ? 'What ' + _ebEsc(told.people[0].name) + ' was sent' : 'What the approvers were sent', body, 'tk-desk-told');
+}
+
 function _tkDeskHtml(t, act, s, note) {
   const id = t.ticket_id, w = s.waiting, a = s.actions || {}, col = TK_STATUS_COL[t.status] || '#6B7280';
   const sec = (title, body, tid) => '<div style="margin-top:18px" data-testid="' + tid + '"><div style="font-size:11px;font-weight:800;letter-spacing:.08em;color:#9CA3AF;text-transform:uppercase;margin-bottom:8px">' + title + '</div>' + body + '</div>';
@@ -1218,6 +1239,7 @@ function _tkDeskHtml(t, act, s, note) {
     + (w ? '<div style="font-size:11px;font-weight:800;color:#92400E;letter-spacing:.08em">NOW WAITING WITH</div><div style="font-size:18px;font-weight:800;margin-top:2px">' + _ebEsc(w.name || '—') + '</div><div style="font-size:12.5px;color:#4B5563">for ' + _ebEsc(w.label) + (w.since_ddmm ? ' · since ' + _ebEsc(w.since_ddmm) : '') + (w.hours != null ? ' · ' + _tkAge(w.hours) : '') + '</div>'
       : '<b style="color:#374151">Nothing is waiting — this ticket is ' + _ebEsc(String(t.status || '').replace(/_/g, ' ')) + '.</b>')
     + (s.last_reminder ? '<div style="font-size:11.5px;color:#6B7280;margin-top:6px" data-testid="tk-desk-last-reminder">Last reminder ' + fmtDate(s.last_reminder.at) + ' by ' + _ebEsc(s.last_reminder.by_name) + ' → ' + _ebEsc(s.last_reminder.to) + '</div>' : '') + '</div>';
+  h += _tkToldHtml(t.approver_told, sec);   // pt.625 — what the approver was sent, and did it go
   if (s.can_act) {
     const btn = (k, label, bg) => {
       const x = a[k] || {};
