@@ -245,6 +245,8 @@ app.include_router(procurement_ack_score.router)
 app.include_router(procurement_spend_export.router)
 from routes import procurement_resend  # pt.572 — "Resend approval link" on a waiting request
 app.include_router(procurement_resend.router)
+from routes import procurement_handover  # pt.624 — "Hand over" a request to another person
+app.include_router(procurement_handover.router)
 from routes import approval_speed_report  # pt.572 — weekly approval speed report (working time only)
 app.include_router(approval_speed_report.router)
 from routes import procurement_catalog  # pt.283 — categories, catalogue chips, attachments (object storage)

@@ -1978,6 +1978,8 @@ async def get_requisition(pr_id: str, request: Request):
     pr["stage_label"] = _stage_label(pr["status"])
     pr["status_label"] = _pr_status_label(pr)  # pt.424 — in-app detail
     pr["is_owner"] = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
+    from routes.procurement_handover import can_hand_over   # pt.624 — the person it is under, or an admin
+    pr["can_hand_over"] = can_hand_over(pr, actor, caps)
     pr["steps"] = _pr_steps(pr, settings)
     pr["chain"] = _pr_chain(pr, settings)
     pr["type_label"] = TYPE_LABELS.get(pr.get("request_type") or "purchase", "Purchase")

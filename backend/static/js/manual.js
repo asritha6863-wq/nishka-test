@@ -328,6 +328,12 @@ const MANUAL_SECTIONS = [
         <li><strong>Approve</strong> (optional note) · <strong>Return for changes</strong> (goes back to the requester as a draft with your note) · <strong>Reject</strong> (closes it) · at Tech check: <strong>Hand back to IT</strong>.</li>
         <li>From the phone: Home card quick actions or the portal Approvals inbox (<em>My steps</em>). Admins see only their own steps by default; <strong>Approve on behalf</strong> is available on the request itself and is recorded as such.</li>
       </ul>
+      <h4>Raised it for someone else — Hand over</h4>
+      <ul>
+        <li>Open the request → <strong>Hand over</strong> → type the person's name → (optional note) → <strong>Hand over to …</strong>. The request <em>and its purchase order</em> move into that person's name: it shows under their own requests, they get the reminders, ask Accounts for the payment and confirm the goods.</li>
+        <li>Who can: the person the request is under, and admins (Javeed / Super Admin). The person who gave it away can still open it and gets the in-app updates. The Timeline keeps who handed it to whom; the PO keeps who created it.</li>
+        <li>Not possible: a closed / cancelled / rejected request · a person without Procurement (turn it on in Permission Center first) · one of the request's own approvers while it is still waiting for approval.</li>
+      </ul>
       <h4>If nobody acts — aging reminders</h4>
       <p>After <strong>2 working days</strong> (Mon–Sat) at one step the approver gets a reminder and the requester is told. The <strong>2nd</strong> reminder also copies the approver's manager / HOD; the <strong>3rd and later</strong> copy Javeed. Reminders repeat every 2 working days until someone decides.</p>
       <div class="m-callout m-info"><strong>Worked example — PR-2026-0088 (Laptop, AED 4,000, MUSAFFAH, raised by the store Director):</strong> Store Head step skipped (he is the Store Head) → <strong>Tech check</strong> Mansoor → <strong>Category &amp; Dept Heads</strong> Shanbacker + Retail Sales head → <strong>Budget</strong> Shamnas → <strong>Operations</strong> Javeed → <strong>Approved</strong> → Shanbacker raises the PO. Flagged over budget (IT budget AED 5,000 this month) — visible to every approver, not blocking. Had the store <em>manager</em> raised it, step 1 would have been the Director as Store Head, then the same chain.</div>

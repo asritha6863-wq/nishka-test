@@ -676,9 +676,11 @@ async def notify_requester(pr: dict, event: str, actor: Optional[dict], settings
                            notif_title=wa.split(" | ")[0][:80], notif_type=f"proc_{event}",
                            exclude_id=str((actor or {}).get("employee_id") or "") or None, inapp_only=quiet, notif_message=lead)
     fe = str((pr.get("for_employee") or {}).get("employee_id") or "")  # pt.336 — the person it is FOR follows along in-app
-    if fe and fe != person.get("employee_id") and fe != str((actor or {}).get("employee_id") or ""):
+    gave = [str((h.get("from") or {}).get("employee_id") or "") for h in pr.get("handovers") or []]   # pt.624 — so does whoever handed it over
+    follow = [x for x in dict.fromkeys([fe, *gave]) if x and x != person.get("employee_id") and x != str((actor or {}).get("employee_id") or "")]
+    if follow:
         try:
-            await create_bulk_notifications([fe], wa.split(" | ")[0][:80], lead, f"proc_{event}", reference_type="requisition", reference_id=pr.get("pr_id"))
+            await create_bulk_notifications(follow, wa.split(" | ")[0][:80], lead, f"proc_{event}", reference_type="requisition", reference_id=pr.get("pr_id"))
         except Exception as e:  # noqa: BLE001
             logger.warning("[proc-notify] beneficiary note failed: %s", e)
     return rows
