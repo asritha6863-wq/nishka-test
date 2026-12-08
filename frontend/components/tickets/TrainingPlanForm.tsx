@@ -10,9 +10,11 @@ import { TimeRange } from './TimeRange';
 
 export type Plan = { date: string; note: string; staff?: Staff[]; start?: string; end?: string; place?: string; trainer?: Staff | null; by_name?: string; at?: string };
 type Clash = { ticket_id: string; title?: string; time: string; place?: string; trainer_name: string; why: string };
-interface Props { ticketId: string; plan?: Plan | null; invite?: Staff[]; onSaved: () => void; onCancel: () => void }
+// pt.628 — `start`: the planner starts a training himself from the Training module (a title, and at least one member of staff)
+interface Props { ticketId: string; plan?: Plan | null; invite?: Staff[]; start?: boolean; onSaved: (message?: string) => void; onCancel: () => void }
 
-export function TrainingPlanForm({ ticketId, plan, invite, onSaved, onCancel }: Props) {
+export function TrainingPlanForm({ ticketId, plan, invite, start: fresh, onSaved, onCancel }: Props) {
+  const [title, setTitle] = useState('');
   const [day, setDay] = useState(plan?.date || '');
   const [start, setStart] = useState(plan?.start || '');
   const [end, setEnd] = useState(plan?.end || '');
@@ -37,20 +39,29 @@ export function TrainingPlanForm({ ticketId, plan, invite, onSaved, onCancel }: 
   const offer = places.filter((p) => p.toLowerCase() !== typed && p.toLowerCase().includes(typed)).slice(0, 6);
 
   const save = async () => {
+    if (fresh && title.trim().length < 3) return setErr('Give the training a title');
     if (!day) return setErr('Enter the training date as DD/MM/YYYY');
     if (!start || !end) return setErr('Pick the start and the end time');
     if (end <= start) return setErr('The training has to end after it starts');
     if (place.trim().length < 2) return setErr('Enter the place of the training');
     if (text.trim().length < 5) return setErr('Write a short plan — what the training covers and for whom');
+    if (fresh && !staff.length) return setErr('Add the staff who attend — at least one person');
     setBusy(true); setErr('');
     try {
-      await api.post(`/tickets/${ticketId}/training/plan`, { date: day, start, end, place: place.trim(), trainer: trainer?.employee_id || '', plan: text.trim(), staff: staff.map((p) => p.employee_id) });
-      onSaved();
+      const body = { date: day, start, end, place: place.trim(), trainer: trainer?.employee_id || '', plan: text.trim(), staff: staff.map((p) => p.employee_id) };
+      const r = fresh ? await api.post('/tickets/training/own/start', { ...body, title: title.trim() }) : await api.post(`/tickets/${ticketId}/training/plan`, body);
+      onSaved(r.data?.message);
     } catch (e: any) { setErr(e?.response?.data?.detail || 'Could not save the plan'); } finally { setBusy(false); }
   };
 
   return (
     <View style={s.form} testID="training-plan-form">
+      {fresh && (
+        <>
+          <Text style={s.label}>Training title</Text>
+          <TextInput value={title} onChangeText={setTitle} maxLength={120} style={s.input} placeholder="e.g. Diamond grading basics" placeholderTextColor="#94A3B8" testID="training-start-title" />
+        </>
+      )}
       <Text style={s.label}>Training date</Text>
       <DateInput value={day} onChangeISO={setDay} style={s.input} placeholderTextColor="#94A3B8" testID="training-plan-date-input" />
       <Text style={s.label}>Time</Text>
@@ -77,12 +88,12 @@ export function TrainingPlanForm({ ticketId, plan, invite, onSaved, onCancel }: 
       <Text style={s.label}>Plan</Text>
       <TextInput value={text} onChangeText={setText} multiline maxLength={600} style={[s.input, s.text]} placeholder="What the training covers and for whom" placeholderTextColor="#94A3B8" testID="training-plan-text" />
       <Text style={s.label}>Staff to attend{staff.length ? ` (${staff.length})` : ''}</Text>
-      <StaffPicker value={staff} onChange={setStaff} testID="training-plan-staff" />
+      <StaffPicker value={staff} onChange={(v) => { setStaff(v); setErr(''); }} testID="training-plan-staff" />
       <Text style={s.hint}>They get the plan now, a reminder the day before, and you tick who came after the training.</Text>
       {!!err && <Text style={s.err} testID="training-plan-error">{err}</Text>}
       <View style={s.row}>
         <TouchableOpacity style={[s.btn, s.ghost]} onPress={onCancel} testID="training-plan-cancel"><Text style={[s.btnTxt, { color: '#475569' }]}>Cancel</Text></TouchableOpacity>
-        <TouchableOpacity style={[s.btn, { flex: 1 }, busy && { opacity: 0.6 }]} disabled={busy} onPress={save} testID="training-plan-save"><Text style={s.btnTxt}>{busy ? 'Saving…' : 'Save and tell everyone'}</Text></TouchableOpacity>
+        <TouchableOpacity style={[s.btn, { flex: 1 }, busy && { opacity: 0.6 }]} disabled={busy} onPress={save} testID="training-plan-save"><Text style={s.btnTxt}>{busy ? 'Saving…' : fresh ? 'Start and tell the staff' : 'Save and tell everyone'}</Text></TouchableOpacity>
       </View>
     </View>
   );

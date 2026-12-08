@@ -312,17 +312,8 @@ async def _planned_ticket(ticket_id: str, me: str, what: str) -> tuple:
     return t, tr
 
 
-@router.post("/{ticket_id}/training/plan")
-async def save_plan(ticket_id: str, body: PlanIn, request: Request):
-    """The planner sets (or changes) the training date, time, place, trainer, a short plan and the staff who attend — on the ticket for
-    everyone, an alert to the whole loop, the trainer and the staff."""
-    actor = _actor(request)
-    me = actor["employee_id"]
-    t, tr = await _planned_ticket(ticket_id, me, "sets the training plan")
-    if t.get("status") in DONE:
-        raise HTTPException(400, f"This ticket is already {t['status']}")
-    if _sealed(t):
-        raise HTTPException(400, "The attendance is already saved — this training is finished")
+async def checked_plan(body: PlanIn, me: str, qa: bool) -> tuple:
+    """The plan as typed, checked: (date, text, place, start, end, staff, trainer)."""
     try:
         d = date.fromisoformat((body.date or "").strip()[:10])
     except ValueError:
@@ -340,10 +331,24 @@ async def save_plan(ticket_id: str, body: PlanIn, request: Request):
             raise HTTPException(400, "Give both the start and the end time of the training")
         if end <= start:
             raise HTTPException(400, "The training has to end after it starts")
-    qa = await _qa(str(t.get("created_by") or ""))
     staff = await _staff(body.staff, qa)
     other = (body.trainer or "").strip()
     trainer = (await _staff([other], qa))[0] if other and other != me else None
+    return d, plan, place, start, end, staff, trainer
+
+
+@router.post("/{ticket_id}/training/plan")
+async def save_plan(ticket_id: str, body: PlanIn, request: Request):
+    """The planner sets (or changes) the training date, time, place, trainer, a short plan and the staff who attend — on the ticket for
+    everyone, an alert to the whole loop, the trainer and the staff."""
+    actor = _actor(request)
+    me = actor["employee_id"]
+    t, tr = await _planned_ticket(ticket_id, me, "sets the training plan")
+    if t.get("status") in DONE:
+        raise HTTPException(400, f"This ticket is already {t['status']}")
+    if _sealed(t):
+        raise HTTPException(400, "The attendance is already saved — this training is finished")
+    d, plan, place, start, end, staff, trainer = await checked_plan(body, me, await _qa(str(t.get("created_by") or "")))
     prev = tr.get("plan") or {}
     was, ids = [x["employee_id"] for x in prev.get("staff") or []], [x["employee_id"] for x in staff]
     was_t, now_t = (prev.get("trainer") or {}).get("employee_id"), (trainer or {}).get("employee_id")
@@ -353,6 +358,9 @@ async def save_plan(ticket_id: str, body: PlanIn, request: Request):
     now, name = datetime.now(timezone.utc), tr["planner_name"]
     entry = {"date": d.isoformat(), "start": start, "end": end, "place": place, "trainer": trainer, "note": plan, "staff": staff, "by": me, "by_name": name, "at": now.isoformat()}
     sets = {"training.plan": entry, "training.staff_ids": ids, "updated_at": now}
+    if tr.get("own"):   # pt.628 — started by the planner himself: due three days after the (new) training day
+        from routes.ticket_training_own import own_due
+        sets["sla_resolution_due"] = own_due(d)
     idx = next((i for i, x in enumerate(t.get("looped_in") or []) if x.get("employee_id") == me), None)
     if idx is not None:   # escalated as 'keep': his plan is his answer in the looped-in list
         sets.update({f"looped_in.{idx}.done_at": (t["looped_in"][idx].get("done_at") or now.isoformat()), f"looped_in.{idx}.done_note": f"Training on {_when(entry)}: {plan[:200]}"})
@@ -416,7 +424,8 @@ async def save_attendance(ticket_id: str, body: AttendanceIn, request: Request):
     note = f"Training held on {_day(pl['date'])} — {count}: {_names(came)}." + (f" Did not attend: {_names(absent)}." if absent else "")
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "training_attendance", "new_value": len(came), "performed_by": me,
                                          "performed_by_name": tr["planner_name"], "details": note[:1500], "created_at": now})
-    res = await finish_ticket({**t, "training": {**tr, "attendance": att}}, me, note[:1500], "training", None)
+    # pt.628 — a training the planner started himself has nobody to confirm it: the attendance closes it
+    res = await finish_ticket({**t, "training": {**tr, "attendance": att}}, me, note[:1500], "training", None, confirm=False if tr.get("own") else None)
     first = tr["planner_name"].split(" ")[0].title()
     rows = await _tell(t, tr, {me, str(t.get("created_by") or "")}, f"🎓 Training done · {ticket_id}", "",
                        f"{first} marked the attendance for {t.get('created_by_name') or 'the requester'}'s training ({t.get('title')}): {count}. The ticket is finished and waits for the requester to confirm.",
@@ -479,7 +488,7 @@ async def tick() -> None:
 # ── the calendar (planner, HR, admins) ────────────────────────────────
 @router.get("/training/access")
 async def access(request: Request):
-    return {"calendar": await can_calendar(_actor(request))}
+    return {"calendar": await can_calendar(_actor(request))}   # the Training module itself: routes/ticket_training_own.py → /training/home
 
 
 @router.get("/training/people")

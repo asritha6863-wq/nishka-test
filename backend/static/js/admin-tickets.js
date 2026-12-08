@@ -1207,24 +1207,26 @@ async function tkOpen(id, note) {
 
 function _tkToldHtml(told, sec) {
   if (!told || !(told.people || []).length) return '';
+  const handler = told.kind === 'handler', pre = handler ? 'tk-desk-handler' : 'tk-desk-told';   // pt.628 — the same block for the handler of an open ticket
   const fmtDate = iso => { try { return new Date(iso).toLocaleString('en-GB', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai'}).replace(', ', ' '); } catch (e) { return ''; } };   // dd/mm/yyyy hh:mm, UAE
   const col = r => r && r.ok ? '#047857' : r && r.ok === false ? '#B91C1C' : '#6B7280';
   const chip = (label, r, tid) => r ? '<span data-testid="' + tid + '" style="display:inline-block;border:1px solid ' + col(r) + '55;border-radius:999px;padding:2px 9px;margin:0 6px 4px 0;font-size:11.5px;font-weight:700;color:' + col(r) + '"><span style="font-weight:500;color:#4B5563">' + label + ': </span>' + _ebEsc(r.text) + '</span>' : '';
   const body = told.people.map(p => {
     const id = _ebEsc(p.employee_id);
     let x = (told.people.length > 1 ? '<div style="font-size:13px;font-weight:800;margin-top:6px">' + _ebEsc(p.name) + '</div>' : '')
-      + '<div data-testid="tk-desk-told-headline-' + id + '" style="font-size:13.5px;font-weight:700;color:' + (p.ok ? '#065F46' : '#B91C1C') + '">' + (p.ok ? '✓ ' : '⚠ ') + _ebEsc(p.headline) + '</div>';
-    x += (p.rows || []).map((r, i) => '<div data-testid="tk-desk-told-row-' + id + '-' + i + '" style="border-top:1px solid #F3F4F6;margin-top:6px;padding-top:6px"><div style="font-size:12px;font-weight:700;color:#374151">' + fmtDate(r.at) + ' <span style="font-weight:500;color:#6B7280">· ' + _ebEsc(r.what) + '</span></div><div style="margin-top:4px">'
-      + chip('WhatsApp', r.whatsapp, 'tk-desk-told-wa-' + id + '-' + i) + chip('E-mail', r.email, 'tk-desk-told-mail-' + id + '-' + i) + chip('App bell', r.bell, 'tk-desk-told-bell-' + id + '-' + i) + '</div></div>').join('');
+      + '<div data-testid="' + pre + '-headline-' + id + '" style="font-size:13.5px;font-weight:700;color:' + (p.ok ? '#065F46' : '#B91C1C') + '">' + (p.ok ? '✓ ' : '⚠ ') + _ebEsc(p.headline) + '</div>';
+    x += (p.rows || []).map((r, i) => '<div data-testid="' + pre + '-row-' + id + '-' + i + '" style="border-top:1px solid #F3F4F6;margin-top:6px;padding-top:6px"><div style="font-size:12px;font-weight:700;color:#374151">' + fmtDate(r.at) + ' <span style="font-weight:500;color:#6B7280">· ' + _ebEsc(r.what) + '</span></div><div style="margin-top:4px">'
+      + chip('WhatsApp', r.whatsapp, pre + '-wa-' + id + '-' + i) + chip('E-mail', r.email, pre + '-mail-' + id + '-' + i) + chip('App bell', r.bell, pre + '-bell-' + id + '-' + i) + '</div></div>').join('');
     const notes = [];
     if (p.bell) notes.push('App bell: ' + p.bell.count + ' note' + (p.bell.count === 1 ? '' : 's') + ' · latest ' + fmtDate(p.bell.last_at) + ' · ' + (p.bell.opened ? 'opened' : 'not opened yet'));
     if ((p.mornings || []).length) notes.push('Also on their 10:00 morning WhatsApp list: ' + p.mornings.map(m => _ebEsc(m.day) + ' ' + (m.ok ? '✓' : m.ok === false ? '✗' : '–')).join(' · '));
+    (p.notes || []).forEach(n => notes.push(_ebEsc(n)));
     if (p.requester) notes.push('The person who raised it was told on ' + fmtDate(p.requester.at) + ' that they could not be reached — app bell' + (p.requester.whatsapp ? ' · WhatsApp: ' + _ebEsc(p.requester.whatsapp.text) : ''));
     if (p.reminders) notes.push(p.reminders.on ? 'E-mail reminder every 48 hours (09:00–18:00, Mon–Sat)' + (p.reminders.sent ? ' · ' + p.reminders.sent + ' sent' : '') + (p.reminders.next_after ? ' · next after ' + fmtDate(p.reminders.next_after) : '')
       : 'No automatic e-mail reminder yet — the approval e-mail has not gone to them. “Send reminder” sends it.');
-    return x + '<div data-testid="tk-desk-told-notes-' + id + '" style="font-size:11.5px;color:#6B7280;margin-top:6px;line-height:1.5">' + notes.join('<br>') + '</div>';
+    return x + '<div data-testid="' + pre + '-notes-' + id + '" style="font-size:11.5px;color:#6B7280;margin-top:6px;line-height:1.5">' + notes.join('<br>') + '</div>';
   }).join('');
-  return sec(told.people.length === 1 ? 'What ' + _ebEsc(told.people[0].name) + ' was sent' : 'What the approvers were sent', body, 'tk-desk-told');
+  return sec(handler ? 'Handler alerts · what ' + _ebEsc(told.people[0].name) + ' was sent' : told.people.length === 1 ? 'What ' + _ebEsc(told.people[0].name) + ' was sent' : 'What the approvers were sent', body, pre);
 }
 
 function _tkDeskHtml(t, act, s, note) {
@@ -1241,6 +1243,7 @@ function _tkDeskHtml(t, act, s, note) {
       : '<b style="color:#374151">Nothing is waiting — this ticket is ' + _ebEsc(String(t.status || '').replace(/_/g, ' ')) + '.</b>')
     + (s.last_reminder ? '<div style="font-size:11.5px;color:#6B7280;margin-top:6px" data-testid="tk-desk-last-reminder">Last reminder ' + fmtDate(s.last_reminder.at) + ' by ' + _ebEsc(s.last_reminder.by_name) + ' → ' + _ebEsc(s.last_reminder.to) + '</div>' : '') + '</div>';
   h += _tkToldHtml(t.approver_told, sec);   // pt.625 — what the approver was sent, and did it go
+  h += _tkToldHtml(t.handler_told, sec);    // pt.628 — open with a handler: what the handler was sent, and are the reminders running
   if (s.can_act) {
     const btn = (k, label, bg) => {
       const x = a[k] || {};
@@ -1254,7 +1257,7 @@ function _tkDeskHtml(t, act, s, note) {
     body += btn('escalate', '⚠ Escalate now' + ((a.escalate || {}).to ? ' → Level ' + a.escalate.level + ' · ' + _ebEsc(a.escalate.to) : ''), '#B91C1C');
     body += btn('approve', '✔ Approve on behalf of ' + _ebEsc(t.pending_approval_by_name || t.pending_approval_by || 'the approver'), '#047857');
     if ((a.reassign || {}).ok) {
-      body += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="tk-desk-to" data-testid="tk-desk-to" style="padding:7px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;min-width:240px"><option value="">Reassign to…</option>'
+      body += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="tk-desk-to" data-testid="tk-desk-to" style="padding:7px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;min-width:240px"><option value="">Reassign to another ' + _ebEsc(s.dept ? s.dept + ' ' : '') + 'person…</option>'
         + (s.it_people || []).filter(p => p.employee_id !== t.assigned_to).map(p => '<option value="' + _ebEsc(p.employee_id) + '">' + _ebEsc(p.name) + ' (' + _ebEsc(p.employee_id) + ')' + (p.designation ? ' · ' + _ebEsc(p.designation) : '') + '</option>').join('')
         + '</select><button class="btn" data-testid="tk-desk-reassign" onclick="tkDeskAct(' + _catArg(id) + ',\'reassign\')" style="background:#1D4ED8;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px">Reassign</button></div>';
     } else body += '<div style="font-size:11.5px;color:#9CA3AF" data-testid="tk-desk-reassign-why">Reassign: ' + _ebEsc((a.reassign || {}).why || '') + '</div>';

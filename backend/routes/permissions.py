@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Request, Query
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
@@ -13,7 +13,15 @@ from helpers.permissions import DEFAULT_MODULE_PERMISSIONS, DEFAULT_RBAC_PERMISS
 from helpers.walkin_access import walkin_disabled_for_user
 from helpers.privacy import can_compare_branches, can_view_full_profile, can_view_security_today, has_full_security_log
 
-router = APIRouter(prefix="/api", tags=["Permissions"])
+async def _fresh_module_gate(request: Request):
+    """pt.628 — a tick saved here applies at once: the 30-second module answers (helpers/module_gate) are dropped after every change."""
+    yield
+    if request.method != "GET":
+        from helpers.module_gate import clear
+        clear()
+
+
+router = APIRouter(prefix="/api", tags=["Permissions"], dependencies=[Depends(_fresh_module_gate)])
 
 
 def _require_admin(request) -> dict:

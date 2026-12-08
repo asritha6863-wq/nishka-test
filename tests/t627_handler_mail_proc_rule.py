@@ -56,7 +56,7 @@ def act(tid, by, action, hours_ago, **kw):
 
 
 def strip(log):
-    return [{k: v for k, v in e.items() if k != "at"} for e in log or []]
+    return [{k: v for k, v in e.items() if k not in ("at", "whatsapp")} for e in log or []]   # pt.628 — the first entry also keeps how the WhatsApp went
 
 
 # ───────────────────────── 1 · who has 'Send to Procurement' — and on which tickets ─────────────────────────

@@ -64,6 +64,11 @@ const PLATFORM_MODULES = [
     description: 'Support tickets & requests',
     color: '#9C27B0', route: '/modules/tickets-hub', roles: ['all'], priority: 4
   },
+  {
+    key: 'training', icon: 'school-outline', title: 'Training',
+    description: 'Your trainings, the calendar & attendance',
+    color: '#B45309', route: '/training', roles: ['all'], priority: 4.2
+  },
   { 
     key: 'sales-turnover', icon: 'trending-up-outline', title: 'Sales & Turnover', 
     description: 'Store sales, ranking & performance',
@@ -238,6 +243,11 @@ const PLATFORM_MODULES = [
     description: 'Capped bills to review before payout',
     color: '#DC2626', route: '/director/profit-warnings',
     roles: ['director', 'zonal_director', 'cluster_director', 'coo', 'chairman', 'md', 'hr', 'superadmin'], priority: 6.81
+  },
+  {
+    key: 'leadership-reports', icon: 'podium-outline', title: 'Leadership Reports',
+    description: 'GP alerts, gold sales analysis & discount leaderboard',
+    color: '#7C2D12', route: '/leadership', roles: ['superadmin'], priority: 6.82
   },
   { 
     key: 'workflow-hub', icon: 'git-network-outline', title: 'Workflows', 
@@ -496,7 +506,7 @@ export default function Home() {
                 <Text style={styles.roleText}>{user?.role?.toUpperCase() || 'EMPLOYEE'}</Text>
               </View>
             </View>
-            <ChatButton />
+            {hasModule('chat') && <ChatButton />}
             <TouchableOpacity style={styles.notifBtn} onPress={() => router.push('/notifications')} data-testid="notification-btn">
               <Ionicons name="notifications-outline" size={24} color={Colors.primaryDark} />
               {globalUnreadCount > 0 && (
@@ -614,7 +624,7 @@ export default function Home() {
         )}
 
         {/* pt.325 — Escalation board: emergency + escalated helpdesk tickets. IT team / routing contacts / leadership; hides itself on 403. pt.398: needs the Helpdesk module */}
-        {deferReady && ownerCards && hasModule('tickets') && (
+        {deferReady && ownerCards && hasModule('tickets') && hasModule('escalation_board') && (
           <View style={{ paddingHorizontal: 20, marginTop: 12 }}>
             <EscalationBoardCard />
           </View>

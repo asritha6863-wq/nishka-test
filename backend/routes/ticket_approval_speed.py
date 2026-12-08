@@ -43,6 +43,36 @@ async def scope_for(actor: dict) -> Optional[dict]:
     return {"all": False, "as": "manager", "stores": sorted(managed)} if managed else None
 
 
+async def board_scope(actor: dict, key: str) -> Optional[dict]:
+    """pt.628 — the Permission Center line decides who opens the board; their own stores decide what it shows. A person ticked
+    without stores of their own sees their own store (head office: every store)."""
+    from helpers.module_gate import module_on
+    eid = str(actor.get("employee_id") or "")
+    if not await module_on(eid, key):
+        return None
+    sc = await scope_for(actor)
+    if sc:
+        return sc
+    if key == "mistakes_report":
+        team = [u["employee_id"] async for u in db.users.find({"manager_id": eid, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})]
+        if team:
+            return {"all": False, "as": "team", "stores": [], "team": team}
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "branch_id": 1}) or {}
+    store = normalize_branch(u.get("branch_id") or "")
+    return {"all": False, "as": "manager", "stores": [store]} if store and store != "HO" else {"all": True, "as": "admin", "stores": []}
+
+
+@router.get("/boards-access")
+async def boards_access(request: Request):
+    """Which helpdesk boards the signed-in person may open (drives the entries in the app's Helpdesk)."""
+    from helpers.module_gate import module_on
+    from helpers.session_auth import current_actor
+    eid = str((current_actor(request) or {}).get("employee_id") or "")
+    if not eid:
+        raise HTTPException(status_code=401, detail="Please sign in to continue")
+    return {k: await module_on(eid, k) for k in ("escalation_board", "mistakes_report", "approval_speed")}
+
+
 def _step_waits(t: dict, now: datetime) -> dict:
     """Hours each step waited (still waiting → until now)."""
     created = _utc(t.get("created_at")) or now
@@ -71,9 +101,9 @@ async def approval_speed(request: Request, days: int = Query(30)):
         raise HTTPException(status_code=401, detail="Please sign in to continue")
     if days not in (7, 30, 90):
         raise HTTPException(status_code=400, detail="Period must be 7, 30 or 90 days")
-    sc = await scope_for(actor)
+    sc = await board_scope(actor, "approval_speed")
     if not sc:
-        raise HTTPException(status_code=403, detail="Approval speed is for store managers, directors and admins")
+        raise HTTPException(status_code=403, detail="Approval speed is for store managers, directors and admins — the admin can tick it for others in the Permission Center")
     now = datetime.now(timezone.utc)
     since = now - timedelta(days=days)
     q = {"store_flow.steps.0": {"$exists": True}, "store_flow.kind": {"$ne": "kyc"}, "created_at": {"$gte": since}}

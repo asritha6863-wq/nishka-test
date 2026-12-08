@@ -17,6 +17,28 @@ def _keep_or_view(base: Dict[str, List[str]], key: str) -> List[str]:
     return list(cur) if cur else ["view"]
 
 
+async def _escalation_board(user: dict) -> bool:
+    from routes.ticket_escalation import board_access
+    return await board_access(user)
+
+
+async def _approval_speed(user: dict) -> bool:
+    from routes.ticket_approval_speed import scope_for
+    return bool(await scope_for(user))
+
+
+async def _mistakes_report(user: dict) -> bool:
+    from database import db
+    if await _approval_speed(user):
+        return True
+    return bool(await db.users.find_one({"manager_id": str(user.get("employee_id") or ""), "is_active": {"$ne": False}}, {"_id": 1}))
+
+
+# pt.628 — the helpdesk boards: who had each one before it became a Permission Center line. These rules only ADD — a tick
+# on a role or a person gives the board to others, an untick on the person takes it away.
+BOARD_RULES = {"escalation_board": _escalation_board, "mistakes_report": _mistakes_report, "approval_speed": _approval_speed}
+
+
 async def data_driven_rbac(user: dict, base: Dict[str, List[str]]) -> Dict[str, List[str]]:
     """Returns {rbac_key: actions} to overlay on `base` (role defaults + saved role matrix) for this user."""
     out: Dict[str, List[str]] = {}
@@ -51,6 +73,12 @@ async def data_driven_rbac(user: dict, base: Dict[str, List[str]]) -> Dict[str, 
         out["duty_roster"] = (list(base.get("duty_roster") or []) or ["view", "add", "update", "approve"]) if (dr["can_plan"] or dr["approver_stores"] or dr["view_all"]) else []
     except Exception:  # noqa: BLE001
         pass
+    for key, rule in BOARD_RULES.items():
+        try:
+            if await rule(user):
+                out[key] = _keep_or_view(base, key)
+        except Exception:  # noqa: BLE001
+            pass
     return out
 
 

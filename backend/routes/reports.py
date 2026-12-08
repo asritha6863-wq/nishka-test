@@ -3444,7 +3444,14 @@ async def analyze_gold_sales(file: UploadFile = File(...), persist: bool = True)
     }
 
 
-@router.get("/gold-sales/net")
+# pt.628 — Permission Center line 'Leadership Reports': gold sales analysis and the discount leaderboard (only the phone app's
+# Leadership screens read these; Super Admin / 007 until a role or a person is ticked)
+from fastapi import Depends
+from helpers.module_gate import gate as _module_gate
+_leadership_gate = _module_gate("leadership_reports", "Leadership Reports")
+
+
+@router.get("/gold-sales/net", dependencies=[Depends(_leadership_gate)])
 async def get_gold_sales_net(year: Optional[int] = None, branch: Optional[str] = None):
     """Stored Net Sale (Gold) rows by branch × year."""
     q: dict = {}
@@ -3456,7 +3463,7 @@ async def get_gold_sales_net(year: Optional[int] = None, branch: Optional[str] =
     return {"count": len(out), "rows": out}
 
 
-@router.get("/gold-sales/gp")
+@router.get("/gold-sales/gp", dependencies=[Depends(_leadership_gate)])
 async def get_gold_sales_gp(
     year: Optional[int] = None, branch: Optional[str] = None, purity: Optional[str] = None
 ):
@@ -3475,7 +3482,7 @@ async def get_gold_sales_gp(
 # SALESPERSON DISCOUNT LEADERBOARD — surfaces top discounters from gold sales
 # ==============================================================================
 
-@router.get("/reports/salesperson-discounts")
+@router.get("/reports/salesperson-discounts", dependencies=[Depends(_leadership_gate)])
 async def get_salesperson_discount_leaderboard(
     year: Optional[int] = None,
     month: Optional[int] = None,
@@ -3588,7 +3595,7 @@ async def get_salesperson_discount_leaderboard(
     }
 
 
-@router.get("/reports/salesperson-discounts/{salesperson}/trend")
+@router.get("/reports/salesperson-discounts/{salesperson}/trend", dependencies=[Depends(_leadership_gate)])
 async def get_salesperson_discount_trend(
     salesperson: str,
     year: Optional[int] = None,
@@ -3851,7 +3858,7 @@ async def list_gp_alerts(
     from helpers.session_auth import current_actor as _cur
     from helpers.permissions import verify_permission as _rbac_ok
     _eid = str(((_cur(request) or {}).get("employee_id")) or employee_id or "")
-    if _eid and not await _rbac_ok(_eid, "profit_warnings", "view"):
+    if _eid and not await _rbac_ok(_eid, "profit_warnings", "view") and not await _rbac_ok(_eid, "leadership_reports", "view"):   # pt.628 — or the Leadership Reports line
         raise HTTPException(status_code=403, detail="Profit Warnings is not enabled for you (Permission Center)")
 
     # Real Nishka branches — anything else is considered stale / test data and hidden.

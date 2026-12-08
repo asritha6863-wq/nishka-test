@@ -317,7 +317,7 @@ async def _follow_up(t: dict, tr: dict, staff: list, by: dict, now: datetime) ->
            "parent_ticket_id": src,
            "training": {"planner_id": p["employee_id"], "planner_name": p["name"], "planner_department": p.get("department"), "mode": "hand_over", "note": note, "escalated_by": me,
                         "escalated_by_name": by["name"], "escalated_at": now.isoformat(), "loop": loop, "loop_ids": [x["employee_id"] for x in loop] + [p["employee_id"]], "plan": None, "history": [],
-                        "follow_up_of": src, "rebook_staff": staff}}
+                        "follow_up_of": src, "rebook_staff": staff, **({"own": True} if tr.get("own") else {})}}   # pt.628 — a follow-up of the planner's own training is his own too
     await db.tickets.insert_one(doc)
     doc.pop("_id", None)
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": number, "action": "created", "performed_by": me, "performed_by_name": by["name"],

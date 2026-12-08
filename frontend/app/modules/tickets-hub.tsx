@@ -88,6 +88,9 @@ export default function TicketsHubPage() {
   const [categories, setCategories] = useState<any>({});
   const [tabCounts, setTabCounts] = useState<Record<string, number>>({});
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
+  // pt.628 — which helpdesk boards the Permission Center gives this person (escalation board · approval speed)
+  const [boards, setBoards] = useState<{ escalation_board?: boolean; approval_speed?: boolean }>({});
+  useEffect(() => { api.get('/helpdesk/boards-access').then((r) => setBoards(r.data || {})).catch(() => setBoards({})); }, []);
   
   const [activePriorityFilter, setActivePriorityFilter] = useState<string | null>(null);
   const [buckets, setBuckets] = useState<Record<string, Bucket>>({});  // pt.536 — per tab; default: what has to be worked on
@@ -331,8 +334,19 @@ export default function TicketsHubPage() {
     
     return (
       <View style={styles.dashboardContent}>
-        {/* pt.508 — Approval speed (store managers, directors, admins) */}
-        {user && (['manager', 'director', 'cluster_director', 'zonal_director', 'coo', 'md', 'chairman', 'superadmin'].includes(String(user.role || '').toLowerCase()) || (user as any).is_admin || user.employee_id === '007') && (
+        {/* pt.628 — Escalation board (IT, directors and management, or ticked in the Permission Center) */}
+        {!!boards.escalation_board && (
+          <TouchableOpacity style={styles.speedEntry} onPress={() => router.push('/tickets/escalation-board' as any)} testID="escalation-board-entry">
+            <Ionicons name="arrow-up-circle-outline" size={22} color="#B91C1C" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.speedTitle}>Escalation board</Text>
+              <Text style={styles.speedSub}>Emergency and escalated tickets — who was informed, and what is still silent</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        )}
+        {/* pt.508 — Approval speed (store managers, directors, admins; pt.628 — or ticked in the Permission Center) */}
+        {!!boards.approval_speed && (
           <TouchableOpacity style={styles.speedEntry} onPress={() => router.push('/tickets/approval-speed')} testID="approval-speed-entry">
             <Ionicons name="speedometer-outline" size={22} color={Colors.primary} />
             <View style={{ flex: 1 }}>

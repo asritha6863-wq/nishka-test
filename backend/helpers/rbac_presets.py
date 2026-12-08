@@ -21,6 +21,8 @@ PRESETS: List[Dict] = [
         "label": "Store head",
         "description": "Store sales views, their store's Scheme & CRM customers (view/export only), follow-up desk, walk-ins, attendance, SOPs, helpdesk, forms, tasks, incentives, stock turn.",
         "permissions": {
+            "chat": ["view"],
+            "training": ["view"],
             "sales_dashboard": VIEW_EXPORT,
             "sales_turnover": VIEW_EXPORT,
             "branch_performance": VIEW_EXPORT,
@@ -48,6 +50,8 @@ PRESETS: List[Dict] = [
         "label": "Uploader",
         "description": "Customer-data uploader (CRM & Scheme files): full CRM + Scheme Customers, follow-up desk, walk-ins, stock turn, SOPs, helpdesk, forms, tasks, attendance.",
         "permissions": {
+            "chat": ["view"],
+            "training": ["view"],
             "crm": ["view", "add", "update", "export", "view_all"],
             "scheme_customers": ["view", "export", "view_all"],
             "scheme_followup": ["view"],

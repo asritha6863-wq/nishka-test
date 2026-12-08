@@ -46,6 +46,8 @@ BASE_MODULES: List[Dict] = [
     {"key": "my_team", "rbac": "my_team", "label": "My Team", "actions": ["view", "export"], "icon": "people-group", "route": "/director/my-team", "category": "Sales", "mobile_key": "my-team", "default_roles": MGMT},
     {"key": "target_audit", "rbac": "target_audit", "label": "Target Audit Log", "actions": ["view", "export"], "icon": "receipt", "route": "/director/target-audit", "category": "Sales", "mobile_key": "target-audit", "default_roles": MGMT},
     {"key": "profit_warnings", "rbac": "profit_warnings", "label": "Profit Warnings", "actions": ["view", "export"], "icon": "triangle-exclamation", "route": "/director/profit-warnings", "category": "Incentives", "mobile_key": "profit-warnings", "default_roles": MGMT},
+    # pt.628 — GP alerts centre, gold sales analysis, discount leaderboard: Super Admin / 007 until a role or a person is ticked
+    {"key": "leadership_reports", "rbac": "leadership_reports", "label": "Leadership Reports", "actions": ["view"], "icon": "chart-pie", "route": "/leadership", "category": "Sales", "mobile_key": "leadership-reports", "default_roles": []},
     {"key": "forms", "rbac": "forms", "label": "Forms & Approvals", "actions": DEFAULT_ACTIONS, "icon": "file-alt", "route": "/(tabs)/assessments", "category": "Assessment & Forms", "mobile_key": "forms"},
     {"key": "form_assignments", "rbac": "form_assignments", "label": "Form Assignments", "actions": DEFAULT_ACTIONS, "icon": "file-signature", "route": "/forms-management", "category": "Assessment & Forms"},
     {"key": "responses", "rbac": "responses", "label": "Responses", "actions": DEFAULT_ACTIONS, "icon": "reply-all", "route": "/forms-management/responses", "category": "Assessment & Forms"},
@@ -64,6 +66,13 @@ BASE_MODULES: List[Dict] = [
     {"key": "unassigned_staff", "rbac": "unassigned_staff", "label": "Unassigned Staff", "actions": ["view", "update"], "icon": "user-plus", "route": "/director/unassigned-staff", "category": "HR Management", "mobile_key": "unassigned-staff", "default_roles": MGMT},
     {"key": "sop", "rbac": "sop", "label": "SOP", "actions": DEFAULT_ACTIONS, "icon": "clipboard-list", "route": "/(tabs)/sops", "category": "Support", "mobile_key": "sop"},
     {"key": "tickets", "rbac": "helpdesk", "label": "Helpdesk", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "headset", "route": "/tickets", "category": "Support", "mobile_key": "tickets"},
+    # pt.628 — screens that had no Permission Center line. Team Chat and Training (own trainings) are on for every role; the
+    # three helpdesk boards keep their built-in audience (helpers/rbac_rules.BOARD_RULES) and a tick adds a role or a person.
+    {"key": "chat", "rbac": "chat", "label": "Team Chat", "actions": ["view"], "icon": "comments", "route": "/chat", "category": "Support", "mobile_key": "chat", "default_roles": ["all"]},
+    {"key": "training", "rbac": "training", "label": "Training", "actions": ["view"], "icon": "chalkboard-teacher", "route": "/training", "category": "Support", "mobile_key": "training", "default_roles": ["all"]},
+    {"key": "escalation_board", "rbac": "escalation_board", "label": "Helpdesk — Escalation Board", "actions": ["view"], "icon": "level-up-alt", "route": "/tickets/escalation-board", "category": "Support"},
+    {"key": "mistakes_report", "rbac": "mistakes_report", "label": "Helpdesk — Mistakes Report", "actions": ["view"], "icon": "exclamation-circle", "route": "/tickets/mistakes", "category": "Support"},
+    {"key": "approval_speed", "rbac": "approval_speed", "label": "Helpdesk — Approval Speed", "actions": ["view"], "icon": "tachometer-alt", "route": "/tickets/approval-speed", "category": "Support"},
     {"key": "incentives", "rbac": "incentives", "label": "My Incentives", "actions": DEFAULT_ACTIONS, "icon": "coins", "route": "/(tabs)/incentives", "category": "Incentives", "mobile_key": "incentives"},
     {"key": "scheme_payouts", "rbac": "scheme_payouts", "label": "Scheme Payouts", "actions": ["view", "update", "approve", "export"], "icon": "money-bill-wave", "route": "/scheme/payouts", "category": "Incentives", "mobile_key": "scheme-payouts", "default_roles": MGMT + ["manager"]},
     {"key": "tasks", "rbac": "task_management", "label": "Task Management", "actions": DEFAULT_ACTIONS + ["view_all"], "icon": "tasks", "route": "/tasks", "category": "Operations", "mobile_key": "task-management"},

@@ -1491,6 +1491,12 @@ async def get_ticket(ticket_id: str, request: Request):
     except Exception as _ae:  # noqa: BLE001
         logging.getLogger(__name__).warning("[tickets] approver alerts failed for %s: %s", ticket_id, _ae)
         ticket["approver_told"] = None
+    try:   # pt.628 — open with a handler: what the handler was sent, and did it go
+        from routes.ticket_handler_mail import told as _handler_told
+        ticket["handler_told"] = await _handler_told(ticket)
+    except Exception as _he:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[tickets] handler alerts failed for %s: %s", ticket_id, _he)
+        ticket["handler_told"] = None
     from routes.ticket_timeline import build_timeline  # pt.341 — "Where is my request?"
     try:
         ticket["timeline"] = await build_timeline(ticket)
@@ -2157,7 +2163,7 @@ async def resolve_ticket(ticket_id: str, resolved_by: str = "", resolution_notes
     return await finish_ticket(ticket, resolved_by, resolution_notes, root_cause, photos)
 
 
-async def finish_ticket(ticket: dict, resolved_by: str, resolution_notes: str, root_cause: str, photos: Optional[dict]) -> dict:
+async def finish_ticket(ticket: dict, resolved_by: str, resolution_notes: str, root_cause: str, photos: Optional[dict], confirm: Optional[bool] = None) -> dict:
     """The finishing itself — status, activity, the requester's confirm alerts. Also for closers that carry their own proof instead of
     BEFORE / AFTER screenshots (pt.613 — a training's attendance record)."""
     ticket_id = ticket["ticket_id"]
@@ -2169,6 +2175,8 @@ async def finish_ticket(ticket: dict, resolved_by: str, resolution_notes: str, r
     require_confirmation = True
     if sla_settings and sla_settings.get("config"):
         require_confirmation = sla_settings["config"].get("require_store_confirmation", True)
+    if confirm is not None:
+        require_confirmation = confirm
     
     # Set status based on whether store confirmation is required
     new_status = "pending_confirmation" if require_confirmation else "resolved"

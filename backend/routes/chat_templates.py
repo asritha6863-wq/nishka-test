@@ -4,13 +4,15 @@ can use, add, change or remove) · one company list kept by HR / admins and usab
 Removing only hides a wording — nothing is erased."""
 import uuid
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from helpers.module_gate import gate
 from pydantic import BaseModel, Field
 
 from database import db
 from routes.team_chat import _iso, _me, can_post, hr_admin, room_access
 
-router = APIRouter(prefix="/api/chat", tags=["chat"])
+router = APIRouter(prefix="/api/chat", tags=["chat"], dependencies=[Depends(gate("chat", "Team Chat"))])   # pt.628 — Permission Center line 'Team Chat'
 TPL, MAX_EACH = "chat_templates", 30
 SCOPES = ("mine", "channel", "company")
 _LIVE = {"deleted": {"$ne": True}}

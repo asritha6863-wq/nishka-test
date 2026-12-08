@@ -8,7 +8,7 @@ import { notify } from '../assets/shared';
 
 type Person = { employee_id: string; name: string; designation?: string };
 type Act = { ok: boolean; why?: string; to?: string; level?: number };
-type State = { can_act: boolean; waiting: { name: string; label: string; since_ddmm: string; hours: number | null } | null; actions: Record<string, Act>; it_people: Person[] };
+type State = { can_act: boolean; waiting: { name: string; label: string; since_ddmm: string; hours: number | null } | null; actions: Record<string, Act>; it_people: Person[]; dept?: string };
 
 const ask = (msg: string) => new Promise<boolean>((ok) => {
   if (Platform.OS === 'web') return ok(window.confirm(msg));
@@ -59,11 +59,11 @@ export function DeskActions({ ticketId, assignedTo, reloadKey, onDone }: { ticke
       <TextInput style={st.note} value={note} onChangeText={setNote} placeholder="Optional note — goes with the reminder / escalation" placeholderTextColor={Colors.textDisabled} testID="desk-note" />
       {btn({ k: 'remind', icon: 'alarm-outline', color: '#B45309', label: (w.name || '').includes(', ') ? 'Send reminder to everyone still waiting' : `Send reminder to ${(w.name || '').split(' ')[0]}`, onPress: () => run('remind', `Send a reminder to ${w.name} now?`) })}
       {btn({ k: 'escalate', icon: 'arrow-up-circle-outline', color: '#B91C1C', label: a.escalate?.to ? `Escalate now → L${a.escalate.level} · ${String(a.escalate.to).split(' ')[0]}` : 'Escalate now', onPress: () => run('escalate', 'Escalate this ticket to the next level now?') })}
-      {btn({ k: 'reassign', icon: 'swap-horizontal-outline', color: '#1D4ED8', label: 'Reassign to another IT person', onPress: () => setPick(true) })}
+      {btn({ k: 'reassign', icon: 'swap-horizontal-outline', color: '#1D4ED8', label: s.dept ? `Reassign to another ${s.dept} person` : 'Reassign to another person', onPress: () => setPick(true) })}
       <Modal visible={pick} transparent animationType="fade" onRequestClose={() => setPick(false)}>
         <View style={st.overlay}>
           <View style={st.sheet} testID="desk-reassign-sheet">
-            <Text style={st.sheetTitle}>Reassign to…</Text>
+            <Text style={st.sheetTitle} testID="desk-reassign-title">{s.dept ? `Reassign within ${s.dept}` : 'Reassign to…'}</Text>
             <ScrollView style={{ maxHeight: 360 }}>
               {(s.it_people || []).filter((p) => p.employee_id !== assignedTo).map((p) => (
                 <TouchableOpacity key={p.employee_id} style={st.person} testID={`desk-reassign-${p.employee_id}`}

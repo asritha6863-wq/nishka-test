@@ -170,7 +170,7 @@ async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str 
     try:   # pt.627 — the same alert by e-mail; then a reminder e-mail every 24 hours until they do something on the ticket
         from routes.ticket_approver_alerts import say
         from routes.ticket_handler_mail import send_first
-        rows[0]["email"] = await send_first(ticket, str(assignee_id))
+        rows[0]["email"] = await send_first(ticket, str(assignee_id), rows[0].get("whatsapp"))
         mail = f" · E-mail: {say(rows[0]['email'])['text']}"
     except Exception as e:  # noqa: BLE001
         mail = ""
@@ -184,6 +184,21 @@ async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str 
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "assignee_notified", "performed_by": "system", "performed_by_name": "Nishka One",
                                          "details": f"{rows[0]['name'] or assignee_id} notified (WhatsApp {rows[0]['whatsapp'] or 'off'} + in-app){mail}", "created_at": _now()})
     return rows
+
+
+async def escalation_mail(ticket: dict, eid: str, level: int, reason: str) -> str:
+    """pt.628 — Level 2 / Level 3 get the escalation by e-mail too; how it went is kept with the hop and shown in the activity."""
+    try:
+        from routes.ticket_handler_mail import send_escalation
+        return await send_escalation(ticket, str(eid), level, reason)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ticket-notify] escalation e-mail for %s failed: %s", ticket.get("ticket_id"), e)
+        return f"failed: {e}"
+
+
+def mail_said(row: dict) -> str:
+    from routes.ticket_approver_alerts import say
+    return f" E-mail: {say(row.get('email'))['text']}." if row.get("email") else ""
 
 
 async def tracker(ticket: dict, title: str, lead: str, kind: str, whatsapp: bool) -> list:
@@ -264,7 +279,7 @@ async def run_ticket_escalations(force: bool = False, dry_run: bool = False, req
     results, escalated = [], 0
     async for t in db.tickets.find({"status": {"$in": OPEN_FOR_ESCALATION}}, {"_id": 0, "attachments": 0, "setup_checklist": 0}):
         routing = routings.get(t.get("category"))
-        if not routing or t.get("store_flow") is not None:  # pt.506 — store chain tickets escalate via ticket_store_flow
+        if not routing or t.get("store_flow") is not None or (t.get("training") or {}).get("own"):  # pt.506 — store chain tickets escalate via ticket_store_flow · pt.628 — a training the planner started himself is no request to chase
             continue
         lvl2, lvl3 = routing.get("level_2") or {}, routing.get("level_3") or {}
         em = bool(t.get("emergency"))
@@ -287,13 +302,14 @@ async def run_ticket_escalations(force: bool = False, dry_run: bool = False, req
         lead = f"{t.get('title')}. Assigned to {t.get('assigned_to_name') or 'nobody'} since {_ddmm(clock_start(t))}; {reason.lower()}."
         wa = f"⚠️ Ticket escalated to you (Level {target}) · {_summary(t)} | {lead} | Open: {ticket_link(t['ticket_id'])}"
         rows = [await _ping(person["employee_id"], f"⚠️ Escalated to you · {t['ticket_id']}", lead, wa, "ticket_escalated", t["ticket_id"])]
+        rows[0]["email"] = await escalation_mail(t, person["employee_id"], target, reason)   # pt.628
         for cid in cc_ids:
             rows.append(await _ping(cid, f"Ticket escalated · {t['ticket_id']}", f"Escalated to Level {target} ({person.get('employee_name')}): {reason}", "", "ticket_escalated_cc", t["ticket_id"], whatsapp=False))
         hop = {"level": target, "employee_id": person["employee_id"], "employee_name": person.get("employee_name"), "escalated_at": now.isoformat(), "after_days": day, "emergency": em, "reason": reason, "notified": rows}
         await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": {"status": "escalated", "escalation_level": target, "escalated_at": now, "updated_at": now}, "$push": {"escalation_history": hop}})
         await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": t["ticket_id"], "action": "escalated", "old_value": t.get("status"), "new_value": "escalated",
                                              "performed_by": requested_by or "system", "performed_by_name": "Nishka One" if not requested_by else requested_by,
-                                             "details": f"Level {target} — {person.get('employee_name')} notified. {reason}.", "created_at": now})
+                                             "details": f"Level {target} — {person.get('employee_name')} notified. {reason}.{mail_said(rows[0])}", "created_at": now})
         await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "escalation", **base, "to_level": target, "to": person, "at": now.isoformat(), "by": requested_by or "scheduler", "notified": rows})
         escalated += 1
         results.append({**base, "due_level": target, "action": "escalated", "to": person, "notified": rows})
@@ -441,7 +457,7 @@ async def _board_row(t: dict, routings: dict, now: datetime, s: Optional[dict] =
     open_ = t.get("status") not in CLOSED_STATES
     last = await last_reply_at(t) if em and open_ else None
     informed = [{"level": h.get("level"), "employee_id": h.get("employee_id"), "name": h.get("employee_name"), "at": h.get("escalated_at"), "ddmm": _ddmm(h.get("escalated_at")), "reason": h.get("reason"),
-                 "via": ", ".join(f"{r.get('name') or r.get('employee_id')} ({'WhatsApp + app' if r.get('whatsapp') in ('sent', 'suppressed') else 'app'})" for r in (h.get("notified") or []))}
+                 "via": ", ".join(f"{r.get('name') or r.get('employee_id')} ({' + '.join([c for c, k in (('WhatsApp', 'whatsapp'), ('e-mail', 'email')) if r.get(k) in ('sent', 'suppressed')] + ['app'])})" for r in (h.get("notified") or []))}
                 for h in (t.get("escalation_history") or []) if (h.get("level") or 1) > 1]
     nudges = [{"n": x.get("n"), "at": x.get("at"), "ddmm": _ddmm(x.get("at")), "to": ", ".join(r.get("name") or r.get("employee_id") for r in (x.get("notified") or []))} for x in (t.get("reply_nudges") or [])]
     return {"ticket_id": t["ticket_id"], "title": t.get("title"), "store": t.get("store_name") or t.get("store_id"), "type_name": t.get("type_name"), "category": t.get("category"), "priority": t.get("priority"), "status": t.get("status"),
@@ -460,8 +476,9 @@ async def escalation_board(request: Request):
     actor = dict(current_actor(request) or {})
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
-    if not await board_access(actor):
-        raise HTTPException(status_code=403, detail="The escalation board is for IT, directors and management")
+    from helpers.module_gate import module_on   # pt.628 — its own Permission Center line (IT, directors and management by default; a tick adds others)
+    if not await module_on(str(actor.get("employee_id") or ""), "escalation_board"):
+        raise HTTPException(status_code=403, detail="The escalation board is for IT, directors and management — the admin can tick it for others in the Permission Center")
     # pt.400 — Permission Center decides: no Helpdesk module → no board (the Home card hides itself on 403)
     from helpers.permissions import verify_permission as _rbac_ok
     if not await _rbac_ok(str(actor.get("employee_id") or ""), "helpdesk", "view"):

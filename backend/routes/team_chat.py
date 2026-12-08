@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -19,12 +19,13 @@ from pymongo.errors import DuplicateKeyError
 
 from database import db
 from helpers import object_storage
+from helpers.module_gate import gate
 from helpers.org import ROLE_RANK
 from helpers.session_auth import current_actor
 from routes.message_log import can_open as hr_admin
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/chat", tags=["chat"])
+router = APIRouter(prefix="/api/chat", tags=["chat"], dependencies=[Depends(gate("chat", "Team Chat"))])   # pt.628 — Permission Center line 'Team Chat'
 ROOMS, MSGS, READS, FILES, REVIEWS, SCHED = "chat_rooms", "chat_messages", "chat_reads", "chat_files", "chat_reviews", "chat_scheduled"
 REMIND_EVERY = timedelta(hours=1)   # pt.611 — one reminder per @all / Important message per hour (owner's choice; was 30 minutes)
 NUDGE_GAP = timedelta(hours=1)      # pt.611 — automatic nudges that repeat go an hour apart

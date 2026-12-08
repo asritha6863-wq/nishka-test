@@ -1,6 +1,7 @@
 """pt.594 — Portal Ticketing Dashboard desk: one ticket's full picture (who it waits with and since when) and — for admins and
 Mr. Javeed (007) only — Send a reminder to whoever holds it now · Escalate now to the next level · Approve on the approver's
 behalf · Reassign to another IT person. Every action is written to the ticket's activity under the person who pressed it."""
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -9,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import db
-from routes.ticket_escalation import _ddmm, _dt, _ping, _qa_to_real, _summary, notify_assigned, ticket_link
+from routes.ticket_escalation import _ddmm, _dt, _ping, _qa_to_real, _summary, escalation_mail, mail_said, notify_assigned, ticket_link
 
 router = APIRouter(prefix="/api/ticket-desk", tags=["Ticket desk"])
 GAP_MIN = 10
@@ -108,12 +109,22 @@ async def next_level(t: dict) -> Optional[dict]:
     return None
 
 
+DEPT_STAFF = {"HR": "HUMAN RESOURCES|HR", "INVENTORY": "SUPPLY CHAIN|INVENTORY", "INVESTMENT": "INVESTOR|INVESTMENT", "FINANCE": "FINANCE", "IT": "IT"}   # ticket department → staff department
+DEPT_ROLES = {"IT": ["it_engineer", "it_manager"], "HR": ["hr"]}
+
+
+def dept_word(t: dict) -> str:
+    """pt.628 — 'HR', 'IT', 'Finance' … — the department a ticket is with, for the wording of the desk ('' when unknown)."""
+    return re.sub(r"\s+department$", "", str(t.get("routed_to_department") or t.get("department") or "").strip(), flags=re.I)
+
+
 async def _it_people(t: dict) -> list:
+    """Who a ticket can be reassigned to: its category's Level 1–3 and the staff of the department it is with."""
     routing = await db.ticket_routing_settings.find_one({"category": t.get("category")}, {"_id": 0}) or {}
     ids = [str((routing.get(f"level_{n}") or {}).get("employee_id") or "") for n in (1, 2, 3)]
-    dept = str(t.get("routed_to_department") or t.get("department") or "IT").upper().split()[0]
-    q = {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "$or": [{"employee_id": {"$in": [i for i in ids if i]}}, {"role": {"$in": ["it_engineer", "it_manager"]}},
-                                                                                {"department": {"$regex": f"^{dept}", "$options": "i"}}]}
+    dept = (dept_word(t) or "IT").upper().split()[0]
+    q = {"is_active": {"$ne": False}, "is_test_account": {"$ne": True}, "$or": [{"employee_id": {"$in": [i for i in ids if i]}}, {"role": {"$in": DEPT_ROLES.get(dept, [])}},
+                                                                                {"department": {"$regex": f"^({DEPT_STAFF.get(dept) or re.escape(dept)})", "$options": "i"}}]}
     rows = [{"employee_id": u["employee_id"], "name": u.get("name") or u["employee_id"], "designation": u.get("designation") or ""}
             async for u in db.users.find(q, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1}).limit(60)]
     return sorted(rows, key=lambda r: (r["employee_id"] not in ids, r["name"]))
@@ -159,7 +170,7 @@ async def desk_state(ticket_id: str, request: Request):
         raise HTTPException(status_code=403, detail="The ticket desk is for admins, directors and the helpdesk team")
     t = await _ticket(ticket_id)
     w, nxt = waiting_with(t), await next_level(t)
-    st = t.get("status")
+    st, dept = t.get("status"), dept_word(t)
     last = (t.get("desk_reminders") or [])[-1:] or [None]
     acts = {
         "remind": {"ok": bool(w) and w["kind"] != "procurement", "to": w and w["name"],
@@ -168,10 +179,10 @@ async def desk_state(ticket_id: str, request: Request):
                                                            "Already at the last level" if st in WORKING else "Only open tickets can be escalated"), "to": nxt and nxt["name"], "level": nxt and nxt["level"]},
         "approve": {"ok": st == "pending_approval", "why": "" if st == "pending_approval" else "Not waiting for an approval"},
         "reassign": {"ok": st in REASSIGNABLE and not t.get("fixed_owner"), "why": "" if st in REASSIGNABLE and not t.get("fixed_owner") else
-                     ("Payment-mode corrections stay with the fixed IT owner" if t.get("fixed_owner") else "Only open tickets with IT can be reassigned")},
+                     ("Payment-mode corrections stay with the fixed IT owner" if t.get("fixed_owner") else f"Only open tickets with {dept or 'the department'} can be reassigned")},
     }
     from routes.ticket_extra_approval import can_ask_extra
-    return {"ticket_id": ticket_id, "status": st, "waiting": w, "can_act": can, "actions": acts, "last_reminder": last[0], "can_ask_extra": await can_ask_extra(t, actor),
+    return {"ticket_id": ticket_id, "status": st, "waiting": w, "can_act": can, "actions": acts, "last_reminder": last[0], "can_ask_extra": await can_ask_extra(t, actor), "dept": dept,
             "it_people": await _it_people(t) if can and acts["reassign"]["ok"] else []}
 
 
@@ -226,7 +237,7 @@ async def desk_escalate(ticket_id: str, body: NoteIn, request: Request):
     t = await _ticket(ticket_id)
     nxt = await next_level(t)
     if not nxt:
-        raise HTTPException(status_code=400, detail="Nothing to escalate to — it is not open with IT, or it is already at the last level")
+        raise HTTPException(status_code=400, detail=f"Nothing to escalate to — it is not open with {dept_word(t) or 'the department'}, or it is already at the last level")
     now, note, by = _now(), (body.note or "").strip()[:300], actor.get("name") or actor.get("employee_id")
     reason = f"Escalated now by {by}" + (f": {note}" if note else "")
     if nxt["store_flow"]:
@@ -238,13 +249,14 @@ async def desk_escalate(ticket_id: str, body: NoteIn, request: Request):
     else:
         lead = f"{t.get('title')}. Assigned to {t.get('assigned_to_name') or 'nobody'}; {reason}."
         rows = [await _ping(nxt["ids"][0], f"⚠️ Escalated to you · {ticket_id}", lead, f"⚠️ Ticket escalated to you (Level {nxt['level']}) · {_summary(t)} | {lead} | Open: {ticket_link(ticket_id)}", "ticket_escalated", ticket_id)]
+        rows[0]["email"] = await escalation_mail(t, nxt["ids"][0], nxt["level"], reason)   # pt.628
         for cid in {str(t.get("assigned_to") or ""), str(t.get("created_by") or ""), nxt["lvl2"] if nxt["level"] == 3 else ""} - {"", nxt["ids"][0]}:
             rows.append(await _ping(cid, f"Ticket escalated · {ticket_id}", f"Escalated to Level {nxt['level']} ({nxt['name']}): {reason}", "", "ticket_escalated_cc", ticket_id, whatsapp=False))
     hop = {"level": nxt["level"], "employee_id": nxt["ids"][0], "employee_name": nxt["name"], "escalated_at": now.isoformat(), "manual": True, "by": actor.get("employee_id"), "by_name": by,
            "emergency": bool(t.get("emergency")), "reason": reason, "notified": rows}
     await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"status": "escalated", "escalation_level": max(nxt["level"], int(t.get("escalation_level") or 1)), "escalated_at": now, "updated_at": now},
                                                           "$push": {"escalation_history": hop}})
-    await _log(t, "escalated", actor, f"Level {nxt['level']} — {nxt['name']} informed. {reason}.")
+    await _log(t, "escalated", actor, f"Level {nxt['level']} — {nxt['name']} informed. {reason}." + (mail_said(rows[0]) if rows and not nxt["store_flow"] else ""))
     return {"success": True, "message": f"Escalated to Level {nxt['level']} — {nxt['name']} informed", "level": nxt["level"]}
 
 
@@ -266,7 +278,7 @@ async def desk_reassign(ticket_id: str, body: ReassignIn, request: Request):
     actor, _ = await _actor(request)
     t = await _ticket(ticket_id)
     if t.get("status") not in REASSIGNABLE:
-        raise HTTPException(status_code=400, detail="Only open tickets with IT can be reassigned")
+        raise HTTPException(status_code=400, detail=f"Only open tickets with {dept_word(t) or 'the department'} can be reassigned")
     if t.get("fixed_owner"):
         raise HTTPException(status_code=400, detail=f"Payment-mode corrections stay with {t.get('assigned_to_name') or 'the fixed IT owner'}")
     to = str(body.to or "").strip()

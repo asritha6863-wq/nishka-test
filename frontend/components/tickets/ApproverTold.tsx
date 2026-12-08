@@ -1,4 +1,5 @@
-/** pt.625 — a ticket (pt.626: or a purchase request) waiting for approval: what its approver was sent (WhatsApp / e-mail / app bell), when, and whether it went. */
+/** pt.625 — a ticket (pt.626: or a purchase request) waiting for approval: what its approver was sent (WhatsApp / e-mail / app bell), when, and whether it went.
+ *  pt.628 — the same block for the handler of an open ticket (`kind: 'handler'` from the server → test ids `handler-told…`). */
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,8 +13,9 @@ type Person = {
   reminders: { on: boolean; sent: number; next_after: string | null } | null;
   requester?: { at: string; whatsapp: Res } | null;
   mornings: { day: string; ok: boolean | null; text: string }[];
+  notes?: string[];
 };
-export type Told = { people: Person[]; mail_to?: string } | null | undefined;
+export type Told = { people: Person[]; mail_to?: string; kind?: string } | null | undefined;
 
 const TONE = { yes: '#047857', no: '#B91C1C', off: '#6B7280' };
 const tone = (r: Res) => (r?.ok ? TONE.yes : r?.ok === false ? TONE.no : TONE.off);
@@ -29,48 +31,49 @@ function Chip({ icon, label, res, testID }: { icon: any; label: string; res: Res
   );
 }
 
-function PersonBlock({ p }: { p: Person }) {
+function PersonBlock({ p, pre }: { p: Person; pre: string }) {
   const [all, setAll] = useState(false);
   const rows = all ? p.rows : p.rows.slice(-2);
   const id = p.employee_id;
   return (
-    <View style={s.person} testID={`approver-told-${id}`}>
+    <View style={s.person} testID={`${pre}-${id}`}>
       <View style={s.headRow}>
         <Ionicons name={p.ok ? 'checkmark-circle' : 'alert-circle'} size={17} color={p.ok ? TONE.yes : TONE.no} />
-        <Text style={[s.headline, { color: p.ok ? '#065F46' : TONE.no }]} testID={`approver-told-headline-${id}`}>{p.headline}</Text>
+        <Text style={[s.headline, { color: p.ok ? '#065F46' : TONE.no }]} testID={`${pre}-headline-${id}`}>{p.headline}</Text>
       </View>
       {p.rows.length > 2 && (
-        <TouchableOpacity onPress={() => setAll(!all)} testID={`approver-told-more-${id}`}>
+        <TouchableOpacity onPress={() => setAll(!all)} testID={`${pre}-more-${id}`}>
           <Text style={s.more}>{all ? 'Show the latest only' : `Show all ${p.rows.length} times they were told`}</Text>
         </TouchableOpacity>
       )}
       {rows.map((r, i) => (
-        <View key={r.at + i} style={s.row} testID={`approver-told-row-${id}-${i}`}>
+        <View key={r.at + i} style={s.row} testID={`${pre}-row-${id}-${i}`}>
           <Text style={s.at}>{when(r.at)} · <Text style={s.what}>{r.what}</Text></Text>
           <View style={s.chips}>
-            <Chip icon="logo-whatsapp" label="WhatsApp" res={r.whatsapp} testID={`approver-told-wa-${id}-${i}`} />
-            <Chip icon="mail" label="E-mail" res={r.email} testID={`approver-told-mail-${id}-${i}`} />
-            <Chip icon="notifications" label="App bell" res={r.bell} testID={`approver-told-bell-${id}-${i}`} />
+            <Chip icon="logo-whatsapp" label="WhatsApp" res={r.whatsapp} testID={`${pre}-wa-${id}-${i}`} />
+            <Chip icon="mail" label="E-mail" res={r.email} testID={`${pre}-mail-${id}-${i}`} />
+            <Chip icon="notifications" label="App bell" res={r.bell} testID={`${pre}-bell-${id}-${i}`} />
           </View>
         </View>
       ))}
       {!!p.bell && (
-        <Text style={s.note} testID={`approver-told-bell-summary-${id}`}>
+        <Text style={s.note} testID={`${pre}-bell-summary-${id}`}>
           App bell: {p.bell.count} note{p.bell.count === 1 ? '' : 's'} · latest {when(p.bell.last_at)} · {p.bell.opened ? 'opened' : 'not opened yet'}
         </Text>
       )}
       {p.mornings.length > 0 && (
-        <Text style={s.note} testID={`approver-told-mornings-${id}`}>
+        <Text style={s.note} testID={`${pre}-mornings-${id}`}>
           Also on their 10:00 morning WhatsApp list: {p.mornings.map((m) => `${m.day} ${m.ok ? '✓' : m.ok === false ? '✗' : '–'}`).join(' · ')}
         </Text>
       )}
       {!!p.requester && (
-        <Text style={s.note} testID={`approver-told-requester-${id}`}>
+        <Text style={s.note} testID={`${pre}-requester-${id}`}>
           The person who raised it was told on {when(p.requester.at)} that they could not be reached — app bell{p.requester.whatsapp ? ` · WhatsApp: ${p.requester.whatsapp.text}` : ''}
         </Text>
       )}
+      {(p.notes || []).map((n, i) => <Text key={n} style={s.note} testID={`${pre}-note-${id}-${i}`}>{n}</Text>)}
       {!!p.reminders && (
-        <Text style={s.note} testID={`approver-told-reminders-${id}`}>
+        <Text style={s.note} testID={`${pre}-reminders-${id}`}>
           {p.reminders.on
             ? `E-mail reminder every 48 hours (09:00–18:00, Mon–Sat)${p.reminders.sent ? ` · ${p.reminders.sent} sent` : ''}${p.reminders.next_after ? ` · next after ${when(p.reminders.next_after)}` : ''}`
             : 'No automatic e-mail reminder yet — the approval e-mail has not gone to them. “Resend approval link” sends it.'}
@@ -83,13 +86,15 @@ function PersonBlock({ p }: { p: Person }) {
 export function ApproverTold({ told, flat }: { told: Told; flat?: boolean }) {
   if (!told?.people?.length) return null;
   const one = told.people.length === 1;
+  const handler = told.kind === 'handler';
+  const pre = handler ? 'handler-told' : 'approver-told';
   return (
-    <View style={[s.card, flat && { marginHorizontal: 0 }]} testID="approver-told">
-      <Text style={s.title}>{one ? `What ${told.people[0].name} was sent` : 'What the approvers were sent'}</Text>
+    <View style={[s.card, flat && { marginHorizontal: 0 }]} testID={pre}>
+      <Text style={s.title}>{handler ? `Handler alerts · what ${told.people[0].name} was sent` : one ? `What ${told.people[0].name} was sent` : 'What the approvers were sent'}</Text>
       {told.people.map((p) => (
         <View key={p.employee_id}>
           {!one && <Text style={s.name}>{p.name}</Text>}
-          <PersonBlock p={p} />
+          <PersonBlock p={p} pre={pre} />
         </View>
       ))}
     </View>

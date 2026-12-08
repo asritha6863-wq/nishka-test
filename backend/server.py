@@ -322,6 +322,8 @@ from routes import ticket_training_after  # noqa: E402  pt.614 — training feed
 app.include_router(ticket_training_after.router)
 from routes import ticket_training_admin  # noqa: E402  pt.617 — training access (Permission Center) · training status page
 app.include_router(ticket_training_admin.router)
+from routes import ticket_training_own  # noqa: E402  pt.628 — Training module on Home: the planner starts a training himself · my trainings
+app.include_router(ticket_training_own.router)
 from routes import view_as as view_as_routes  # noqa: E402  pt.617 — View As Staff (Super Admin / 007, view only)
 app.include_router(view_as_routes.router)
 from routes import download_log as download_log_routes  # noqa: E402  pt.617 — who downloaded which attendance file
@@ -915,6 +917,11 @@ async def _deferred_boot():
         # SAFETY_MODE guards. Gating the startup is the only reliable way to stop
         # a preview pod from leaking duplicate/stale notifications to production
         # users (this is what caused the broken WhatsApp daily-sales link).
+        try:   # pt.628 — once: people locked to "ticked only" keep Team Chat, their trainings and the helpdesk boards they had
+            from helpers.module_gate import keep_for_locked
+            logger.info("[module-gate] locked overrides: %s", await keep_for_locked())
+        except Exception as _mg:  # noqa: BLE001
+            logger.warning("[module-gate] keep_for_locked failed: %s", _mg)
         if SAFETY_MODE_ENABLED:
             logger.warning(
                 "[safety-mode] SAFETY_MODE=true — ALL background schedulers are "

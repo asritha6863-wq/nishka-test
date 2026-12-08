@@ -19,15 +19,11 @@ async def mistake_types() -> dict:
 
 
 async def _scope(actor: dict) -> dict:
-    from routes.ticket_approval_speed import scope_for
-    sc = await scope_for(actor)
-    if sc:
-        return sc
-    eid = str(actor.get("employee_id") or "")
-    team = [u["employee_id"] async for u in db.users.find({"manager_id": eid, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1})]
-    if not team:
-        raise HTTPException(status_code=403, detail="The mistakes report is for managers, store directors, 007 and admins")
-    return {"all": False, "as": "team", "stores": [], "team": team}
+    from routes.ticket_approval_speed import board_scope   # pt.628 — Permission Center line 'Helpdesk — Mistakes Report'
+    sc = await board_scope(actor, "mistakes_report")
+    if not sc:
+        raise HTTPException(status_code=403, detail="The mistakes report is for managers, store directors, 007 and admins — the admin can tick it for others in the Permission Center")
+    return sc
 
 
 @router.get("/mistakes-report/access")

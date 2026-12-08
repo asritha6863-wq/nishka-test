@@ -780,6 +780,8 @@ export default function TicketDetailPage() {
             <ResendApprovalLink ticket={ticket as any} me={user?.employee_id || ''} onSent={loadTicket} />
             {/* pt.625 — what the approver was sent (WhatsApp / e-mail / app bell) and whether it went */}
             <ApproverTold told={(ticket as any).approver_told} />
+            {/* pt.628 — open with a handler: what the handler was sent, when, and whether the reminders still run */}
+            <ApproverTold told={(ticket as any).handler_told} />
 
             {/* pt.341 — "Where is my request?" — ticket hops + Procurement steps + delivery in one strip */}
             <RequestTimeline timeline={(ticket as any).timeline} />

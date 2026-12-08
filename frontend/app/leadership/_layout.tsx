@@ -10,6 +10,7 @@ export default function LeadershipLayout() {
         contentStyle: { backgroundColor: Colors.background },
       }}
     >
+      <Stack.Screen name="index" />
       <Stack.Screen name="gp-alerts" />
       <Stack.Screen name="gold-analysis" />
       <Stack.Screen name="gp-trend" />
