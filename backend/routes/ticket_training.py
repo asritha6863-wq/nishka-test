@@ -234,20 +234,24 @@ async def training_state(t: dict, request: Request) -> dict:
     return {**out, "can_escalate": not tr, "can_hand_over": not t.get("fixed_owner")}
 
 
-async def _tell(t: dict, tr: dict, skip: set, title: str, to_requester: str, to_others: str, kind: str, requester_whatsapp: bool = False) -> list:
+async def _tell(t: dict, tr: dict, skip: set, title: str, to_requester: str, to_others: str, kind: str, requester_whatsapp: bool = False, wa_ids: frozenset = frozenset()) -> list:
+    """`wa_ids` — pt.629: people of the loop who are on the staff list get the WhatsApp too."""
     rows, tid, req = [], t["ticket_id"], str(t.get("created_by") or "")
     for p in tr.get("loop") or []:
         if p["employee_id"] in skip:
             continue
         mine = p["employee_id"] == req
         msg = to_requester if mine else to_others
-        rows.append(await _ping(p["employee_id"], title, msg, f"{title} · {_summary(t)} | {msg} | Open: {ticket_link(tid)}", kind, tid, whatsapp=mine and requester_whatsapp))
+        on_list = p["employee_id"] in wa_ids
+        rows.append(await _ping(p["employee_id"], title, msg, f"{title} · {_summary(t)} | {msg}{' You are on the list of staff to attend.' if on_list else ''} | Open: {ticket_link(tid)}", kind, tid,
+                                whatsapp=(mine and requester_whatsapp) or on_list))
     return rows
 
 
-async def _bell(t: dict, ids: list, title: str, msg: str, kind: str) -> list:
-    """App bell + phone alert only."""
-    return [await _ping(i, title, msg, "", kind, t["ticket_id"], whatsapp=False) for i in ids]
+async def _bell(t: dict, ids: list, title: str, msg: str, kind: str, wa: bool = False) -> list:
+    """App bell + phone alert; `wa` — pt.629: a WhatsApp too (the staff and the trainer hear the day, time and place of a training there)."""
+    text = f"{title} | {msg} | Open: {ticket_link(t['ticket_id'])}" if wa else ""
+    return [await _ping(i, title, msg, text, kind, t["ticket_id"], whatsapp=wa) for i in ids]
 
 
 @router.post("/{ticket_id}/training/escalate")
@@ -376,22 +380,24 @@ async def save_plan(ticket_id: str, body: PlanIn, request: Request):
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "training_plan", "old_value": prev.get("date"), "new_value": entry["date"], "performed_by": me,
                                          "performed_by_name": name, "details": text, "created_at": now})
     first, title = name.split(" ")[0].title(), f"🎓 Training {'plan changed' if changed else 'planned'} · {ticket_id}"
+    loop = set(tr.get("loop_ids") or [])
+    again = moved or (changed and not same_slot)   # pt.629 — a new day, time or place: the WhatsApp goes again (a new text alone stays in the app)
     rows = await _tell(t, tr, {me}, title, f"Your training is {'now ' if changed else ''}planned for {_when(entry)}. {first}: {plan[:300]}",
                        f"{first} {'changed the plan' if changed else 'planned the training'} for {t.get('created_by_name') or 'the requester'} ({t.get('title')}): {_when(entry)} — {plan[:300]}",
-                       "ticket_training_plan", requester_whatsapp=True)
+                       "ticket_training_plan", requester_whatsapp=True, wa_ids=frozenset(i for i in ids if i in loop and (i not in was or again)))
     # the staff who attend (those in the loop were told above): new names are invited, the rest hear of a new day / time / place / text, removed names are told
-    loop = set(tr.get("loop_ids") or [])
     new = [i for i in ids if i not in was and i not in loop]
     kept = [i for i in ids if i in was and i not in loop] if retold else []
     gone = [i for i in was if i not in ids and i not in loop]
-    rows += await _bell(t, new, f"🎓 You are on a training · {ticket_id}", f"You are expected at a training on {_when(entry)}. {first}: {plan[:300]}", "ticket_training_invite")
-    rows += await _bell(t, kept, title, f"The training you attend is {'now ' if moved else ''}on {_when(entry)}. {first}: {plan[:300]}", "ticket_training_invite")
-    rows += await _bell(t, gone, f"🎓 Training list changed · {ticket_id}", f"You are no longer on the list for the training on {_day(prev['date'])}." if prev else "", "ticket_training_invite")
+    rows += await _bell(t, new, f"🎓 You are on a training · {ticket_id}", f"You are expected at a training on {_when(entry)}. {first}: {plan[:300]}", "ticket_training_invite", wa=True)
+    rows += await _bell(t, kept, title, f"The training you attend is {'now ' if moved else ''}on {_when(entry)}. {first}: {plan[:300]}", "ticket_training_invite", wa=again)
+    rows += await _bell(t, gone, f"🎓 Training list changed · {ticket_id}", f"You are no longer on the list for the training on {_day(prev['date'])}." if prev else "", "ticket_training_invite", wa=True)
     told = loop | set(ids)   # a trainer who is not the planner is told like the staff
     if now_t and now_t not in told and (now_t != was_t or retold):
-        rows += await _bell(t, [now_t], f"🎓 You hold a training · {ticket_id}", f"You are the trainer for {t.get('title')} on {_when(entry)}. {first}: {plan[:300]}", "ticket_training_invite")
+        rows += await _bell(t, [now_t], f"🎓 You hold a training · {ticket_id}", f"You are the trainer for {t.get('title')} on {_when(entry)}. {first}: {plan[:300]}", "ticket_training_invite",
+                            wa=now_t != was_t or again)
     if was_t and was_t != now_t and was_t not in told:
-        rows += await _bell(t, [was_t], f"🎓 Training list changed · {ticket_id}", f"You are no longer the trainer for the training on {_day(prev['date'])}.", "ticket_training_invite")
+        rows += await _bell(t, [was_t], f"🎓 Training list changed · {ticket_id}", f"You are no longer the trainer for the training on {_day(prev['date'])}.", "ticket_training_invite", wa=True)
     return {"success": True, "plan": entry, "notified": rows}
 
 
@@ -446,12 +452,13 @@ async def _remind(t: dict) -> list:
         msg = (f"Reminder: your training is {when}" if eid == req else f"Reminder: you hold a training {when}" if eid == trainer
                else f"Reminder: you are expected at a training {when}" if eid in staff
                else f"Reminder: the training for {t.get('created_by_name') or 'the requester'} ({t.get('title')}) is {when}")
-        rows.append(await _ping(eid, title, msg, f"{title} | {msg} | Open: {ticket_link(tid)}", "ticket_training_reminder", tid, whatsapp=eid == req))
+        rows.append(await _ping(eid, title, msg, f"{title} | {msg} | Open: {ticket_link(tid)}", "ticket_training_reminder", tid, whatsapp=eid == req or eid in staff or eid == trainer))   # pt.629 — staff + trainer too
     return rows
 
 
 async def send_reminders(now: Optional[datetime] = None) -> int:
-    """The day before a training, at 10:00 and again at 18:00 UAE, everyone in the loop and the staff who attend are reminded — each slot
+    """The day before a training, at 10:00 and again at 18:00 UAE, everyone in the loop and the staff who attend are reminded (the
+    requester, the staff and the trainer by WhatsApp too) — each slot
     once per ticket and date (claimed on the ticket, so two servers never send twice). A plan saved after a slot's time skips that slot."""
     global _indexed
     if not _indexed:

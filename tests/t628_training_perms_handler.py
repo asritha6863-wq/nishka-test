@@ -353,23 +353,29 @@ async def mail_part():
         ok("…30 hours without anything from the handler: a reminder e-mail — '[Nishka One] ⏳ Reminder · emergency ticket TKT-E1 has gone quiet', 'Reminder 1 · emergency ticket, no update from you for 30 hours'",
            r["sent"] == 1 and to == ["jiji@example.com"] and subject == "[Nishka One] ⏳ Reminder · emergency ticket TKT-E1 has gone quiet" and r["results"][0]["silent"] == ["TKT-E1"]
            and "Reminder 1 · emergency ticket, no update from you for 30 hours" in body and "This emergency ticket is still open and nothing has come from you for 24 hours or more." in body
-           and "✓ Checking now" in body and sent["wa"] == [], (r, subject))
-        ok("…kept on the ticket as a 'quiet' reminder and written in its Activity: 'Reminder e-mail 1 to JIJI SAJITHA — emergency ticket, no update for 30 hours · Sent'",
-           hm["n"] == 1 and [(e["why"], e.get("n")) for e in hm["log"]] == [("first", None), ("silent", 1)]
-           and [a["details"] for a in acts.rows if a["action"] == "handler_reminder"] == ["Reminder e-mail 1 to JIJI SAJITHA — emergency ticket, no update for 30 hours · Sent"], hm)
+           and "✓ Checking now" in body, (r, subject))
+        wa = (sent["wa"] or [("", "")])[0]
+        ok("pt.629 …and a WhatsApp at the same moment: '⏳ Emergency ticket gone quiet · TKT-E1 …' — nothing from you for 30 hours, a reminder every 24 hours, the link to the ticket",
+           len(sent["wa"]) == 1 and wa[0] == "+971500000628" and wa[1].startswith("⏳ Emergency ticket gone quiet · TKT-E1 · KARAMA") and "Nothing has come from you on TKT-E1 for 30 hours." in wa[1]
+           and "this reminder comes every 24 hours until you do" in wa[1] and wa[1].endswith("/tickets/TKT-E1") and r["results"][0]["whatsapp"] == {"TKT-E1": "sent"}, sent["wa"])
+        ok("…kept on the ticket as a 'quiet' reminder and written in its Activity: 'Reminder e-mail 1 to JIJI SAJITHA — emergency ticket, no update for 30 hours · Sent · WhatsApp: Sent'",
+           hm["n"] == 1 and [(e["why"], e.get("n")) for e in hm["log"]] == [("first", None), ("silent", 1)] and hm["log"][-1]["whatsapp"] == "sent"
+           and [a["details"] for a in acts.rows if a["action"] == "handler_reminder"] == ["Reminder e-mail 1 to JIJI SAJITHA — emergency ticket, no update for 30 hours · Sent · WhatsApp: Sent"], hm)
         p = (await HM.told(row("TKT-E1")))["people"][0]
-        ok("…the ticket's handler block lists it ('Quiet again — reminder e-mail #1') and says when the next one goes",
+        ok("…the ticket's handler block lists it ('Quiet again — reminder e-mail #1', WhatsApp Sent · E-mail Sent) and says when the next one goes",
            [r["what"] for r in p["rows"]] == ["When the ticket reached them", "Quiet again — reminder e-mail #1"] and p["notes"][0].startswith("Jiji replied on ") and " · last update " in p["notes"][0]
-           and re.fullmatch(r"Emergency ticket — a reminder e-mail goes again when nothing comes from them for 24 hours \(next after \d\d/\d\d/\d{4} \d\d:\d\d GST\)", p["notes"][1]), p["notes"])
+           and p["rows"][1]["whatsapp"] == {"ok": True, "text": "Sent"} and p["rows"][1]["email"] == {"ok": True, "text": "Sent"}
+           and re.fullmatch(r"Emergency ticket — a reminder e-mail and WhatsApp go again when nothing comes from them for 24 hours \(next after \d\d/\d\d/\d{4} \d\d:\d\d GST\)", p["notes"][1]), p["notes"])
         tok = toks.rows[-1]
         ok("…the 'Checking now' button of that e-mail works again (the earlier reply does not answer it); once the handler does something, it says 'Already noted'",
            tok.get("after") is not None and await HM.answered_at(tok, row("TKT-E1")) is None and await HM.answered_at({**tok, "after": None}, row("TKT-E1")) is not None, tok.get("after"))
         r = await HM.run_handler_reminders(force=True)
-        ok("the next hourly run: nothing more (one reminder per 24 hours)", r["sent"] == 0 and len(sent["mail"]) == 1, r)
+        ok("the next hourly run: nothing more (one reminder per 24 hours)", r["sent"] == 0 and len(sent["mail"]) == 1 and len(sent["wa"]) == 1, r)
         older("TKT-E1", 24.1)
         r = await HM.run_handler_reminders(force=True)
         ok("still quiet a day later: 'Reminder 2 · emergency ticket, no update from you for 2 days' — and so on every 24 hours until they do something or the ticket closes",
-           r["sent"] == 1 and "Reminder 2 · emergency ticket, no update from you for 2 days" in sent["mail"][1][2] and row("TKT-E1")["handler_mail"]["n"] == 2, r)
+           r["sent"] == 1 and "Reminder 2 · emergency ticket, no update from you for 2 days" in sent["mail"][1][2] and row("TKT-E1")["handler_mail"]["n"] == 2
+           and len(sent["wa"]) == 2 and "for 2 days" in sent["wa"][1][1], r)
         cmts.rows.append(cmt("TKT-E1", "110", 0))
         ok("…the handler writes an update: that answers the button, and the reminders stop", await HM.answered_at(toks.rows[-1], row("TKT-E1")) is not None and (await HM.run_handler_reminders(force=True))["sent"] == 0)
         older("TKT-E1", 24.1)
@@ -395,6 +401,9 @@ async def mail_part():
            r["sent"] == 1 and len(sent["mail"]) == 1 and sent["mail"][0][1] == "[Nishka One] ⏳ Reminder · 3 tickets are waiting for you" and body.count("✓ Checking now") == 3
            and "Reminder 1 · emergency ticket, no update from you for 26 hours" in body and "Reminder 1 · emergency ticket, no update from you for 2 days" in body
            and "Reminder 1 · no reply from you for 30 hours" in body, sent["mail"][0][1] if sent["mail"] else r)
+        ok("pt.629 …the WhatsApp goes for the two quiet emergency tickets only, one message each — the ticket never replied to stays e-mail only",
+           sorted(w[1].split(" · ")[1] for w in sent["wa"]) == ["TKT-Q3", "TKT-Q6"] and got.get("whatsapp") == {"TKT-Q3": "sent", "TKT-Q6": "sent"}
+           and "whatsapp" not in row("TKT-Q7")["handler_mail"]["log"][-1], [w[1][:60] for w in sent["wa"]])
 
         # 4 · Level 2 and Level 3 get the escalation by e-mail too
         x1 = mt("TKT-X1", hours=30)
@@ -640,7 +649,7 @@ async def main():
                 db.user_rbac_overrides.replace_one({"employee_id": e}, doc, upsert=True)
         told_real = db.notifications.count_documents({"created_at": {"$gte": START}, "recipient_employee_id": {"$nin": QA}, "$or": [{"reference_id": {"$in": TICKETS}}, {"reference_id": {"$regex": "^TKT-QA-TR-"}}]})
         ok("clean-up: the QA tickets and trainings are closed, the QA planner stand-in is removed, the QA accounts' ticks are as before; no real ticket, person or training was touched",
-           db.tickets.count_documents({"ticket_id": {"$in": TICKETS}, "status": "closed"}) == 4 and told_real == 0 and db.tickets.count_documents({"training.own": True, "status": {"$ne": "closed"}}) == 0
+           db.tickets.count_documents({"ticket_id": {"$in": TICKETS}, "status": "closed"}) == 4 and told_real == 0 and db.tickets.count_documents({"training.own": True, "created_by": {"$in": QA}, "status": {"$ne": "closed"}}) == 0
            and db.tickets.count_documents({"training.own": True, "created_by": {"$nin": QA}}) == own0 and "qa_planner_id" not in (db.helpdesk_engine_settings.find_one({"key": "training"}) or {})
            and {e: (db.user_rbac_overrides.find_one({"employee_id": e}) or {}).get("permissions") for e in QA} == {e: (d or {}).get("permissions") for e, d in rbac0.items()}
            and db.tickets.count_documents({"ticket_id": {"$nin": TICKETS}, "handler_mail": {"$exists": True}}) == marks0, told_real)

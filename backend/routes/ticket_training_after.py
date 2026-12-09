@@ -290,7 +290,7 @@ async def _join(t: dict, target: dict, staff: list, by: dict, now: datetime) -> 
                                              "details": f"{len(add)} staff added from {t['ticket_id']} (missed the training on {TT._day(t['training']['plan']['date'])}): {TT._names(add)}"[:1500], "created_at": now})
     first = by["name"].split(" ")[0].title()
     return await TT._bell(target, [x["employee_id"] for x in staff], f"🎓 You are on a training · {tid}",
-                          f"You missed the training on {TT._day(t['training']['plan']['date'])}. You are now expected at the training on {TT._when(pl)}. {first}: {pl['note'][:300]}", "ticket_training_invite")
+                          f"You missed the training on {TT._day(t['training']['plan']['date'])}. You are now expected at the training on {TT._when(pl)}. {first}: {pl['note'][:300]}", "ticket_training_invite", wa=True)
 
 
 async def _follow_up(t: dict, tr: dict, staff: list, by: dict, now: datetime) -> tuple:

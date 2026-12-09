@@ -42,7 +42,79 @@ function _tpRender(c, msg, bad) {
     + '<p style="font-size:12.5px;color:#64748B;margin-top:8px">Unfinished training tickets move to the new planner, who is told at once. The former planner keeps seeing them. Finished trainings stay as they are.</p>'
     + '<p id="tp-msg" data-testid="tp-msg" style="font-size:13px;font-weight:600;margin-top:10px;min-height:18px;color:' + (bad ? '#B91C1C' : '#047857') + '">' + _tpEsc(msg || '') + '</p>'
     + (changes ? '<h4 style="margin:18px 0 6px;font-size:14px">Recent changes</h4><table data-testid="tp-changes" style="font-size:13px;border-collapse:collapse">' + changes + '</table>' : '')
-    + '</div>';
+    + '</div>' + _tcCard();
+  _tcLoad();
+}
+
+// pt.629 — Certificate signatures: who signs the training certificates, and the signature kept for certificates for each of them.
+function _tcCard() {
+  return '<div class="card" data-testid="tc-card" style="max-width:760px;margin-top:16px">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0">Certificate signatures</h3>'
+    + '<button class="btn btn-outline" onclick="window.open(authUrl(API + \'/tickets/training/certificate/sample.pdf\'))" data-testid="tc-sample">Open a sample certificate</button></div>'
+    + '<p style="font-size:13px;color:#666;margin:6px 0 12px">Staff marked as attended download a Certificate of Attendance from the Training tile of the app. It is signed by the trainer of that training, '
+    + 'the Operations Head and the Chairman. A box without a signature here shows the name only. These signatures are used on certificates and nowhere else.</p>'
+    + '<div id="tc-body" data-testid="tc-body" style="font-size:13px;color:#666">Loading…</div>'
+    + '<p id="tc-msg" data-testid="tc-msg" style="font-size:13px;font-weight:600;margin-top:10px;min-height:18px"></p></div>';
+}
+
+async function _tcLoad() {
+  var el = document.getElementById('tc-body');
+  if (!el) return;
+  try {
+    var r = await fetch(API + '/tickets/training/certificate/signers');
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    _tcShow(d);
+  } catch (e) { el.innerHTML = '<span style="color:#B91C1C" data-testid="tc-error">' + _tpEsc(e.message) + '</span>'; }
+}
+
+function _tcShow(d, msg) {
+  var base = API + '/tickets/training/certificate/signers/';
+  document.getElementById('tc-body').innerHTML = d.signers.map(function (s) {
+    var id = _tpEsc(s.employee_id);
+    var state = s.has
+      ? '<span style="color:#047857;font-weight:600" data-testid="tc-sign-status-' + id + '">Signature on file</span> <span style="color:#64748B">· ' + (s.source === 'profile' ? 'copied from the profile' : 'uploaded')
+        + ' ' + _tpEsc(_tpWhen(s.at)) + ' by ' + _tpEsc(s.by_name || '') + '</span>'
+      : '<span style="color:#B45309;font-weight:600" data-testid="tc-sign-status-' + id + '">No signature yet</span> <span style="color:#64748B">· the certificate shows the name only</span>';
+    return '<div data-testid="tc-sign-row-' + id + '" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:12px 0;border-top:1px solid #F1E9EC">'
+      + '<div style="flex:1;min-width:230px"><div style="font-size:11px;font-weight:700;color:#92400E;letter-spacing:.5px;text-transform:uppercase">' + _tpEsc(s.label) + '</div>'
+      + '<b style="font-size:14.5px;color:#1E1B2E">' + _tpEsc(s.name) + '</b> <span style="color:#967E84">#' + id + '</span><div style="margin-top:2px">' + state + '</div></div>'
+      + (s.has ? '<img data-testid="tc-sign-img-' + id + '" src="' + _tpEsc(authUrl(base + encodeURIComponent(s.employee_id) + '/signature?v=' + encodeURIComponent(s.at || ''))) + '" alt="signature" '
+        + 'style="height:44px;max-width:150px;object-fit:contain;background:#fff;border:1px solid #eee;border-radius:6px;padding:2px">' : '')
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+      + '<input type="file" accept="image/*" id="tc-file-' + id + '" data-testid="tc-sign-file-' + id + '" style="display:none" onchange="_tcUpload(\'' + id + '\', this)">'
+      + '<button class="btn btn-primary" onclick="document.getElementById(\'tc-file-' + id + '\').click()" data-testid="tc-sign-upload-' + id + '">' + (s.has ? 'Replace' : 'Upload a signature') + '</button>'
+      + (s.profile ? '<button class="btn btn-outline" onclick="_tcSend(\'' + id + '\', \'use-profile\', {method: \'POST\'}, \'Signature copied from the profile.\')" data-testid="tc-sign-profile-' + id + '">Use the one from the profile</button>' : '')
+      + (s.has ? '<button class="btn btn-outline" onclick="_tcRemove(\'' + id + '\')" data-testid="tc-sign-remove-' + id + '">Remove</button>' : '')
+      + '</div></div>';
+  }).join('') || '<span data-testid="tc-empty">Nobody signs yet — choose the training planner first.</span>';
+  var m = document.getElementById('tc-msg');
+  m.textContent = msg || '';
+  m.style.color = '#047857';
+}
+
+function _tcUpload(id, input) {
+  var f = input.files && input.files[0];
+  if (!f) return;
+  var fd = new FormData();
+  fd.append('file', f);
+  _tcSend(id, 'signature', { method: 'POST', body: fd }, 'Signature saved — it is on every certificate from now on.');
+}
+
+function _tcRemove(id) {
+  if (confirm('Remove this signature from the certificates?')) _tcSend(id, 'remove', { method: 'POST' }, 'Signature removed.');
+}
+
+async function _tcSend(id, what, opts, done) {
+  var m = document.getElementById('tc-msg');
+  m.textContent = 'Saving…';
+  m.style.color = '#475569';
+  try {
+    var r = await fetch(API + '/tickets/training/certificate/signers/' + encodeURIComponent(id) + '/' + what, opts);
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    _tcShow(d, done);
+  } catch (e) { m.textContent = 'Not saved: ' + e.message; m.style.color = '#B91C1C'; }
 }
 
 async function _tpSave() {

@@ -1,17 +1,19 @@
 // pt.628 — Training module (Home): every employee sees the trainings they are on; the training planner starts a training himself
 // (no helpdesk request first); the planner, HR, admins and the people added in the Permission Center open the calendar and the report.
+// pt.629 — a training someone attended carries their certificate (PDF).
 import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
+import { apiBase } from '../../components/assets/shared';
 import { trainingDay } from '../../components/tickets/TrainingPanel';
 import { TrainingPlanForm } from '../../components/tickets/TrainingPlanForm';
 import Colors from '../../constants/Colors';
-import { api } from '../../services/api';
+import { api, openAuthedUrl } from '../../services/api';
 
-type Row = { ticket_id: string; title?: string; date: string; time?: string; place?: string; note?: string; trainer_name: string; planner_name: string; role: 'trainer' | 'staff'; state: string; staff: number; rate: boolean };
+type Row = { ticket_id: string; title?: string; date: string; time?: string; place?: string; note?: string; trainer_name: string; planner_name: string; role: 'trainer' | 'staff'; state: string; staff: number; rate: boolean; certificate?: boolean };
 type Home = { calendar: boolean; start: boolean; planner_name: string; today: string; coming: Row[]; earlier: Row[] };
 
 const STATE: Record<string, { label: string; color: string }> = {
@@ -56,6 +58,12 @@ export default function TrainingHomeScreen() {
             <Text style={[s.state, { color: st.color, borderColor: st.color + '55', backgroundColor: st.color + '12' }]} testID={`training-mine-state-${r.ticket_id}`}>{st.label}</Text>
             <Text style={s.tag}>{r.role === 'trainer' ? `You hold it · ${r.staff} staff` : `Trainer: ${r.trainer_name}`}</Text>
             {r.rate && <Text style={[s.tag, s.rate]} testID={`training-mine-rate-${r.ticket_id}`}>Tap to rate it</Text>}
+            {!!r.certificate && (
+              <TouchableOpacity style={s.cert} onPress={() => openAuthedUrl(`${apiBase()}/tickets/${r.ticket_id}/training/certificate.pdf`, true)} testID={`training-mine-certificate-${r.ticket_id}`}>
+                <Ionicons name="ribbon-outline" size={13} color="#92400E" />
+                <Text style={s.certTxt}>Certificate</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
         <Ionicons name="chevron-forward" size={16} color={Colors.textSecondary} />
@@ -84,7 +92,7 @@ export default function TrainingHomeScreen() {
         {!!data?.start && form && (
           <View style={s.card} testID="training-start-card">
             <Text style={s.cardTitle}>New training</Text>
-            <Text style={s.toolSub}>No helpdesk request needed — the staff you add are told now and reminded the day before.</Text>
+            <Text style={s.toolSub}>No helpdesk request needed — the staff you add are told now and reminded the day before, in the app and by WhatsApp.</Text>
             <TrainingPlanForm ticketId="" start onCancel={() => setForm(false)}
               onSaved={(msg) => { setForm(false); setDone(msg || 'Training planned — the staff have been told'); load(); }} />
           </View>
@@ -106,7 +114,7 @@ export default function TrainingHomeScreen() {
           </Text>
         )}
         {!!data?.coming.length && <View testID="training-mine-coming">{data.coming.map(row)}</View>}
-        {!!data?.earlier.length && <Text style={s.sub} testID="training-mine-earlier-title">Earlier · last 6 months</Text>}
+        {!!data?.earlier.length && <Text style={s.sub} testID="training-mine-earlier-title">Earlier · the last 6 months, and every training you attended</Text>}
         {data?.earlier.map(row)}
       </ScrollView>
     </SafeAreaView>
@@ -136,6 +144,8 @@ const s = StyleSheet.create({
   tags: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6 },
   tag: { fontSize: 11.5, fontWeight: '600', color: '#475569', backgroundColor: '#F1F5F9', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, overflow: 'hidden' },
   rate: { color: '#1D4ED8', backgroundColor: '#DBEAFE' },
+  cert: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
+  certTxt: { fontSize: 11.5, fontWeight: '800', color: '#92400E' },
   state: { fontSize: 11.5, fontWeight: '800', borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },
   error: { fontSize: 13.5, fontWeight: '700', color: '#B91C1C', marginTop: 30, textAlign: 'center' },
   done: { fontSize: 13, fontWeight: '700', color: '#065F46', backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 10, padding: 10, marginBottom: 10 },

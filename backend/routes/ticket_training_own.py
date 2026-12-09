@@ -43,14 +43,14 @@ def _row(t: dict, me: str, today: str, rated: set) -> dict:
         state = "today" if pl["date"] == today and live else "upcoming" if pl["date"] > today and live else "to_mark" if live else "closed"
     return {"ticket_id": t["ticket_id"], "title": t.get("title"), "date": pl["date"], "time": TT._time(pl), "place": pl.get("place") or "", "note": pl.get("note") or "",
             "trainer_name": who["name"], "planner_name": tr["planner_name"], "role": "trainer" if holds else "staff", "state": state, "staff": len(pl.get("staff") or []),
-            "rate": bool(att) and not holds and me in after.asked_ids(tr) and t["ticket_id"] not in rated}
+            "rate": bool(att) and not holds and me in after.asked_ids(tr) and t["ticket_id"] not in rated, "certificate": state == "attended"}
 
 
 async def mine(me: str) -> dict:
     from routes import ticket_training_after as after
     today = TT._today()
-    q = {"training.plan.date": {"$gte": (today - timedelta(days=BACK_DAYS)).isoformat()}, "status": {"$nin": ["rejected", "cancelled"]},
-         "$or": [{"training.staff_ids": me}, {"training.plan.trainer.employee_id": me}, {"training.planner_id": me}, {"training.attendance.attended.employee_id": me}]}
+    recent = {"training.plan.date": {"$gte": (today - timedelta(days=BACK_DAYS)).isoformat()}, "$or": [{"training.staff_ids": me}, {"training.plan.trainer.employee_id": me}, {"training.planner_id": me}]}
+    q = {"status": {"$nin": ["rejected", "cancelled"]}, "$or": [recent, {"training.attendance.attended.employee_id": me}]}   # pt.629 — a training attended stays: its certificate is here
     found = [t async for t in db.tickets.find(q, {"_id": 0, "ticket_id": 1, "title": 1, "status": 1, "training": 1})]
     rated = set(await db[after.FEEDBACK].distinct("ticket_id", {"employee_id": me, "ticket_id": {"$in": [t["ticket_id"] for t in found]}}))
     rows = [_row(t, me, today.isoformat(), rated) for t in found]
@@ -116,7 +116,7 @@ async def start_training(body: StartIn, request: Request):
     await db.ticket_comments.insert_one({"comment_id": f"CMT-{str(uuid.uuid4())[:8]}", "ticket_id": number, "comment": text, "comment_type": "update", "created_by": me, "created_by_name": p["name"],
                                          "created_by_role": actor.get("role", ""), "is_internal": False, "attachments": [], "created_at": now})
     first = p["name"].split(" ")[0].title()
-    rows = await TT._bell(doc, [i for i in ids if i != me], f"🎓 You are on a training · {number}", f"You are expected at a training on {TT._when(entry)} — {title}. {first}: {plan[:300]}", "ticket_training_invite")
+    rows = await TT._bell(doc, [i for i in ids if i != me], f"🎓 You are on a training · {number}", f"You are expected at a training on {TT._when(entry)} — {title}. {first}: {plan[:300]}", "ticket_training_invite", wa=True)
     if trainer and trainer["employee_id"] not in ids:
-        rows += await TT._bell(doc, [trainer["employee_id"]], f"🎓 You hold a training · {number}", f"You are the trainer for {title} on {TT._when(entry)}. {first}: {plan[:300]}", "ticket_training_invite")
+        rows += await TT._bell(doc, [trainer["employee_id"]], f"🎓 You hold a training · {number}", f"You are the trainer for {title} on {TT._when(entry)}. {first}: {plan[:300]}", "ticket_training_invite", wa=True)
     return {"success": True, "ticket_id": number, "plan": entry, "notified": rows, "message": f"Training planned for {TT._when(entry)} — {len(rows)} told"}

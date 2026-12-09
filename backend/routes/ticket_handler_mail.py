@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse
 
 from database import db
 from routes.procurement_quick_decide import _hhmm, _ip, _page
-from routes.ticket_escalation import OPEN_FOR_ESCALATION, UAE, _dt, _qa_to_real, clock_start, engine_settings, ticket_link
+from routes.ticket_escalation import OPEN_FOR_ESCALATION, UAE, _dt, _qa_to_real, _summary, clock_start, engine_settings, ticket_link
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ticket-handler", tags=["Ticket handler e-mail"])
@@ -160,10 +160,26 @@ async def send_first(ticket: dict, eid: str, whatsapp: Optional[str] = None) -> 
     return res
 
 
+async def _quiet_whatsapp(p: Optional[dict], t: dict, h: str, since: datetime, now: datetime) -> str:
+    """pt.629 — the WhatsApp that goes with the 'gone quiet' reminder e-mail of an emergency ticket."""
+    from routes.whatsapp_service import send_whatsapp_text
+    if not p or not p.get("mobile"):
+        return "no mobile"
+    tid = t["ticket_id"]
+    text = (f"⏳ Emergency ticket gone quiet · {_summary(t)} | Nothing has come from you on {tid} for {_age(since, now)}. Please write an update or change the status — "
+            f"this reminder comes every 24 hours until you do. | Open: {ticket_link(tid)}")
+    try:
+        r = await send_whatsapp_text(p["mobile"], text, context={"module": "routes.ticket_handler_mail", "kind": "ticket_quiet_reminder", "ticket_id": tid, "employee_id": h})
+    except Exception as e:  # noqa: BLE001
+        r = {"success": False, "error": str(e)}
+    return "sent" if r.get("success") else "suppressed" if r.get("suppressed") else f"failed: {r.get('error') or r.get('reason') or 'unknown'}"
+
+
 async def run_handler_reminders(force: bool = False, dry_run: bool = False) -> dict:
     """Hourly, inside the helpdesk working hours: every open ticket whose handler has done nothing on it since it reached them, 24 hours after
     the last e-mail (or after it reached them, for tickets from before this) → a reminder e-mail; one e-mail per person.
-    pt.628 — an emergency ticket whose handler replied and has been quiet for 24 hours since (and since the last e-mail) is reminded too."""
+    pt.628 — an emergency ticket whose handler replied and has been quiet for 24 hours since (and since the last e-mail) is reminded too;
+    pt.629 — that one also by WhatsApp, one message per quiet ticket."""
     from routes.approval_engine import _person, _send_mail
     from routes.ticket_approver_alerts import say
     now = datetime.now(timezone.utc)
@@ -210,14 +226,20 @@ async def run_handler_reminders(force: bool = False, dry_run: bool = False) -> d
                 lead = (("This emergency ticket is still open and nothing has come from you for 24 hours or more." if one else "These tickets are still open and waiting for you — an emergency ticket is reminded again when it goes quiet for 24 hours.")
                         + " Press ‘Checking now’, or open the ticket and write an update — the reminders stop as soon as you do.")
             res = await _send_mail(p, f"[Nishka One] ⏳ {head}", _mail(head, lead, cards))
+        was = {}
         for t, m, q in items:
             n = int(m.get("n") or 0) + 1
-            await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": {"handler_mail": {"to": h, "last_at": now, "n": n, "log": ((m.get("log") or []) + [{"at": now, "why": "silent" if q else "reminder", "n": n, "email": res}])[-30:]}}})
-            if res != "no email":
+            wa = await _quiet_whatsapp(p, t, h, q, now) if q else None
+            entry = {"at": now, "why": "silent" if q else "reminder", "n": n, "email": res, **({"whatsapp": wa} if q else {})}
+            await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": {"handler_mail": {"to": h, "last_at": now, "n": n, "log": ((m.get("log") or []) + [entry])[-30:]}}})
+            if res != "no email" or wa not in (None, "no mobile"):
                 await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": t["ticket_id"], "action": "handler_reminder", "performed_by": "system", "performed_by_name": "Nishka One",
-                                                     "details": f"Reminder e-mail {n} to {t.get('assigned_to_name') or h} — {why(t, q).replace(' from you', '')} · {say(res)['text']}", "created_at": now})
+                                                     "details": f"Reminder e-mail {n} to {t.get('assigned_to_name') or h} — {why(t, q).replace(' from you', '')} · {say(res)['text']}"
+                                                                + (f" · WhatsApp: {say(wa)['text']}" if q else ""), "created_at": now})
+            if q:
+                was[t["ticket_id"]] = wa
         sent += 1 if res == "sent" else 0
-        out.append({"employee_id": h, "name": items[0][0].get("assigned_to_name"), "tickets": ids, **({"silent": silent} if silent else {}), "email": res})
+        out.append({"employee_id": h, "name": items[0][0].get("assigned_to_name"), "tickets": ids, **({"silent": silent, "whatsapp": was} if silent else {}), "email": res})
     return {"checked": checked, "sent": sent, "dry_run": dry_run, "ran_at": now.isoformat(), "results": out}
 
 
@@ -327,7 +349,7 @@ async def told(t: dict) -> Optional[dict]:
             rows.append({"at": at, "what": "When the ticket reached them", "whatsapp": say(e["whatsapp"] if "whatsapp" in e else first_wa), "email": say(e.get("email")), "bell": bell(at)})
         else:
             rows.append({"at": at, "what": ("Quiet again — reminder e-mail" if e.get("why") == "silent" else "No reply yet — reminder e-mail") + (f" #{e['n']}" if e.get("n") else ""),
-                         "whatsapp": None, "email": say(e.get("email")), "bell": None})
+                         "whatsapp": say(e["whatsapp"]) if "whatsapp" in e else None, "email": say(e.get("email")), "bell": None})
     if first_note and not any(r["what"].startswith("When") for r in rows):   # reached them before the e-mail existed, or the e-mail could not be built
         at = _dt(first_note["created_at"])
         rows.append({"at": at, "what": "When the ticket reached them", "whatsapp": say(first_wa), "email": say(""), "bell": bell(at)})
@@ -361,7 +383,7 @@ async def told(t: dict) -> Optional[dict]:
         notes = [f"{first} replied on {_hhmm(done[0])} GST" + (f" · last update {_hhmm(done[-1])} GST" if done[-1] != done[0] else "")]
         quiet = await quiet_since(t, done)
         if quiet:
-            notes.append(f"Emergency ticket — a reminder e-mail goes again when nothing comes from them for 24 hours (next after {nxt(max(quiet, _dt(mine.get('last_at')) or quiet))})")
+            notes.append(f"Emergency ticket — a reminder e-mail and WhatsApp go again when nothing comes from them for 24 hours (next after {nxt(max(quiet, _dt(mine.get('last_at')) or quiet))})")
         elif t.get("emergency"):
             notes.append("Emergency ticket — it waits for the person who raised it to answer, so no reminder is running")
         else:

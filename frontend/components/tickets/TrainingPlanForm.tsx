@@ -89,7 +89,7 @@ export function TrainingPlanForm({ ticketId, plan, invite, start: fresh, onSaved
       <TextInput value={text} onChangeText={setText} multiline maxLength={600} style={[s.input, s.text]} placeholder="What the training covers and for whom" placeholderTextColor="#94A3B8" testID="training-plan-text" />
       <Text style={s.label}>Staff to attend{staff.length ? ` (${staff.length})` : ''}</Text>
       <StaffPicker value={staff} onChange={(v) => { setStaff(v); setErr(''); }} testID="training-plan-staff" />
-      <Text style={s.hint}>They get the plan now, a reminder the day before, and you tick who came after the training.</Text>
+      <Text style={s.hint}>They get the plan now and a reminder the day before — in the app and by WhatsApp — and you tick who came after the training.</Text>
       {!!err && <Text style={s.err} testID="training-plan-error">{err}</Text>}
       <View style={s.row}>
         <TouchableOpacity style={[s.btn, s.ghost]} onPress={onCancel} testID="training-plan-cancel"><Text style={[s.btnTxt, { color: '#475569' }]}>Cancel</Text></TouchableOpacity>

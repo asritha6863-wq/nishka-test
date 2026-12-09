@@ -1,6 +1,6 @@
 """pt.576 — managers and employees never download PDF / Excel / CSV files from any module.
-Only exceptions: their own payslip, Purchase Orders + supplier statements (Procurement team only) and their own travel
-trip pack. Files people uploaded themselves (ticket / request attachments, e-tickets, store documents) still open."""
+Only exceptions: their own payslip, their own training certificates, Purchase Orders + supplier statements (Procurement team
+only) and their own travel trip pack. Files people uploaded themselves (ticket / request attachments, e-tickets, store documents) still open."""
 import re
 
 from fastapi.responses import JSONResponse
@@ -14,6 +14,7 @@ _FILE_NAME = re.compile(r"filename\*?=[^;]*\.(pdf|xlsx|xlsm|xls|csv|zip)\b", re.
 _PAYSLIP = re.compile(r"^/api/payroll/payslips/([^/]+)/pdf$")
 _PO_DOCS = re.compile(r"^/api/procurement/(purchase-orders/[^/]+/(pdf|print-preview|payment-statement\.pdf)|statements/pdf)$")
 _TRIP_PACK = re.compile(r"^/api/travel/requests/([^/]+)/trip-pack\.pdf$")
+_CERTIFICATE = re.compile(r"^/api/tickets/[^/]+/training/certificate\.pdf$")   # pt.629 — the endpoint only ever gives the person's own certificate
 _UPLOADED = re.compile(r"^/api/(assets/files/|branch-docs/[^/]+/[^/]+/file$|crm/attachments/|duty-roster/sick-notes/[^/]+/file$|"
                        r"procurement/files/|tickets/[^/]+/attachments/|travel/files/|portal-assets/|users/[^/]+/signature$)")
 
@@ -45,7 +46,7 @@ async def _own_trip(trip_id: str, eid: str) -> bool:
 
 async def allowed_for_locked(path: str, user: dict) -> bool:
     eid = str(user.get("employee_id") or "")
-    if _UPLOADED.match(path) or any(_MODULE_FILES[m].match(path) for m in download_modules(user)):
+    if _UPLOADED.match(path) or _CERTIFICATE.match(path) or any(_MODULE_FILES[m].match(path) for m in download_modules(user)):
         return True
     m = _PAYSLIP.match(path)
     if m:
