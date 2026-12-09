@@ -247,7 +247,7 @@ async def upload_signature(employee_id: str, request: Request, file: UploadFile 
     try:
         png, w, h = await run_in_threadpool(_signature_png, contents)
     except Exception:  # noqa: BLE001
-        raise HTTPException(400, "Could not read the picture. Please try a PNG or JPG.")
+        raise HTTPException(400, "Could not read the picture. Please try a PNG or JPG.") from None
     path = f"{object_storage.APP_NAME}/training-certificates/signatures/{employee_id}/{uuid.uuid4().hex}.png"
     stored = await run_in_threadpool(object_storage.put_object, path, png, "image/png")
     if not stored:
