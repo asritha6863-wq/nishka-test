@@ -321,7 +321,7 @@ async def checked_plan(body: PlanIn, me: str, qa: bool) -> tuple:
     try:
         d = date.fromisoformat((body.date or "").strip()[:10])
     except ValueError:
-        raise HTTPException(400, "Give the training date as day / month / year")
+        raise HTTPException(400, "Give the training date as day / month / year") from None
     today = _today()
     if d < today or d > today + timedelta(days=366):
         raise HTTPException(400, "The training date cannot be in the past" if d < today else "The training date cannot be more than a year ahead")
@@ -438,6 +438,8 @@ async def save_attendance(ticket_id: str, body: AttendanceIn, request: Request):
                        "ticket_training_done")
     from routes.ticket_training_after import ask_feedback
     rows += await ask_feedback(t, {**tr, "attendance": att})
+    from routes.ticket_training_cert import tell_certificates   # pt.630 — the certificate, by WhatsApp
+    rows += await tell_certificates(t, {**tr, "attendance": att})
     return {"success": True, "attendance": att, "message": res.get("message"), "notified": rows}
 
 

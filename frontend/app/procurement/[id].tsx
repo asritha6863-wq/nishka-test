@@ -15,6 +15,7 @@ import { CommentsCard } from '../../components/procurement/CommentsCard';
 import { GrnList } from '../../components/procurement/GrnList';
 import { PoDateSheet } from '../../components/procurement/PoDateSheet';
 import { ResendApprovalCard } from '../../components/procurement/ResendApprovalCard';
+import { BudgetMoveCard, BudgetChoice, BudgetMoved } from '../../components/procurement/BudgetMoveCard';  // pt.630
 import { ApproverTold } from '../../components/tickets/ApproverTold';  // pt.626 — what the approvers of this step were sent
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
@@ -31,6 +32,7 @@ type PR = {
   supply_kind?: string | null; po_pay?: { locked?: string | null } | null; currency?: string; fx_text?: string; est_total_fc?: number; vat_applies?: boolean; est_subtotal?: number; est_subtotal_fc?: number; est_vat?: number; est_vat_fc?: number; est_vat_pct?: number; payment_condition?: string; with_weights?: boolean;  // pt.544
   company_seal?: boolean; po_date_preset?: { po_date: string; reason?: string } | null;  // pt.552
   can_resend_approval?: boolean; approval_resent?: { at?: string; by_name?: string; stage?: string } | null;  // pt.572
+  budget_name?: string; can_move_budget?: boolean; budget_choices?: BudgetChoice[]; budget_moved?: BudgetMoved; budget_category_id?: string | null;  // pt.630
 };
 const grams = (v?: number | null) => (v == null ? '—' : `${Number(v).toLocaleString('en-AE', { maximumFractionDigits: 3 })} g`);
 const ACTION_WORD: Record<string, string> = { approved: 'approved', rejected: 'rejected', returned: 'returned for changes', submitted: 'submitted', 'handed-back': 'handed back to IT', issued: 'issued' };
@@ -139,6 +141,8 @@ export default function RequisitionDetail() {
               </View>
             ))}
             {!!pr.budget?.headline && <Text style={[styles.budget, pr.budget.over && { color: '#B42318', backgroundColor: '#FEE4E2' }]} testID="pr-detail-budget">{pr.budget.headline}</Text>}
+            <BudgetMoveCard prId={pr.pr_id} name={pr.budget_name || pr.category_name || 'category'} itemCategory={pr.category_name} moved={pr.budget_category_id ? pr.budget_moved : null}
+              canMove={!!pr.can_move_budget} choices={pr.budget_choices || []} onDone={load} />
             {!!pr.quotations?.length && <DhText style={styles.sub} testID="pr-detail-quotes" text={`${pr.quotations.length} supplier quote${pr.quotations.length === 1 ? '' : 's'}${pr.quotations.some((q) => q.selected) ? ` · selected: ${pr.quotations.filter((q) => q.selected).map((q) => `${q.supplier_name || 'supplier'} ${money(q.total || 0, cur)}`).join(', ')}` : ''}`} />}
             {!!pr.attachments?.length && <Text style={styles.sub} testID="pr-detail-attachments">{pr.attachments.length} attachment{pr.attachments.length === 1 ? '' : 's'}: {pr.attachments.map((a) => a.name).join(', ')}</Text>}
           </View>

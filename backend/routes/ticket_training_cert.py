@@ -1,12 +1,16 @@
-"""pt.629 — training certificate. Everyone marked as attended opens a 'Certificate of Attendance' (PDF) from My trainings: the Nishka
-emblem, the topic, what was covered and when, signed by the trainer of that training, the Operations Head and the Chairman.
-The signatures are put there on purpose by an admin (portal → Training Planner → Certificate signatures). A profile signature is the
-purchase-order signature and is only used when the admin copies it over."""
+"""pt.629 / pt.630 — training certificates (PDF): the Nishka emblem, the topic, what was covered and when.
+  • everyone marked as attended: 'Certificate of Attendance' — under My trainings, and told by WhatsApp the moment the attendance is saved
+  • the trainer: 'Certificate of Conducting' for every training held
+  • whoever opens the attendance report (the planner, HR, admins): anybody's certificate of a training, from that report
+Signed by the trainer of that training, the Operations Head and the Chairman — with the signature each of them already keeps on the
+profile (the one printed on purchase orders). Only when a different one is wanted on certificates does an admin upload it in the portal
+(Training Planner → Certificate signatures)."""
 import io
 import unicodedata
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
@@ -39,11 +43,18 @@ async def _fixed() -> list:
     return [{"label": label, "employee_id": e, "name": found[e].get("name") or e} for label, e in FIXED if e in found]
 
 
-async def signers_of(trainer: dict, qa: bool) -> list:
-    """The signature boxes of one certificate: the trainer of that training, then the Operations Head and the Chairman."""
+async def _profile(ids: list) -> dict:
+    """The signature each person keeps on the profile (drawn or uploaded once — the one on purchase orders)."""
+    return {u["employee_id"]: u["signature"] async for u in db.users.find({"employee_id": {"$in": ids}, "signature.path": {"$exists": True}}, {"_id": 0, "employee_id": 1, "signature": 1})}
+
+
+async def signers_of(trainer: dict, qa: bool, own: bool = False) -> list:
+    """The signature boxes of one certificate: the trainer of that training (not on his own certificate), then the Operations Head and
+    the Chairman — each with the signature uploaded for certificates, else the one on the profile."""
     store = await _store(qa)
-    rows = [{"label": "Trainer", **trainer}] + [x for x in await _fixed() if x["employee_id"] != trainer["employee_id"]]
-    return [{**r, "signature": store.get(r["employee_id"])} for r in rows]
+    rows = ([] if own else [{"label": "Trainer", "employee_id": trainer["employee_id"], "name": trainer["name"]}]) + [x for x in await _fixed() if x["employee_id"] != trainer["employee_id"]]
+    prof = await _profile([r["employee_id"] for r in rows])
+    return [{**r, "signature": store.get(r["employee_id"]) or prof.get(r["employee_id"])} for r in rows]
 
 
 # ── the PDF ───────────────────────────────────────────────────────────
@@ -64,7 +75,8 @@ def _logo():
 
 
 def build(c: dict) -> bytes:
-    """One landscape A4 page. c = {name, employee_id, title, covered, date, time, place, number, marked_by, marked_at, signers[{label, name, image}]}"""
+    """One landscape A4 page. c = {kind: attended | held, name, employee_id, title, covered, date, time, place, number, count, marked_by,
+    marked_at, signers[{label, name, image}]}"""
     from reportlab.lib.colors import HexColor
     from reportlab.lib.enums import TA_CENTER
     from reportlab.lib.pagesizes import A4, landscape
@@ -76,7 +88,8 @@ def build(c: dict) -> bytes:
     plum, rose, gold, soft = HexColor("#36121B"), HexColor("#C04365"), HexColor("#B8893A"), HexColor("#6B5560")
     buf = io.BytesIO()
     pdf = canvas.Canvas(buf, pagesize=(W, H))
-    pdf.setTitle(_txt(f"Certificate of Attendance - {c['name']}"))
+    held = c.get("kind") == "held"   # the trainer's own certificate
+    pdf.setTitle(_txt(f"Certificate of {'Conducting' if held else 'Attendance'} - {c['name']}"))
     pdf.setAuthor("Nishka Jewellery")
 
     def line(text, y, font, size, color, space=0.0, width=W - 150, cx=W / 2):
@@ -119,17 +132,17 @@ def build(c: dict) -> bytes:
         pdf.drawImage(logo, W / 2 - 28, H - 104, width=56, height=57, mask="auto", preserveAspectRatio=True)
     line("NISHKA", H - 121, "Times-Bold", 15, plum, space=6)   # the wordmark of the company's own papers (helpers/po_pdf.py)
     line("MOMENTOUS JEWELLERY", H - 132, "Helvetica", 6.5, plum, space=3)
-    line("CERTIFICATE OF ATTENDANCE", H - 169, "Times-Bold", 30, plum, space=1.5)
+    line("CERTIFICATE OF CONDUCTING" if held else "CERTIFICATE OF ATTENDANCE", H - 169, "Times-Bold", 30, plum, space=1.5)
     pdf.setStrokeColor(gold)
     pdf.setLineWidth(1)
     pdf.line(W / 2 - 70, H - 182, W / 2 + 70, H - 182)
     line("This is to certify that", H - 207, "Times-Italic", 13, soft)
     line(c["name"], H - 241, "Times-Bold", 27, rose)
     line(f"Employee ID {c['employee_id']}", H - 258, "Helvetica", 9, soft)
-    line("attended the training", H - 281, "Times-Italic", 13, soft)
+    line("conducted the training" if held else "attended the training", H - 281, "Times-Italic", 13, soft)
     y = block(c["title"], H - 291, "Times-Bold", 19, plum, 50)
     when = " · ".join(x for x in (date.fromisoformat(c["date"]).strftime("%A, %d %B %Y"), c.get("time"), c.get("place")) if x)
-    line(f"held on {when}", y - 18, "Helvetica", 10.5, plum)
+    line(f"held on {when}" + (f" · {c['count']} staff attended" if held and c.get("count") else ""), y - 18, "Helvetica", 10.5, plum)
     if _txt(c.get("covered")):
         line("WHAT THE TRAINING COVERED", y - 42, "Helvetica-Bold", 7.5, soft, space=1.5)
         block(c["covered"], y - 48, "Times-Roman", 11.5, plum, y - 48 - 162)
@@ -169,23 +182,65 @@ def _file(pdf: bytes, name: str) -> Response:
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{name}.pdf"'})
 
 
+async def _ticket(ticket_id: str) -> dict:
+    t = await db.tickets.find_one({"ticket_id": ticket_id, "status": {"$nin": ["rejected", "cancelled"]}}, {"_id": 0, "ticket_id": 1, "title": 1, "created_by": 1, "training": 1})
+    if not ((t or {}).get("training") or {}).get("plan"):
+        raise HTTPException(404, "Training not found")
+    return t
+
+
+async def cert_for(t: dict, eid: str) -> Optional[dict]:
+    """One person's certificate of one training, once its attendance is saved: marked as attended → Attendance; the trainer →
+    Conducting; anybody else → None."""
+    tr = t["training"]
+    pl, att, who = tr["plan"], tr.get("attendance") or {}, TT.trainer_of(tr)
+    held = eid == who["employee_id"]
+    person = who if held else next((x for x in att.get("attended") or [] if x["employee_id"] == eid), None)
+    if not att.get("at") or not person:
+        return None
+    qa = await TT._qa(str(t.get("created_by") or ""))
+    return {"kind": "held" if held else "attended", "name": person["name"], "employee_id": eid, "title": t.get("title") or "Training", "covered": pl.get("note") or "", "date": pl["date"],
+            "time": TT._time(pl), "place": pl.get("place") or "", "number": f"{t['ticket_id']}-{eid}" + ("-T" if held else ""), "count": len(att.get("attended") or []),
+            "marked_by": att.get("by_name") or tr["planner_name"], "marked_at": att.get("at"), "signers": await _with_images(await signers_of(who, qa, own=held))}
+
+
 @router.get("/{ticket_id}/training/certificate.pdf", dependencies=[Depends(gate("training", "Training"))])
 async def certificate(ticket_id: str, request: Request):
-    """The signed-in person's own certificate for a training they attended (nobody opens somebody else's)."""
+    """The signed-in person's own certificate: for a training they attended, or one they held as the trainer."""
     me = TT._actor(request)["employee_id"]
-    t = await db.tickets.find_one({"ticket_id": ticket_id, "status": {"$nin": ["rejected", "cancelled"]}}, {"_id": 0, "ticket_id": 1, "title": 1, "created_by": 1, "training": 1})
-    tr = (t or {}).get("training") or {}
-    if not tr.get("plan"):
-        raise HTTPException(404, "Training not found")
-    pl, att, who = tr["plan"], tr.get("attendance") or {}, TT.trainer_of(tr)
-    person = next((x for x in att.get("attended") or [] if x["employee_id"] == me), None)
-    if not person or me == who["employee_id"]:
-        raise HTTPException(403, "The certificate is for the staff who attended this training — it is there once the attendance is marked")
-    qa = await TT._qa(str(t.get("created_by") or ""))
-    cert = {"name": person["name"], "employee_id": me, "title": t.get("title") or "Training", "covered": pl.get("note") or "", "date": pl["date"], "time": TT._time(pl),
-            "place": pl.get("place") or "", "number": f"{ticket_id}-{me}", "marked_by": att.get("by_name") or tr["planner_name"], "marked_at": att.get("at"),
-            "signers": await _with_images(await signers_of(who, qa))}
+    cert = await cert_for(await _ticket(ticket_id), me)
+    if not cert:
+        raise HTTPException(403, "The certificate is for the staff who attended this training and for its trainer — it is there once the attendance is marked")
     return _file(await run_in_threadpool(build, cert), f"Training_Certificate_{ticket_id}_{me}")
+
+
+@router.get("/{ticket_id}/training/certificates/{employee_id}.pdf")
+async def certificate_of(ticket_id: str, employee_id: str, request: Request):
+    """pt.630 — whoever opens the attendance report (the planner, HR, admins) opens anybody's certificate of that training."""
+    actor = TT._actor(request)
+    if not await TT.can_calendar(actor):
+        raise HTTPException(403, "Other people's certificates are for the training planner, HR and admins")
+    t = await _ticket(ticket_id)
+    if await TT._qa(str(t.get("created_by") or "")) != await TT._qa(actor["employee_id"]):   # as in the report: QA test trainings only for QA accounts
+        raise HTTPException(404, "Training not found")
+    cert = await cert_for(t, employee_id)
+    if not cert:
+        raise HTTPException(404, "No certificate — this person neither attended nor held this training")
+    return _file(await run_in_threadpool(build, cert), f"Training_Certificate_{ticket_id}_{employee_id}")
+
+
+async def tell_certificates(t: dict, tr: dict) -> list:
+    """pt.630 — right after the attendance is saved: everyone who attended hears by WhatsApp (and the app bell) that the certificate is
+    ready, with the link that opens it. Once per person and training."""
+    from routes.ticket_escalation import _app_url, _ping
+    who, tid = TT.trainer_of(tr)["employee_id"], t["ticket_id"]
+    ids = [x["employee_id"] for x in (tr.get("attendance") or {}).get("attended") or [] if x["employee_id"] != who and x["employee_id"] not in (tr.get("cert_told") or [])]
+    if not ids:
+        return []
+    await db.tickets.update_one({"ticket_id": tid}, {"$addToSet": {"training.cert_told": {"$each": ids}}})
+    title = f"🎓 Your certificate · {tid}"
+    msg = f"You attended {t.get('title')} on {TT._day(tr['plan']['date'])}. Your Certificate of Attendance is ready — it stays under Training → My trainings."
+    return [await _ping(i, title, msg, f"{title} | {msg} | Open: {_app_url()}/training?certificate={tid}", "ticket_training_certificate", tid) for i in ids]
 
 
 # ── the signatures on it (admin portal → Training Planner) ────────────
@@ -199,7 +254,7 @@ def _admin(request: Request) -> dict:
 
 async def _payload(qa: bool) -> dict:
     """Who signs the certificates: the planner, everyone else who held a training in the last six months, the Operations Head and
-    the Chairman — and whether a signature for certificates is kept for each."""
+    the Chairman — and the signature each certificate carries: `shows` = uploaded (for certificates) | profile | None (name only)."""
     p = await TT.current_planner(qa)
     rows = [{"label": "Trainer — plans the trainings", "employee_id": p["employee_id"], "name": p["name"]}] if p else []
     qa_ids = await db.users.distinct("employee_id", {"is_test_account": True})
@@ -209,9 +264,10 @@ async def _payload(qa: bool) -> dict:
     rows += await _fixed()
     rows = [r for i, r in enumerate(rows) if r["employee_id"] not in {x["employee_id"] for x in rows[:i]}]   # each person once — the first line wins
     store = await _store(qa)
-    prof = set(await db.users.distinct("employee_id", {"employee_id": {"$in": [r["employee_id"] for r in rows]}, "signature.path": {"$exists": True}}))
+    prof = await _profile([r["employee_id"] for r in rows])
     return {"qa": qa, "signers": [{**r, "has": bool(store.get(r["employee_id"])), "profile": r["employee_id"] in prof,
-                                   **{k: (store.get(r["employee_id"]) or {}).get(k) for k in ("at", "by_name", "source")}} for r in rows]}
+                                   "shows": "uploaded" if store.get(r["employee_id"]) else "profile" if r["employee_id"] in prof else None,
+                                   **{k: (store.get(r["employee_id"]) or {}).get(k) for k in ("at", "by_name")}} for r in rows]}
 
 
 async def _signer(employee_id: str, request: Request) -> tuple:
@@ -236,7 +292,7 @@ async def list_signers(request: Request):
 
 @router.post("/training/certificate/signers/{employee_id}/signature")
 async def upload_signature(employee_id: str, request: Request, file: UploadFile = File(...)):
-    """A picture of the handwritten signature (PNG / JPG / WEBP) — printed in that person's box on every certificate."""
+    """A picture of the handwritten signature (PNG / JPG / WEBP) for certificates only — used instead of the one on the profile."""
     from routes.users import SIGNATURE_MAX_BYTES, _signature_png
     actor, qa, _ = await _signer(employee_id, request)
     if not (file.content_type or "").startswith("image/"):
@@ -255,16 +311,6 @@ async def upload_signature(employee_id: str, request: Request, file: UploadFile 
     return await _keep(employee_id, qa, actor, {"path": stored.get("path") or path, "w": w, "h": h, "source": "uploaded"})
 
 
-@router.post("/training/certificate/signers/{employee_id}/use-profile")
-async def use_profile_signature(employee_id: str, request: Request):
-    """Copy the signature the person keeps on the profile (the one printed on purchase orders) over to the certificates."""
-    actor, qa, row = await _signer(employee_id, request)
-    sig = (await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "signature": 1}) or {}).get("signature") or {}
-    if not sig.get("path"):
-        raise HTTPException(400, f"{row['name']} has no signature on the profile yet — upload a picture of it instead")
-    return await _keep(employee_id, qa, actor, {"path": sig["path"], "w": sig.get("w"), "h": sig.get("h"), "source": "profile"})
-
-
 @router.post("/training/certificate/signers/{employee_id}/remove")
 async def remove_signature(employee_id: str, request: Request):
     qa = await TT._qa(_admin(request)["employee_id"])
@@ -274,10 +320,11 @@ async def remove_signature(employee_id: str, request: Request):
 
 @router.get("/training/certificate/signers/{employee_id}/signature")
 async def signature_picture(employee_id: str, request: Request):
-    sig = (await _store(await TT._qa(_admin(request)["employee_id"]))).get(employee_id) or {}
+    """The signature this person's box carries on a certificate now (the one uploaded for certificates, else the profile one)."""
+    sig = (await _store(await TT._qa(_admin(request)["employee_id"]))).get(employee_id) or (await _profile([employee_id])).get(employee_id) or {}
     got = await run_in_threadpool(object_storage.get_object, sig["path"]) if sig.get("path") else None
     if not got:
-        raise HTTPException(404, "No signature for certificates is kept for this person")
+        raise HTTPException(404, "No signature is kept for this person")
     return Response(got[0], media_type="image/png", headers={"Cache-Control": "private, no-store"})
 
 
@@ -286,7 +333,7 @@ async def sample(request: Request):
     """How a certificate looks right now, with the signatures on file — for the admins."""
     qa = await TT._qa(_admin(request)["employee_id"])
     p = await TT.current_planner(qa) or {"employee_id": "", "name": "The trainer"}
-    cert = {"name": "EMPLOYEE NAME", "employee_id": "000", "title": "Diamond grading basics", "date": TT._today().isoformat(), "time": "10:00 am – 12:00 pm", "place": "Head Office",
+    cert = {"kind": "attended", "name": "EMPLOYEE NAME", "employee_id": "000", "title": "Diamond grading basics", "date": TT._today().isoformat(), "time": "10:00 am – 12:00 pm", "place": "Head Office",
             "covered": "The 4 Cs with stones on the table — cut, colour, clarity and carat — and how to explain them to a customer.", "number": "SAMPLE", "marked_by": p["name"],
             "marked_at": None, "signers": await _with_images(await signers_of({"employee_id": p["employee_id"], "name": p["name"]}, qa))}
     return _file(await run_in_threadpool(build, cert), "Training_Certificate_Sample")

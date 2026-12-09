@@ -1,4 +1,6 @@
-"""pt.285 — Monthly budgets per category (company-wide + per-store overrides) and the over-budget check used by approvals."""
+"""pt.285 — Monthly budgets per category (company-wide + per-store overrides) and the over-budget check used by approvals.
+pt.630 — a request is paid from the budget of its own category unless an approver or the Procurement team moved it to another one
+(`budget_category_id`, e.g. an iPhone bought for a promotion: IT & Electronics item, Marketing budget)."""
 import asyncio
 import logging
 import re
@@ -9,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import db
+from routes import procurement_alerts as alerts
 from routes import procurement_catalog as catalog
 
 logger = logging.getLogger(__name__)
@@ -16,6 +19,15 @@ router = APIRouter(prefix="/api/procurement", tags=["procurement-budget"])
 UAE = timedelta(hours=4)
 SPEND_TYPES = ("purchase", "bill")
 SPEND_STATUSES = ("approved", "po_created", "invoice_created", "closed")
+PAYS = {"$ifNull": ["$budget_category_id", {"$ifNull": ["$category_id", "other"]}]}   # pt.630 — the budget a request is paid from, inside a Mongo pipeline
+
+
+def paying(pr: dict) -> str:
+    return str(pr.get("budget_category_id") or pr.get("category_id") or "other").lower()
+
+
+def paying_name(pr: dict) -> str:
+    return pr.get("budget_category_name") or pr.get("category_name") or paying(pr)
 
 
 def _r2(v) -> float:
@@ -61,7 +73,7 @@ async def budgets_for(settings: dict, month: str) -> dict:
 async def approved_spend(month: str, category_id: Optional[str] = None, branch: Optional[str] = None, exclude_pr: Optional[str] = None) -> float:
     q = {"request_type": {"$in": list(SPEND_TYPES)}, "status": {"$in": list(SPEND_STATUSES)}, "approved_at": {"$regex": f"^{month}"}}
     if category_id:
-        q["category_id"] = category_id
+        q["$expr"] = {"$eq": [PAYS, category_id]}
     if branch:
         q["branch"] = branch.upper()
     if exclude_pr:
@@ -75,7 +87,7 @@ async def spent_matrix(month: str) -> dict:
     out = {}
     async for r in db.proc_requisitions.aggregate([
         {"$match": {"request_type": {"$in": list(SPEND_TYPES)}, "status": {"$in": list(SPEND_STATUSES)}, "approved_at": {"$regex": f"^{month}"}}},
-        {"$group": {"_id": {"c": {"$ifNull": ["$category_id", "other"]}, "b": "$branch"}, "v": {"$sum": "$est_total"}}}]):
+        {"$group": {"_id": {"c": PAYS, "b": "$branch"}, "v": {"$sum": "$est_total"}}}]):
         c = out.setdefault(r["_id"]["c"], {"company": 0.0, "branches": {}})
         c["company"] = _r2(c["company"] + r["v"])
         c["branches"][r["_id"]["b"]] = _r2(c["branches"].get(r["_id"]["b"], 0) + r["v"])
@@ -92,7 +104,7 @@ async def snapshot(pr: dict, settings: dict, month: Optional[str] = None) -> Opt
     """Would approving this request push the month over its category budget (company and/or this store)? None when no budget is set."""
     if (pr.get("request_type") or "purchase") not in SPEND_TYPES:
         return None
-    cid = (pr.get("category_id") or "other").lower()
+    cid, name = paying(pr), paying_name(pr)
     month = month or current_month()
     b = (await budgets_for(settings, month)).get(cid)
     if not b:
@@ -104,9 +116,9 @@ async def snapshot(pr: dict, settings: dict, month: Optional[str] = None) -> Opt
     spent_co, spent_br = await asyncio.gather(approved_spend(month, cid, None, pr.get("pr_id")) if b.get("amount") else asyncio.sleep(0, 0.0),
                                               approved_spend(month, cid, branch, pr.get("pr_id")) if want_store else asyncio.sleep(0, 0.0))   # pt.573 — together
     if b.get("amount"):
-        lines.append(_line(b["amount"], spent_co, amount, "company", f"{pr.get('category_name') or cid} · company"))
+        lines.append(_line(b["amount"], spent_co, amount, "company", f"{name} · company"))
     if want_store:
-        lines.append(_line(b["branches"][branch], spent_br, amount, "store", f"{pr.get('category_name') or cid} · {branch}"))
+        lines.append(_line(b["branches"][branch], spent_br, amount, "store", f"{name} · {branch}"))
     if not lines:
         return None
     over = [l for l in lines if l["over"]]
@@ -120,6 +132,64 @@ async def snapshot(pr: dict, settings: dict, month: Optional[str] = None) -> Opt
 # ─────────────────────────────── routes ───────────────────────────────
 class BudgetsIn(BaseModel):
     category_budgets: dict
+
+
+class MoveIn(BaseModel):
+    category_id: str
+    note: Optional[str] = ""
+
+
+def can_move(pr: dict, actor: dict, caps: dict, heads: dict) -> bool:
+    """pt.630 — the budget a request is paid from is changed by its approvers and the Procurement team only — from the moment it is
+    sent for approval; never by the person who raised it."""
+    from routes.procurement import PO_PHASE, PR_STAGES, _can_act
+    if (pr.get("request_type") or "purchase") not in SPEND_TYPES or pr.get("status") not in (*PR_STAGES, *PO_PHASE):
+        return False
+    if caps["admin"]:
+        return True
+    if str((pr.get("requested_by") or {}).get("employee_id") or "") == str(actor.get("employee_id") or ""):
+        return False
+    return bool(caps["procurement"]) or any(_can_act({**pr, "status": s}, caps, actor, heads, own=True) for s in pr.get("stages") or [])
+
+
+@router.post("/requisitions/{pr_id}/budget")
+async def move_budget(pr_id: str, body: MoveIn, request: Request):
+    """Pay this request from another category's budget (or back from its own). While it waits for approval the Budget Controller
+    step follows: other people may give it, it may fall away or be added (see procurement.rebudget)."""
+    from routes import procurement as P
+    actor, settings, caps = await P._ctx(request)
+    pr = await P._get_pr(pr_id, actor, caps)
+    if not can_move(pr, actor, caps, await alerts.branch_heads()):
+        raise HTTPException(status_code=403, detail="Only the approvers of this request and the Procurement team can change the budget it is paid from")
+    cid, note = (body.category_id or "").strip().lower(), (body.note or "").strip()[:300]
+    cat = await catalog.get_category(cid)
+    if not cat or cat.get("is_active") is False:
+        raise HTTPException(status_code=400, detail="Pick a budget from the list")
+    was = paying_name(pr)
+    if cid == paying(pr):
+        raise HTTPException(status_code=400, detail=f"{pr['number']} is already paid from the {was} budget")
+    own = cid == str(pr.get("category_id") or "other").lower()   # back to the budget of its own category
+    new = {**pr, "budget_category_id": None if own else cid, "budget_category_name": None if own else cat["name"]}
+    ts = P._now()
+    text = f"Paid from the {cat['name']} budget instead of {was}" + (f" — {note}" if note else "")
+    upd = {"budget_category_id": new["budget_category_id"], "budget_category_name": new["budget_category_name"], "updated_at": ts,
+           "budget_moved": {"from": was, "to": cat["name"], "by": P._who(actor), "at": ts, "note": note},
+           "budget": await snapshot(new, settings, None if pr["status"] in P.PR_STAGES else str(pr.get("approved_at") or "")[:7] or None)}
+    hist, moved_on = [P._hist(actor, "budget_moved", text)], False
+    if pr["status"] in P.PR_STAGES:
+        step, rows, moved_on = await P.rebudget({**new, "budget": upd["budget"]}, settings)
+        upd.update(step)
+        hist += rows
+    got = await db.proc_requisitions.update_one({"pr_id": pr_id, "status": pr["status"]}, {"$set": upd, "$push": {"history": {"$each": hist}}})
+    if not got.modified_count:
+        raise HTTPException(status_code=409, detail="This request moved on a moment ago — open it again")
+    await P._audit(actor, "pr_budget_moved", "requisition", pr_id, pr["number"], text, pr["branch"])
+    if moved_on:   # the Budget Controller step fell away, or other people give it now → they are told
+        fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
+        if fresh["status"] != pr["status"]:
+            await P._sync_linked_ticket(fresh, "stage", actor, text)
+        alerts.kick(alerts.notify_stage(fresh, fresh["status"], actor, settings, reason="forwarded"))
+    return await P.get_requisition(pr_id, request)
 
 
 async def _ctx(request: Request):

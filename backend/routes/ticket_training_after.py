@@ -139,7 +139,7 @@ async def report_data(actor: dict, month: Optional[str]) -> dict:
             count(x, "missed")
         stars = [r["stars"] for r in got.values()]
         trainings.append({"ticket_id": t["ticket_id"], "title": t.get("title"), "date": pl["date"], "day": TT._day(pl["date"]), "time": TT._time(pl), "place": pl.get("place") or "",
-                          "trainer": TT.trainer_of(tr)["name"], "planner": tr["planner_name"], "requester": t.get("created_by_name"), "store": t.get("store_name") or t.get("store_id") or "",
+                          "trainer": TT.trainer_of(tr)["name"], "trainer_id": TT.trainer_of(tr)["employee_id"], "planner": tr["planner_name"], "requester": t.get("created_by_name"), "store": t.get("store_name") or t.get("store_id") or "",
                           "invited": att.get("invited") or 0, "attended": came, "absent": gone, "rating": round(sum(stars) / len(stars), 1) if stars else None, "answers": len(stars)})
     a, b = sum(len(x["attended"]) for x in trainings), sum(len(x["absent"]) for x in trainings)
     return {"month": m, "label": date(int(m[:4]), int(m[5:]), 1).strftime("%B %Y"), "trainings": trainings,

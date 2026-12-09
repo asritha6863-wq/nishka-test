@@ -1,5 +1,5 @@
 """pt.576 — managers and employees never download PDF / Excel / CSV files from any module.
-Only exceptions: their own payslip, their own training certificates, Purchase Orders + supplier statements (Procurement team
+Only exceptions: their own payslip, training certificates (their own; HR and the training planner: of the staff), Purchase Orders + supplier statements (Procurement team
 only) and their own travel trip pack. Files people uploaded themselves (ticket / request attachments, e-tickets, store documents) still open."""
 import re
 
@@ -14,7 +14,8 @@ _FILE_NAME = re.compile(r"filename\*?=[^;]*\.(pdf|xlsx|xlsm|xls|csv|zip)\b", re.
 _PAYSLIP = re.compile(r"^/api/payroll/payslips/([^/]+)/pdf$")
 _PO_DOCS = re.compile(r"^/api/procurement/(purchase-orders/[^/]+/(pdf|print-preview|payment-statement\.pdf)|statements/pdf)$")
 _TRIP_PACK = re.compile(r"^/api/travel/requests/([^/]+)/trip-pack\.pdf$")
-_CERTIFICATE = re.compile(r"^/api/tickets/[^/]+/training/certificate\.pdf$")   # pt.629 — the endpoint only ever gives the person's own certificate
+# pt.629 — the person's own certificate · pt.630 — anybody's, for whoever opens the attendance report (the endpoint checks that itself)
+_CERTIFICATE = re.compile(r"^/api/tickets/[^/]+/training/(certificate|certificates/[^/]+)\.pdf$")
 _UPLOADED = re.compile(r"^/api/(assets/files/|branch-docs/[^/]+/[^/]+/file$|crm/attachments/|duty-roster/sick-notes/[^/]+/file$|"
                        r"procurement/files/|tickets/[^/]+/attachments/|travel/files/|portal-assets/|users/[^/]+/signature$)")
 

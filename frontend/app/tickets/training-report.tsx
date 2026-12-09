@@ -1,5 +1,5 @@
 // pt.614 — Training attendance report: a month's trainings for the planner, HR and admins — who attended, who missed (and where they
-// were rebooked), the ratings — with Excel and PDF downloads for the records.
+// were rebooked), the ratings — with Excel and PDF downloads for the records. pt.630 — a tap on a name opens that person's certificate.
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -12,7 +12,7 @@ import Colors from '../../constants/Colors';
 import { api, openAuthedUrl } from '../../services/api';
 
 type Person = { employee_id: string; name: string; stars?: number | null; rebooked_to?: string | null; attended?: number; missed?: number };
-type Training = { ticket_id: string; title?: string; day: string; time?: string; place?: string; trainer: string; invited: number; attended: Person[]; absent: Person[]; rating?: number | null; answers: number };
+type Training = { ticket_id: string; title?: string; day: string; time?: string; place?: string; trainer: string; trainer_id?: string; invited: number; attended: Person[]; absent: Person[]; rating?: number | null; answers: number };
 type Data = { month: string; label: string; trainings: Training[]; totals: { trainings: number; attended: number; missed: number; rate: number | null }; people: Person[] };
 
 const thisMonth = () => new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 7);   // UAE
@@ -31,6 +31,13 @@ export default function TrainingReportScreen() {
   }, [month]);
   const go = (m: string) => { setData(null); setError(''); setMonth(m); };
   const file = (ext: string) => openAuthedUrl(`${apiBase()}/tickets/training/report.${ext}?month=${month}`);
+  const cert = (ticket: string, eid: string) => openAuthedUrl(`${apiBase()}/tickets/${ticket}/training/certificates/${eid}.pdf`, true);
+  const pill = (t: Training, eid: string, label: string, id: string) => (
+    <TouchableOpacity key={id} style={s.cert} onPress={() => cert(t.ticket_id, eid)} testID={`training-report-cert-${t.ticket_id}-${id}`}>
+      <Ionicons name="ribbon-outline" size={12} color="#92400E" />
+      <Text style={s.certTxt}>{label}</Text>
+    </TouchableOpacity>
+  );
   const tile = (label: string, value: string | number, id: string) => (
     <View style={s.tile} testID={`training-report-${id}`}><Text style={s.tileValue}>{value}</Text><Text style={s.tileLabel}>{label}</Text></View>
   );
@@ -66,9 +73,11 @@ export default function TrainingReportScreen() {
                 <Text style={s.when}>{[t.day, t.time, t.place].filter(Boolean).join(' · ')}</Text>
                 <Text style={s.cardTitle} numberOfLines={2}>{t.title}</Text>
                 <Text style={s.meta}>Trainer: {t.trainer} · {t.ticket_id}{t.rating != null ? ` · ★ ${t.rating} (${t.answers})` : ''}</Text>
-                <Text style={s.came} testID={`training-report-attended-${t.ticket_id}`}>
-                  Attended ({t.attended.length}{t.invited ? ` of ${t.invited}` : ''}): <Text style={s.names}>{t.attended.map((p) => `${p.name}${p.stars ? ` ★${p.stars}` : ''}`).join(' · ')}</Text>
-                </Text>
+                <Text style={s.came} testID={`training-report-attended-${t.ticket_id}`}>Attended ({t.attended.length}{t.invited ? ` of ${t.invited}` : ''}) · tap a name for the certificate</Text>
+                <View style={s.certs} testID={`training-report-certs-${t.ticket_id}`}>
+                  {t.attended.filter((p) => p.employee_id !== t.trainer_id).map((p) => pill(t, p.employee_id, `${p.name}${p.stars ? ` ★${p.stars}` : ''}`, p.employee_id))}
+                  {!!t.trainer_id && pill(t, t.trainer_id, `Trainer · ${t.trainer}`, 'trainer')}
+                </View>
                 {t.absent.length > 0 && (
                   <Text style={s.gone} testID={`training-report-missed-${t.ticket_id}`}>
                     Missed ({t.absent.length}): <Text style={s.names}>{t.absent.map((p) => `${p.name}${p.rebooked_to ? ` → ${p.rebooked_to}` : ' (not rebooked)'}`).join(' · ')}</Text>
@@ -113,6 +122,9 @@ const s = StyleSheet.create({
   came: { fontSize: 12.5, fontWeight: '800', color: '#065F46', lineHeight: 18, marginTop: 8 },
   gone: { fontSize: 12.5, fontWeight: '800', color: '#B45309', lineHeight: 18, marginTop: 4 },
   names: { fontWeight: '500', color: '#1E293B' },
+  certs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  cert: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
+  certTxt: { fontSize: 11.5, fontWeight: '700', color: '#92400E' },
   section: { fontSize: 12, fontWeight: '800', color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 18, marginBottom: 8 },
   person: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: Colors.border, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12, marginBottom: 5 },
   personName: { flex: 1, fontSize: 13, fontWeight: '700', color: Colors.textPrimary },

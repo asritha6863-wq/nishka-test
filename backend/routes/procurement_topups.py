@@ -92,7 +92,7 @@ async def request_topup(pr_id: str, body: TopupIn, request: Request):
     snap = pr["budget"]
     worst = max((ln for ln in snap["lines"] if ln["over"]), key=lambda ln: ln["over_by"])
     t = {"topup_id": str(uuid.uuid4()), "number": await next_number("BTU"), "pr_id": pr_id, "pr_number": pr["number"], "category_id": snap["category_id"],
-         "category_name": pr.get("category_name"), "branch": pr.get("branch"), "target": "company" if worst["scope"] == "company" else str(pr.get("branch") or "").upper(),
+         "category_name": budget.paying_name(pr), "branch": pr.get("branch"), "target": "company" if worst["scope"] == "company" else str(pr.get("branch") or "").upper(),
          "month": snap["month"], "scope": body.scope, "amount": round(float(body.amount), 2), "over_by": worst["over_by"], "reason": body.reason.strip(),
          "status": "pending_finance", "requested_by": _who(actor), "created_at": _now(), "history": [_hist(actor, "requested", body.reason.strip())]}
     await db[COLL].insert_one(dict(t))
@@ -100,7 +100,7 @@ async def request_topup(pr_id: str, body: TopupIn, request: Request):
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$push": {"history": _hist(actor, "budget_topup_requested", note)}})
     await _audit(actor, "budget_topup_requested", "requisition", pr_id, pr["number"], note, pr.get("branch", ""))
     alerts.kick(_notify(t, pr, _ids(settings, "finance_ids"), f"💰 Budget top-up to approve · {pr['number']}",
-                        f"{actor.get('name')} asks for extra {pr.get('category_name')} budget so this request fits.", actor, settings, "budget_topup_request"))
+                        f"{actor.get('name')} asks for extra {budget.paying_name(pr)} budget so this request fits.", actor, settings, "budget_topup_request"))
     return _public(t, actor, caps, settings)
 
 

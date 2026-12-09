@@ -12,6 +12,7 @@ import { DateInput } from '../components/DateInput';
 import { PoDateFields, badPoDate } from '../components/PoDate.jsx';
 import { OrnamentTag } from '../components/LineExtras.jsx';
 import { BudgetTopup } from '../components/BudgetTopup.jsx';
+import { BudgetMove } from '../components/BudgetMove.jsx';
 import { BankCheckNotice, bankText } from '../components/BankCheck.jsx';
 import { ResendApproval } from '../components/ResendApproval.jsx';
 import { useAcceptance, AcceptNote, AcceptBadge, optionHint } from '../components/Acceptance';
@@ -186,6 +187,7 @@ export default function RequisitionDetail() {
           {overBudget && pr.status === 'pending_finance' && pr.can_act && <div className="mt-1 text-[12px]">Finance can still approve — an <b>override note</b> is required.</div>}
         </Notice></div>
       )}
+      <BudgetMove pr={pr} onDone={reload} />
       <BudgetTopup pr={pr} onDone={reload} />
       <BankCheckNotice check={pr.bank_check} />
       {pr.budget_override && <div className="mb-4"><Notice tone="warn" testId="pr-budget-override-note"><b>Approved over budget</b> by {pr.budget_override.by?.name} on {fmtDateTime(pr.budget_override.at)} — “{pr.budget_override.note}” ({pr.budget_override.headline})</Notice></div>}

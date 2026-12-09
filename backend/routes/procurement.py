@@ -59,6 +59,9 @@ DEFAULT_SETTINGS = {
     "budget_ids": [],
     "operations_ids": [],
     "coo_threshold": 50000.0,
+    # pt.630 — owner 09/12/2026: the Budget Controller is asked only for a request ABOVE this amount (AED incl. VAT) that also takes
+    # the month over its budget; up to it, or within budget, the step is skipped (0 = no amount limit: only 'within budget' skips it)
+    "budget_free_upto": 50000.0,
     "vat_pct": 5.0,
     "currency": "AED",
     "price_tolerance_pct": 2.0,
@@ -627,6 +630,7 @@ class SettingsUpdate(BaseModel):
     budget_ids: Optional[List[str]] = None
     operations_ids: Optional[List[str]] = None
     coo_threshold: Optional[float] = None
+    budget_free_upto: Optional[float] = None   # pt.630
     vat_pct: Optional[float] = None
     price_tolerance_pct: Optional[float] = None
     company_name: Optional[str] = None
@@ -913,10 +917,10 @@ async def me(request: Request):
         # pt.322 — categories whose PO this person raises → "Reorder stock" shortcut
         "po_categories": [{"category_id": c["category_id"], "name": c["name"], "color": c.get("color")} async for c in
                           db.proc_categories.find({"po_issuer_ids": str(actor.get("employee_id") or ""), "is_active": {"$ne": False}}, {"_id": 0, "category_id": 1, "name": 1, "color": 1})],
-        "settings": {k: settings[k] for k in ("coo_threshold", "vat_pct", "currency", "price_tolerance_pct", "aging_working_days", "ho_branch", "bills_skip_operations", "stage_order", "md_threshold", "purchase_finance_stage", "skip_store_head_ho", "admin_inbox_own_only", "auto_setup_tickets")},
+        "settings": {k: settings[k] for k in ("coo_threshold", "budget_free_upto", "vat_pct", "currency", "price_tolerance_pct", "aging_working_days", "ho_branch", "bills_skip_operations", "stage_order", "md_threshold", "purchase_finance_stage", "skip_store_head_ho", "admin_inbox_own_only", "auto_setup_tickets")},
         "chain": [{"key": s, "label": STAGE_LABELS[s]} for s in _type_stages("purchase", settings, with_category=False)],
         # pt.283/313 — chain preview per request type (optional steps appear only when the category has a validator / owner, the total is above the MD threshold…)
-        "chains": {t: [{"key": s, "label": STAGE_LABELS[s], "optional": s in ("pending_category_head", "pending_line_manager", "pending_tech_validation", "pending_md", "pending_store_head", "pending_cluster_head")} for s in _type_stages(t, settings, with_category=True, with_line_manager=True, with_validation=True, est_total=(_r2(settings.get("md_threshold")) or 0) + 1)] for t in REQUEST_TYPES},
+        "chains": {t: [{"key": s, "label": STAGE_LABELS[s], "optional": s in ("pending_category_head", "pending_line_manager", "pending_tech_validation", "pending_md", "pending_store_head", "pending_cluster_head", "pending_budget")} for s in _type_stages(t, settings, with_category=True, with_line_manager=True, with_validation=True, est_total=(_r2(settings.get("md_threshold")) or 0) + 1)] for t in REQUEST_TYPES},
         "request_types": [{"key": t, "label": TYPE_LABELS[t]} for t in REQUEST_TYPES],
         # pt.305 — who approves MY need first (empty for management)
         "line_manager": await _line_manager_people(str(actor.get("employee_id") or "")),
@@ -974,6 +978,8 @@ async def update_settings(body: SettingsUpdate, request: Request):
         raise HTTPException(status_code=400, detail="Back-date limit must count from 'created' (the day the PO was created) or 'today'")
     if "coo_threshold" in upd and upd["coo_threshold"] < 0:
         raise HTTPException(status_code=400, detail="Threshold must be ≥ 0")
+    if "budget_free_upto" in upd and upd["budget_free_upto"] < 0:
+        raise HTTPException(status_code=400, detail="The Budget Controller limit must be 0 or more (0 = no amount limit)")
     if "aging_working_days" in upd and not (0.5 <= upd["aging_working_days"] <= 30):
         raise HTTPException(status_code=400, detail="Aging limit must be between 0.5 and 30 working days")
     if "delivery_lead_days" in upd and not (0 <= upd["delivery_lead_days"] <= 14):
@@ -1543,6 +1549,54 @@ def _first_stage(pr: dict, heads: dict) -> tuple:
     return "pending_budget", ["pending_store_head"]
 
 
+def _budget_free(pr: dict, settings: dict) -> str:
+    """pt.630 — owner's rule: the Budget Controller is asked only for a request above the limit that ALSO takes the month over its
+    budget (or has no budget to be measured against). → why the step is not needed ('' = it is needed)."""
+    free, snap = _r2(settings.get("budget_free_upto")), pr.get("budget")
+    if free > 0 and _r2(pr.get("est_total")) <= free:
+        return f"Budget Controller step skipped — requests up to AED {free:,.0f} do not need it"
+    if snap and not snap.get("over"):
+        return f"Budget Controller step skipped — {snap['headline'][:1].lower()}{snap['headline'][1:]}"
+    return ""
+
+
+async def _budget_people(pr: dict, settings: dict) -> list:
+    """pt.630 — who gives the Budget Controller approval, any one of them: the head(s) of the budget that pays (that category's
+    heads), the head of the requester's department and the Finance head(s). Never the requester."""
+    requester = str((pr.get("requested_by") or {}).get("employee_id") or "")
+    cat = await catalog.get_category(budget.paying(pr)) or {}
+    ids = [str(x) for x in cat.get("owner_ids") or []] + [str(await alerts.requester_dept_head(pr, settings) or "")] + [str(x) for x in settings.get("finance_ids") or []]
+    return [x for x in dict.fromkeys(ids) if x and x != requester]
+
+
+async def rebudget(pr: dict, settings: dict) -> tuple:
+    """pt.630 — the budget of a WAITING request was changed (pr already carries the new one and its snapshot): who gives the Budget
+    Controller approval now, and is that step still needed? → ($set fields, history rows, True when people must be told: the
+    request moved on to the next step, or other people give the Budget Controller approval it waits for)."""
+    stages, status = list(pr.get("stages") or []), pr["status"]
+    has = "pending_budget" in stages
+    if status not in stages or (has and stages.index("pending_budget") < stages.index(status)):
+        return {}, [], False   # that step is behind it already
+    people, free, i = await _budget_people(pr, settings), _budget_free(pr, settings), stages.index(status)
+    upd, skipped = {"budget_approver_ids": people}, list(pr.get("skipped_stages") or [])
+    note = lambda text: {"at": _now(), "by": {"employee_id": "system", "name": "Nishka One"}, "action": "stage_skipped", "note": text}   # noqa: E731
+    if has and free and stages[-1] != "pending_budget":
+        stages.remove("pending_budget")
+        upd.update({"stages": stages, "skipped_stages": list(dict.fromkeys([*skipped, "pending_budget"]))})
+        if status == "pending_budget":
+            upd.update({"status": stages[i], "stage_entered_at": _now()})   # the step after it — Operations or Finance
+        return upd, [note(free)], status == "pending_budget"
+    if has:
+        return upd, [], status == "pending_budget" and set(people) != {str(x) for x in pr.get("budget_approver_ids") or []}
+    money = [k for k, s in enumerate(stages) if s in ("pending_operations", "pending_finance", "pending_md")]
+    if not free and money and money[0] > i:   # needed now, and the money steps are still ahead → it goes in front of them
+        stages.insert(money[0], "pending_budget")
+        upd.update({"stages": stages, "skipped_stages": [s for s in skipped if s != "pending_budget"]})
+        why = (pr.get("budget") or {}).get("headline") or "no monthly budget is set for it"
+        return upd, [{**note(f"Budget Controller step added — above AED {_r2(settings.get('budget_free_upto')):,.0f} and {why[:1].lower()}{why[1:]}"), "action": "stage_added"}], False
+    return upd, [], False
+
+
 def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     """pt.283 — (stages, skipped, notes) for THIS requisition from its type + category + branch.
     Category Head only when the category has owners other than the requester."""
@@ -1606,17 +1660,22 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
     if rtype == "bill" and settings.get("bills_skip_operations"):
         skipped.append("pending_operations")
     money = _money_stages(rtype, settings, _r2(pr.get("est_total")))
-    # pt.499 — Budget is the requester's department head; when that person already approves an earlier step, one approval covers both
+    # pt.499 / 630 — Budget: see _budget_people; when everyone who could give it already approves an earlier step, one approval covers both
     budget_by = {str(x) for x in (pr.get("budget_approver_ids") or []) if str(x)}
     earlier = set(lm if "pending_line_manager" in stages else []) | set(store_heads) | set(cluster) | set(validators) | set(owners)
-    if "pending_budget" in money and budget_by and pre and budget_by <= {pre}:
+    free = _budget_free(pr, settings)
+    if "pending_budget" in money and free:
+        money = [s for s in money if s != "pending_budget"]
+        skipped.append("pending_budget")
+        notes.append(free)
+    elif "pending_budget" in money and budget_by and pre and budget_by <= {pre}:
         money = [s for s in money if s != "pending_budget"]
         skipped.append("pending_budget")
         notes.append(f"Budget step skipped — {pre_note}")
     elif "pending_budget" in money and budget_by and budget_by <= earlier:
         money = [s for s in money if s != "pending_budget"]
         skipped.append("pending_budget")
-        notes.append("Budget approver (department head) already approves an earlier step — one approval covers both")
+        notes.append("The Budget Controller approvers already approve an earlier step — one approval covers both")
     if "pending_md" in money:
         notes.append(f"Total above AED {_r2(settings.get('md_threshold')):,.0f} — Managing Director approval added after Operations")
     stages.extend(money)
@@ -1674,17 +1733,17 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
         if dept_head and str(dept_head) != requester_id and str(dept_head) not in owners:
             owners.append(str(dept_head))
     head_label = "Category Head" if not dept_head else (f"{pr['for_department'].title()} Dept Head" if not (cat or {}).get("owner_ids") else "Category & Dept Heads")
-    budget_head = await alerts.requester_dept_head(pr, settings)  # pt.499 — Budget step is department-wise
-    budget_ids = [budget_head] if budget_head else []
+    budget_ids = await _budget_people(pr, settings)   # pt.630 — head of the budget that pays · the requester's department head · the Finance head
     cluster_ids = await _cluster_head_ids(pr, heads, settings)
-    pr = {**pr, "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": validators, "budget_approver_ids": budget_ids, "cluster_head_ids": cluster_ids}
+    snap = await budget.snapshot(pr, settings)  # pt.285 — over-budget flag travels with the request
+    pr = {**pr, "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": validators, "budget_approver_ids": budget_ids, "cluster_head_ids": cluster_ids, "budget": snap}
     stages, skipped, notes = _build_stages(pr, settings, heads)
     notes = extra_notes + notes
     ts = _now()
     upd = {"status": stages[0], "stages": stages, "submitted_at": ts, "stage_entered_at": ts, "updated_at": ts, "skipped_stages": skipped,
            "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": [v for v in validators if v != requester_id], "dept_head_id": str(dept_head) if dept_head else None, "category_head_label": head_label,
            "budget_approver_ids": budget_ids, "cluster_head_ids": cluster_ids if "pending_cluster_head" in stages else [],
-           "budget": await budget.snapshot(pr, settings),  # pt.285 — over-budget flag travels with the request
+           "budget": snap,
            "issuer_ids": sorted({*owners, *[str(x) for x in (settings.get("issue_ids") or [])]}) if pr.get("request_type") == "issue" else []}
     hist = [_hist(actor, "submitted")]
     if (upd["budget"] or {}).get("over"):
@@ -1969,6 +2028,9 @@ async def get_requisition(pr_id: str, request: Request):
         pr["bank_check"] = await bank_state(pr["bill"]["supplier_id"], pr["bill"]["bank"])
     if pr["status"] in ("draft", *PR_STAGES):
         pr["budget"] = await budget.snapshot(pr, settings)  # live while the request is open; frozen once decided
+    pr["budget_name"] = budget.paying_name(pr)   # pt.630 — the budget it is paid from; its approvers / Procurement may move it
+    pr["can_move_budget"] = budget.can_move(pr, actor, caps, heads)
+    pr["budget_choices"] = [{"category_id": c["category_id"], "name": c["name"]} for c in await catalog.list_categories() if c["category_id"] != budget.paying(pr)] if pr["can_move_budget"] else []
     from routes import procurement_topups as topups   # pt.556 — budget top-up requests
     pr["budget_topups"], pr["can_request_topup"] = await topups.for_pr(pr, actor, caps, settings)
     from routes import procurement_payreq as payreq
@@ -4556,7 +4618,7 @@ def _spend_scope(actor: dict, caps: dict, cats: list, settings: Optional[dict] =
 
 
 def _cat_in(categories: list) -> dict:
-    return {"$expr": {"$in": [{"$ifNull": ["$category_id", "other"]}, categories]}}
+    return {"$expr": {"$in": [budget.PAYS, categories]}}   # pt.630 — spend is shown under the budget that pays
 
 
 @router.get("/spend")
@@ -4581,7 +4643,7 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     base = {**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": ["approved", "po_created", "invoice_created", "closed"]}}
     rows = await db.proc_requisitions.aggregate([
         {"$match": {**base, "approved_at": {"$regex": f"^{month}"}}},
-        {"$group": {"_id": {"c": {"$ifNull": ["$category_id", "other"]}, "cn": {"$ifNull": ["$category_name", "Other"]}, "d": dept_expr}, "value": {"$sum": "$est_total"}, "n": {"$sum": 1},
+        {"$group": {"_id": {"c": budget.PAYS, "cn": {"$ifNull": ["$budget_category_name", {"$ifNull": ["$category_name", "Other"]}]}, "d": dept_expr}, "value": {"$sum": "$est_total"}, "n": {"$sum": 1},
                     "bills": {"$sum": {"$cond": [{"$eq": ["$request_type", "bill"]}, "$est_total", 0]}}}},
     ]).to_list(500)
     prev_total = await db.proc_requisitions.aggregate([{"$match": {**base, "approved_at": {"$regex": f"^{prev}"}}}, {"$group": {"_id": None, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}]).to_list(1)
@@ -4589,7 +4651,7 @@ async def spend_by_category(request: Request, month: Optional[str] = None):
     store_rows = await db.proc_requisitions.aggregate([
         {"$match": {**base, "approved_at": {"$regex": f"^{month}"}}},
         {"$lookup": {"from": "proc_purchase_orders", "let": {"p": "$pr_id"}, "pipeline": [{"$match": {"$expr": {"$eq": ["$pr_id", "$$p"]}, "status": {"$ne": "cancelled"}}}, {"$project": {"_id": 0, "branch": 1}}, {"$limit": 1}], "as": "po"}},
-        {"$group": {"_id": {"c": {"$ifNull": ["$category_id", "other"]}, "b": {"$ifNull": [{"$first": "$po.branch"}, "$branch"]}}, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}},
+        {"$group": {"_id": {"c": budget.PAYS, "b": {"$ifNull": [{"$first": "$po.branch"}, "$branch"]}}, "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}},
     ]).to_list(500)
     names = await store_names()
     stores: dict = {}

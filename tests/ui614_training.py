@@ -264,9 +264,9 @@ async def main():
         v = lambda k: pg.locator(T(k) + ":visible")  # noqa: E731
         ok("report: this month, with totals", await text(v("training-report-month")) == TODAY.strftime("%B %Y") and int(await text(v("training-report-count").locator("div").first)) >= 2
            and "%" in await text(v("training-report-rate")), (await text(v("training-report-month")), await text(v("training-report-totals"))))
-        ok("…a training lists who attended and who missed, with where he was rebooked", "Attended (1 of 2): QA-STAFF (TEST)" in await text(v(f"training-report-attended-{U1}"))
+        ok("…a training lists who attended and who missed, with where he was rebooked", "Attended (1 of 2)" in await text(v(f"training-report-attended-{U1}")) and "QA-STAFF (TEST)" in await text(v(f"training-report-certs-{U1}"))
            and f"Missed (1): QA-MANAGER (TEST) → {U2}" in await text(v(f"training-report-missed-{U1}")) and f"→ {fu}" in await text(v(f"training-report-missed-{U3}"))
-           and "★4" in await text(v(f"training-report-attended-{U3}")) and "Trainer: QA-ADMIN (TEST)" in await text(v(f"training-report-item-{U1}")), await text(v(f"training-report-item-{U1}")))
+           and "★4" in await text(v(f"training-report-certs-{U3}")) and "Trainer: QA-ADMIN (TEST)" in await text(v(f"training-report-item-{U1}")), await text(v(f"training-report-item-{U1}")))
         ok("…and the count per employee; Excel and PDF are offered", "missed" in await text(v("training-report-person-9011")) and await v("training-report-xlsx").count() == 1 and await v("training-report-pdf").count() == 1)
         await pg.screenshot(path=SS + "report.jpg", quality=40, type="jpeg")
         await v("training-report-prev").first.click()

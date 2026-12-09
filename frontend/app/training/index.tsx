@@ -1,10 +1,12 @@
 // pt.628 — Training module (Home): every employee sees the trainings they are on; the training planner starts a training himself
 // (no helpdesk request first); the planner, HR, admins and the people added in the Permission Center open the calendar and the report.
-// pt.629 — a training someone attended carries their certificate (PDF).
-import React, { useCallback, useState } from 'react';
+// pt.629 — a training someone attended carries their certificate (PDF). pt.630 — so does a training someone held; the WhatsApp sent
+// when the attendance is marked lands here with ?certificate=<ticket> and offers that certificate at the top.
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
 import { apiBase } from '../../components/assets/shared';
@@ -12,6 +14,7 @@ import { trainingDay } from '../../components/tickets/TrainingPanel';
 import { TrainingPlanForm } from '../../components/tickets/TrainingPlanForm';
 import Colors from '../../constants/Colors';
 import { api, openAuthedUrl } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
 
 type Row = { ticket_id: string; title?: string; date: string; time?: string; place?: string; note?: string; trainer_name: string; planner_name: string; role: 'trainer' | 'staff'; state: string; staff: number; rate: boolean; certificate?: boolean };
 type Home = { calendar: boolean; start: boolean; planner_name: string; today: string; coming: Row[]; earlier: Row[] };
@@ -23,6 +26,11 @@ const STATE: Record<string, { label: string; color: string }> = {
 
 export default function TrainingHomeScreen() {
   const router = useRouter();
+  const { certificate } = useLocalSearchParams<{ certificate?: string }>();
+  const { user, isLoading } = useAuthStore();
+  useEffect(() => {  // the WhatsApp link, signed out → sign in first, then straight back here
+    if (!isLoading && !user?.employee_id && certificate) AsyncStorage.setItem('post_login_route', `/training?certificate=${certificate}`).finally(() => router.replace('/login' as any));
+  }, [isLoading, user?.employee_id, certificate, router]);
   const [data, setData] = useState<Home | null>(null);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -59,7 +67,7 @@ export default function TrainingHomeScreen() {
             <Text style={s.tag}>{r.role === 'trainer' ? `You hold it · ${r.staff} staff` : `Trainer: ${r.trainer_name}`}</Text>
             {r.rate && <Text style={[s.tag, s.rate]} testID={`training-mine-rate-${r.ticket_id}`}>Tap to rate it</Text>}
             {!!r.certificate && (
-              <TouchableOpacity style={s.cert} onPress={() => openAuthedUrl(`${apiBase()}/tickets/${r.ticket_id}/training/certificate.pdf`, true)} testID={`training-mine-certificate-${r.ticket_id}`}>
+              <TouchableOpacity style={s.cert} onPress={() => cert(r.ticket_id)} testID={`training-mine-certificate-${r.ticket_id}`}>
                 <Ionicons name="ribbon-outline" size={13} color="#92400E" />
                 <Text style={s.certTxt}>Certificate</Text>
               </TouchableOpacity>
@@ -71,6 +79,8 @@ export default function TrainingHomeScreen() {
     );
   };
   const none = data && !data.coming.length && !data.earlier.length;
+  const cert = (id: string) => openAuthedUrl(`${apiBase()}/tickets/${id}/training/certificate.pdf`, true);
+  const ready = certificate ? data?.earlier.find((r) => r.ticket_id === certificate && r.certificate) : undefined;
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
@@ -83,6 +93,18 @@ export default function TrainingHomeScreen() {
         {!data && !error && <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />}
         {!!error && <Text style={s.error} testID="training-home-error">{error}</Text>}
         {!!done && <Text style={s.done} testID="training-start-done">{done}</Text>}
+        {!!ready && (
+          <View style={s.ready} testID="training-certificate-ready">
+            <Ionicons name="ribbon" size={26} color="#B45309" />
+            <View style={{ flex: 1 }}>
+              <Text style={s.readyTitle}>Your certificate is ready</Text>
+              <Text style={s.toolSub} numberOfLines={2}>{ready.title} · {trainingDay(ready.date)}</Text>
+            </View>
+            <TouchableOpacity style={s.readyBtn} onPress={() => cert(ready.ticket_id)} testID="training-certificate-open">
+              <Text style={s.startTxt}>Open</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         {!!data?.start && !form && (
           <TouchableOpacity style={s.start} onPress={() => { setDone(''); setForm(true); }} testID="training-start-btn">
             <Ionicons name="add-circle-outline" size={20} color="#fff" />
@@ -114,7 +136,7 @@ export default function TrainingHomeScreen() {
           </Text>
         )}
         {!!data?.coming.length && <View testID="training-mine-coming">{data.coming.map(row)}</View>}
-        {!!data?.earlier.length && <Text style={s.sub} testID="training-mine-earlier-title">Earlier · the last 6 months, and every training you attended</Text>}
+        {!!data?.earlier.length && <Text style={s.sub} testID="training-mine-earlier-title">Earlier · the last 6 months, and every training you attended or held</Text>}
         {data?.earlier.map(row)}
       </ScrollView>
     </SafeAreaView>
@@ -144,6 +166,9 @@ const s = StyleSheet.create({
   tags: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6 },
   tag: { fontSize: 11.5, fontWeight: '600', color: '#475569', backgroundColor: '#F1F5F9', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, overflow: 'hidden' },
   rate: { color: '#1D4ED8', backgroundColor: '#DBEAFE' },
+  ready: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FCD34D', borderRadius: 14, padding: 14, marginBottom: 10 },
+  readyTitle: { fontSize: 15, fontWeight: '800', color: '#78350F' },
+  readyBtn: { backgroundColor: '#B45309', borderRadius: 999, paddingHorizontal: 18, paddingVertical: 10 },
   cert: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FCD34D', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
   certTxt: { fontSize: 11.5, fontWeight: '800', color: '#92400E' },
   state: { fontSize: 11.5, fontWeight: '800', borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, overflow: 'hidden' },

@@ -435,6 +435,8 @@ def _pr_rows(pr: dict) -> list:
     rb = pr.get("requested_by") or {}
     rows = [("Requisition", pr.get("number", "")), ("Type", pr.get("type_label") or {"issue": "Issue from HO store", "bill": "Bill / expense approval"}.get(pr.get("request_type") or "", "Purchase")),
             ("Category", pr.get("category_name") or "—"), ("Store", pr.get("branch", ""))]
+    if pr.get("budget_category_name"):   # pt.630 — moved to another budget by an approver / Procurement
+        rows.append(("Paid from", f"{pr['budget_category_name']} budget"))
     if pr.get("for_department"):
         rows.append(("For department", pr["for_department"]))
     if (pr.get("for_employee") or {}).get("name"):

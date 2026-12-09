@@ -146,8 +146,8 @@ def certificate_part(Ad, Mg, Dr, St, tid):
     early = get(url, St)
     r = post(f"/tickets/{tid}/training/attendance", Dr, {"attended": ["9013"]})
     rows = {k: next((x for x in get("/tickets/training/home", h).json()["earlier"] if x["ticket_id"] == tid), {}) for k, h in (("came", St), ("missed", Mg), ("planner", Dr))}
-    ok("before the attendance is marked there is no certificate (403); once it is, 'My trainings' offers it to who attended — not to who missed it, not to the trainer",
-       early.status_code == 403 and r.status_code == 200 and [rows[k].get("certificate") for k in ("came", "missed", "planner")] == [True, False, False], (early.status_code, r.text[:150], rows))
+    ok("before the attendance is marked there is no certificate (403); once it is, 'My trainings' offers it to who attended and (pt.630) to the trainer who held it — not to who missed it",
+       early.status_code == 403 and r.status_code == 200 and [rows[k].get("certificate") for k in ("came", "missed", "planner")] == [True, False, True], (early.status_code, r.text[:150], rows))
     c = get(url, St)
     text, images, size = pdf_of(c) if c.status_code == 200 else ("", 0, (0, 0))
     locked = requests.post(API + "/login", json={"employee_id": "9013", "password": u.PW}, timeout=60).json()["user"].get("can_download")
@@ -161,8 +161,8 @@ def certificate_part(Ad, Mg, Dr, St, tid):
        "QA-DIRECTOR (TEST) Trainer" in text and "JAVEED KERNDOLLY AZEEZ Operations Head" in text and "Chairman" in text and f"Certificate no. {tid}-9013" in text
        and "attendance recorded by QA-DIRECTOR (TEST) on " in text and "issued through Nishka One" in text, text[-400:])
     no = {k: get(url, h).status_code for k, h in (("missed", Mg), ("trainer", Dr), ("admin", Ad))}
-    ok("nobody else gets it: who missed the training, the trainer, an admin → 403; not signed in → 401; no such training / a ticket that is not a training → 404",
-       no == {"missed": 403, "trainer": 403, "admin": 403} and requests.get(API + url, timeout=60).status_code == 401
+    ok("nobody else gets it: who missed the training, an admin → 403 (the trainer has his own, pt.630); not signed in → 401; no such training / a ticket that is not a training → 404",
+       no == {"missed": 403, "trainer": 200, "admin": 403} and requests.get(API + url, timeout=60).status_code == 401
        and get("/tickets/TKT-NONE-629/training/certificate.pdf", St).status_code == 404 and get("/tickets/TKT-QA628-HR/training/certificate.pdf", St).status_code == 404, no)
     db.tickets.update_one({"ticket_id": tid}, {"$set": {"training.plan.date": (TODAY - timedelta(days=400)).isoformat()}})
     old = {k: next((x for x in get("/tickets/training/home", h).json()["earlier"] if x["ticket_id"] == tid), None) for k, h in (("came", St), ("missed", Mg))}
@@ -176,26 +176,25 @@ def signatures_part(Ad, Dr, St, tid, images):
     s = get("/tickets/training/certificate/signers", Ad)
     rows = {x["employee_id"]: x for x in (s.json().get("signers") or [])} if s.status_code == 200 else {}
     ok("portal data · who signs: the planner first ('Trainer — plans the trainings'), the Operations Head, the Chairman — none has a certificate signature yet; "
-       "the profile signature (purchase orders) is only offered, never taken by itself",
+       "the profile signature (purchase orders) is used by itself where there is one (pt.630)",
        s.status_code == 200 and s.json()["qa"] is True and list(rows)[0] == "9012" and rows["9012"]["label"] == "Trainer — plans the trainings" and rows["007"]["label"] == "Operations Head"
-       and rows["001"]["label"] == "Chairman" and not any(x["has"] for x in rows.values()) and rows["007"]["profile"] is True and rows["9012"]["profile"] is False, s.text[:400])
+       and rows["001"]["label"] == "Chairman" and not any(x["has"] for x in rows.values()) and rows["007"]["profile"] is True and rows["007"]["shows"] == "profile" and rows["9012"]["profile"] is False
+       and rows["9012"]["shows"] is None, s.text[:400])
     ok("only admins: an employee and the planner get 403 on the list, the upload and the sample; not signed in → 401",
        [get("/tickets/training/certificate/signers", h).status_code for h in (St, Dr)] == [403, 403] and requests.get(SIGNERS, timeout=60).status_code == 401
        and requests.post(f"{SIGNERS}/9012/signature", headers=St, files={"file": ("s.png", png(), "image/png")}, timeout=60).status_code == 403
        and get("/tickets/training/certificate/sample.pdf", St).status_code == 403)
     bad = {"not a signer": requests.post(f"{SIGNERS}/9013/signature", headers=Ad, files={"file": ("s.png", png(), "image/png")}, timeout=60),
            "not a picture": requests.post(f"{SIGNERS}/9012/signature", headers=Ad, files={"file": ("s.txt", b"hello", "text/plain")}, timeout=60),
-           "unreadable": requests.post(f"{SIGNERS}/9012/signature", headers=Ad, files={"file": ("s.png", b"not a png", "image/png")}, timeout=60),
-           "no profile signature": requests.post(f"{SIGNERS}/9012/use-profile", headers=Ad, timeout=60)}
-    ok("refused: a person who signs no certificate · a file that is not a picture · a picture that cannot be read · 'use the profile signature' when there is none",
-       [x.status_code for x in bad.values()] == [400] * 4 and bad["not a signer"].json()["detail"].startswith("Certificate signatures are kept for the trainers")
-       and bad["no profile signature"].json()["detail"] == "QA-DIRECTOR (TEST) has no signature on the profile yet — upload a picture of it instead", {k: (v.status_code, v.text[:90]) for k, v in bad.items()})
+           "unreadable": requests.post(f"{SIGNERS}/9012/signature", headers=Ad, files={"file": ("s.png", b"not a png", "image/png")}, timeout=60)}
+    ok("refused: a person who signs no certificate · a file that is not a picture · a picture that cannot be read",
+       [x.status_code for x in bad.values()] == [400] * 3 and bad["not a signer"].json()["detail"].startswith("Certificate signatures are kept for the trainers"), {k: (v.status_code, v.text[:90]) for k, v in bad.items()})
     up = requests.post(f"{SIGNERS}/9012/signature", headers=Ad, files={"file": ("s.png", png(), "image/png")}, timeout=120)
     row = next((x for x in (up.json().get("signers") or []) if x["employee_id"] == "9012"), {}) if up.status_code == 200 else {}
     doc = db.helpdesk_engine_settings.find_one({"key": "training"}) or {}
     pic = get("/tickets/training/certificate/signers/9012/signature", Ad)
     ok("the admin uploads a picture of the trainer's signature: kept for certificates (who and when), shown back as a picture; a QA admin only ever changes the test set — the real one is untouched",
-       up.status_code == 200 and row.get("has") is True and row.get("source") == "uploaded" and row.get("by_name") and pic.status_code == 200 and pic.headers["content-type"] == "image/png"
+       up.status_code == 200 and row.get("has") is True and row.get("shows") == "uploaded" and row.get("by_name") and pic.status_code == 200 and pic.headers["content-type"] == "image/png"
        and "9012" in (doc.get("qa_cert_signatures") or {}) and doc.get("cert_signatures") == real0, (up.status_code, up.text[:200]))
     c = get(f"/tickets/{tid}/training/certificate.pdf", St)
     sm = get("/tickets/training/certificate/sample.pdf", Ad)
@@ -241,16 +240,16 @@ async def screens(b, errs, tid):
     await pg.wait_for_timeout(2500)
     await u.go(pg, "training-planner", T("tc-sign-row-9012"))
     txt = await pg.inner_text(T("tc-card"))
-    ok("portal · Training Planner has 'Certificate signatures': the trainer, the Operations Head and the Chairman, each 'No signature yet', with 'Upload a signature' and 'Open a sample certificate'",
+    ok("portal · Training Planner has 'Certificate signatures': the trainer (no profile signature: 'No signature yet' + 'Upload a signature'), the Operations Head ('Uses the profile signature') and the Chairman, and 'Open a sample certificate'",
        "Certificate signatures" in txt and await pg.locator(T("tc-sign-row-007")).count() == 1 and await pg.locator(T("tc-sign-row-001")).count() == 1 and await pg.is_visible(T("tc-sample"))
-       and await pg.inner_text(T("tc-sign-status-9012")) == "No signature yet" and await pg.is_visible(T("tc-sign-upload-9012")) and await pg.locator(T("tc-sign-profile-007")).count() == 1
-       and await pg.locator(T("tc-sign-profile-9012")).count() == 0, txt[:300])
+       and await pg.inner_text(T("tc-sign-status-9012")) == "No signature yet" and await pg.is_visible(T("tc-sign-upload-9012")) and await pg.inner_text(T("tc-sign-status-007")) == "Uses the profile signature"
+       and await pg.locator("[data-testid^='tc-sign-profile-']").count() == 0, txt[:300])
     await pg.set_input_files(T("tc-sign-file-9012"), {"name": "sign.png", "mimeType": "image/png", "buffer": png()})
     await pg.wait_for_function("document.querySelector('[data-testid=\"tc-msg\"]').textContent.startsWith('Signature saved')", timeout=60000)
     await pg.wait_for_selector(T("tc-sign-img-9012"), timeout=60000)
     await pg.wait_for_function("(document.querySelector('[data-testid=\"tc-sign-img-9012\"]') || {}).naturalWidth > 0", timeout=60000)
-    ok("portal · a picture is uploaded for the trainer: 'Signature on file', the picture is shown, the message says it is on every certificate from now on",
-       await pg.inner_text(T("tc-sign-status-9012")) == "Signature on file" and (await pg.inner_text(T("tc-msg"))).startswith("Signature saved") and await pg.is_visible(T("tc-sign-remove-9012")))
+    ok("portal · a picture is uploaded for the trainer: 'Uploaded for certificates', the picture is shown, the message says it is on every certificate from now on",
+       await pg.inner_text(T("tc-sign-status-9012")) == "Uploaded for certificates" and (await pg.inner_text(T("tc-msg"))).startswith("Signature saved") and await pg.is_visible(T("tc-sign-remove-9012")))
     await pg.locator(T("tc-card")).scroll_into_view_if_needed()
     await pg.screenshot(path=SS + "portal_signatures.jpg", quality=40, type="jpeg")
     await pg.click(T("tc-sign-remove-9012"))

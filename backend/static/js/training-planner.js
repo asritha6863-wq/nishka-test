@@ -46,13 +46,15 @@ function _tpRender(c, msg, bad) {
   _tcLoad();
 }
 
-// pt.629 — Certificate signatures: who signs the training certificates, and the signature kept for certificates for each of them.
+// pt.629 / 630 — Certificate signatures: who signs the training certificates. Each box carries the signature the person already keeps
+// on the profile (the purchase-order one); a picture uploaded here is used on certificates instead.
 function _tcCard() {
   return '<div class="card" data-testid="tc-card" style="max-width:760px;margin-top:16px">'
     + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0">Certificate signatures</h3>'
     + '<button class="btn btn-outline" onclick="window.open(authUrl(API + \'/tickets/training/certificate/sample.pdf\'))" data-testid="tc-sample">Open a sample certificate</button></div>'
-    + '<p style="font-size:13px;color:#666;margin:6px 0 12px">Staff marked as attended download a Certificate of Attendance from the Training tile of the app. It is signed by the trainer of that training, '
-    + 'the Operations Head and the Chairman. A box without a signature here shows the name only. These signatures are used on certificates and nowhere else.</p>'
+    + '<p style="font-size:13px;color:#666;margin:6px 0 12px">Staff marked as attended get a Certificate of Attendance (Training tile of the app, and by WhatsApp); the trainer gets a Certificate of Conducting. '
+    + 'They are signed by the trainer of that training, the Operations Head and the Chairman with <b>the signature each of them already keeps on the profile</b> — the one used on purchase orders. '
+    + 'Nothing has to be uploaded here. Upload a picture only when a different signature should appear on certificates.</p>'
     + '<div id="tc-body" data-testid="tc-body" style="font-size:13px;color:#666">Loading…</div>'
     + '<p id="tc-msg" data-testid="tc-msg" style="font-size:13px;font-weight:600;margin-top:10px;min-height:18px"></p></div>';
 }
@@ -72,20 +74,21 @@ function _tcShow(d, msg) {
   var base = API + '/tickets/training/certificate/signers/';
   document.getElementById('tc-body').innerHTML = d.signers.map(function (s) {
     var id = _tpEsc(s.employee_id);
-    var state = s.has
-      ? '<span style="color:#047857;font-weight:600" data-testid="tc-sign-status-' + id + '">Signature on file</span> <span style="color:#64748B">· ' + (s.source === 'profile' ? 'copied from the profile' : 'uploaded')
-        + ' ' + _tpEsc(_tpWhen(s.at)) + ' by ' + _tpEsc(s.by_name || '') + '</span>'
-      : '<span style="color:#B45309;font-weight:600" data-testid="tc-sign-status-' + id + '">No signature yet</span> <span style="color:#64748B">· the certificate shows the name only</span>';
+    var state = s.shows === 'uploaded'
+      ? '<span style="color:#047857;font-weight:600" data-testid="tc-sign-status-' + id + '">Uploaded for certificates</span> <span style="color:#64748B">· ' + _tpEsc(_tpWhen(s.at)) + ' by ' + _tpEsc(s.by_name || '')
+        + (s.profile ? ' · used instead of the profile signature' : '') + '</span>'
+      : s.shows === 'profile'
+        ? '<span style="color:#047857;font-weight:600" data-testid="tc-sign-status-' + id + '">Uses the profile signature</span> <span style="color:#64748B">· the one on purchase orders</span>'
+        : '<span style="color:#B45309;font-weight:600" data-testid="tc-sign-status-' + id + '">No signature yet</span> <span style="color:#64748B">· the certificate shows the name only, until this person signs once in the app (Profile → Signature) or a picture is uploaded here</span>';
     return '<div data-testid="tc-sign-row-' + id + '" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:12px 0;border-top:1px solid #F1E9EC">'
       + '<div style="flex:1;min-width:230px"><div style="font-size:11px;font-weight:700;color:#92400E;letter-spacing:.5px;text-transform:uppercase">' + _tpEsc(s.label) + '</div>'
       + '<b style="font-size:14.5px;color:#1E1B2E">' + _tpEsc(s.name) + '</b> <span style="color:#967E84">#' + id + '</span><div style="margin-top:2px">' + state + '</div></div>'
-      + (s.has ? '<img data-testid="tc-sign-img-' + id + '" src="' + _tpEsc(authUrl(base + encodeURIComponent(s.employee_id) + '/signature?v=' + encodeURIComponent(s.at || ''))) + '" alt="signature" '
+      + (s.shows ? '<img data-testid="tc-sign-img-' + id + '" src="' + _tpEsc(authUrl(base + encodeURIComponent(s.employee_id) + '/signature?v=' + encodeURIComponent(s.shows + (s.at || '')))) + '" alt="signature" '
         + 'style="height:44px;max-width:150px;object-fit:contain;background:#fff;border:1px solid #eee;border-radius:6px;padding:2px">' : '')
       + '<div style="display:flex;gap:8px;flex-wrap:wrap">'
       + '<input type="file" accept="image/*" id="tc-file-' + id + '" data-testid="tc-sign-file-' + id + '" style="display:none" onchange="_tcUpload(\'' + id + '\', this)">'
-      + '<button class="btn btn-primary" onclick="document.getElementById(\'tc-file-' + id + '\').click()" data-testid="tc-sign-upload-' + id + '">' + (s.has ? 'Replace' : 'Upload a signature') + '</button>'
-      + (s.profile ? '<button class="btn btn-outline" onclick="_tcSend(\'' + id + '\', \'use-profile\', {method: \'POST\'}, \'Signature copied from the profile.\')" data-testid="tc-sign-profile-' + id + '">Use the one from the profile</button>' : '')
-      + (s.has ? '<button class="btn btn-outline" onclick="_tcRemove(\'' + id + '\')" data-testid="tc-sign-remove-' + id + '">Remove</button>' : '')
+      + '<button class="btn btn-primary" onclick="document.getElementById(\'tc-file-' + id + '\').click()" data-testid="tc-sign-upload-' + id + '">' + (s.has ? 'Replace' : s.profile ? 'Upload a different one' : 'Upload a signature') + '</button>'
+      + (s.has ? '<button class="btn btn-outline" onclick="_tcRemove(\'' + id + '\')" data-testid="tc-sign-remove-' + id + '">' + (s.profile ? 'Back to the profile signature' : 'Remove') + '</button>' : '')
       + '</div></div>';
   }).join('') || '<span data-testid="tc-empty">Nobody signs yet — choose the training planner first.</span>';
   var m = document.getElementById('tc-msg');
@@ -98,11 +101,11 @@ function _tcUpload(id, input) {
   if (!f) return;
   var fd = new FormData();
   fd.append('file', f);
-  _tcSend(id, 'signature', { method: 'POST', body: fd }, 'Signature saved — it is on every certificate from now on.');
+  _tcSend(id, 'signature', { method: 'POST', body: fd }, 'Signature saved — certificates carry this one from now on.');
 }
 
 function _tcRemove(id) {
-  if (confirm('Remove this signature from the certificates?')) _tcSend(id, 'remove', { method: 'POST' }, 'Signature removed.');
+  if (confirm('Remove the picture uploaded for certificates? The certificates go back to the signature on the profile (or the name only).')) _tcSend(id, 'remove', { method: 'POST' }, 'Signature removed.');
 }
 
 async function _tcSend(id, what, opts, done) {

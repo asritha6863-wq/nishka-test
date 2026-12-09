@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
 from database import db
+from routes.procurement_budget import paying, paying_name   # pt.630
 
 router = APIRouter(prefix="/api/procurement", tags=["procurement-spend-export"])
 APPROVED = ["approved", "po_created", "invoice_created", "closed"]
@@ -40,31 +41,31 @@ async def spend_rows(request: Request, month: Optional[str]) -> dict:
     store = lambda b: names.get(_flat_branch(b)) or str(b or "—").upper()   # noqa: E731
     scope = _cat_in(vis["categories"]) if vis else _branch_filter(actor, caps)
     prs = await db.proc_requisitions.find({**scope, "request_type": {"$in": ["purchase", "bill"]}, "status": {"$in": APPROVED}, "approved_at": {"$regex": f"^{month}"}},
-                                          {"_id": 0, "pr_id": 1, "number": 1, "branch": 1, "category_id": 1, "category_name": 1, "request_type": 1, "est_total": 1,
+                                          {"_id": 0, "pr_id": 1, "number": 1, "branch": 1, "category_id": 1, "category_name": 1, "budget_category_id": 1, "budget_category_name": 1, "request_type": 1, "est_total": 1,
                                            "approved_at": 1, "for_department": 1, "department": 1, "requested_by.name": 1, "bill.supplier_name": 1, "selected_supplier_name": 1}).to_list(5000)
     pos = await db.proc_purchase_orders.find({"status": {"$nin": ["draft", "cancelled"]}, "issued_at": {"$regex": f"^{month}"}},
                                              {"_id": 0, "po_id": 1, "number": 1, "pr_id": 1, "pr_number": 1, "branch": 1, "deliver_branch": 1, "supplier.name": 1, "currency": 1,
                                               "total": 1, "total_aed": 1, "issued_at": 1, "is_bill": 1, "status": 1}).to_list(5000)
     pr_ids = list({p.get("pr_id") for p in pos if p.get("pr_id")} | {r["pr_id"] for r in prs})
-    pr_cat = {r["pr_id"]: r async for r in db.proc_requisitions.find({"pr_id": {"$in": pr_ids}}, {"_id": 0, "pr_id": 1, "category_id": 1, "category_name": 1, "branch": 1})}
+    pr_cat = {r["pr_id"]: r async for r in db.proc_requisitions.find({"pr_id": {"$in": pr_ids}}, {"_id": 0, "pr_id": 1, "category_id": 1, "category_name": 1, "budget_category_id": 1, "budget_category_name": 1, "branch": 1})}
     pr_po = {p["pr_id"]: p for p in await db.proc_purchase_orders.find({"pr_id": {"$in": [r["pr_id"] for r in prs]}, "status": {"$ne": "cancelled"}},
                                                                        {"_id": 0, "pr_id": 1, "branch": 1, "supplier.name": 1}).to_list(5000)}
     allowed = set(vis["categories"]) if vis else None
     branches = None if vis or caps["all_branches"] else {store(b) for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
     approved = [{"number": r.get("number"), "date": _ddmmyyyy(r.get("approved_at")), "branch": store((pr_po.get(r["pr_id"]) or {}).get("branch") or r.get("branch")),
-                 "category": cat_names.get(r.get("category_id") or "other", r.get("category_name") or "Other"), "type": "Bill" if r.get("request_type") == "bill" else "Purchase",
+                 "category": cat_names.get(paying(r), paying_name(r)), "type": "Bill" if r.get("request_type") == "bill" else "Purchase",
                  "department": r.get("for_department") or r.get("department") or "", "supplier": (r.get("bill") or {}).get("supplier_name") or ((pr_po.get(r["pr_id"]) or {}).get("supplier") or {}).get("name") or r.get("selected_supplier_name") or "",
                  "by": (r.get("requested_by") or {}).get("name") or "", "aed": _r2(r.get("est_total"))} for r in prs]
     issued = []
     for p in pos:
         pr = pr_cat.get(p.get("pr_id")) or {}
-        cid = pr.get("category_id") or "other"
+        cid = paying(pr)   # pt.630 — spend is shown under the budget that pays
         b = store(p.get("branch") or pr.get("branch"))
         if (allowed is not None and cid not in allowed) or (branches is not None and b not in branches):
             continue
         aed = p["total_aed"] if p.get("total_aed") is not None else p.get("total")
         issued.append({"number": p.get("number"), "date": _ddmmyyyy(p.get("issued_at")), "branch": b, "deliver_to": store(p.get("deliver_branch")) if p.get("deliver_branch") else b,
-                       "category": cat_names.get(cid, pr.get("category_name") or "Other"), "supplier": (p.get("supplier") or {}).get("name") or "", "pr_number": p.get("pr_number") or "",
+                       "category": cat_names.get(cid, paying_name(pr)), "supplier": (p.get("supplier") or {}).get("name") or "", "pr_number": p.get("pr_number") or "",
                        "type": "Bill PO" if p.get("is_bill") else "PO", "currency": p.get("currency") or "AED", "total": _r2(p.get("total")), "aed": _r2(aed), "status": p.get("status")})
     y, m = int(month[:4]), int(month[5:7])
     return {"month": month, "label": f"{MONTHS[m - 1]} {y}", "approved": approved, "issued": issued, "limited": bool(vis)}

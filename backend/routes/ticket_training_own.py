@@ -43,14 +43,15 @@ def _row(t: dict, me: str, today: str, rated: set) -> dict:
         state = "today" if pl["date"] == today and live else "upcoming" if pl["date"] > today and live else "to_mark" if live else "closed"
     return {"ticket_id": t["ticket_id"], "title": t.get("title"), "date": pl["date"], "time": TT._time(pl), "place": pl.get("place") or "", "note": pl.get("note") or "",
             "trainer_name": who["name"], "planner_name": tr["planner_name"], "role": "trainer" if holds else "staff", "state": state, "staff": len(pl.get("staff") or []),
-            "rate": bool(att) and not holds and me in after.asked_ids(tr) and t["ticket_id"] not in rated, "certificate": state == "attended"}
+            "rate": bool(att) and not holds and me in after.asked_ids(tr) and t["ticket_id"] not in rated, "certificate": state in ("attended", "held")}   # pt.630 — the trainer's own too
 
 
 async def mine(me: str) -> dict:
     from routes import ticket_training_after as after
     today = TT._today()
     recent = {"training.plan.date": {"$gte": (today - timedelta(days=BACK_DAYS)).isoformat()}, "$or": [{"training.staff_ids": me}, {"training.plan.trainer.employee_id": me}, {"training.planner_id": me}]}
-    q = {"status": {"$nin": ["rejected", "cancelled"]}, "$or": [recent, {"training.attendance.attended.employee_id": me}]}   # pt.629 — a training attended stays: its certificate is here
+    held = {"training.attendance.at": {"$exists": True}, "$or": [{"training.plan.trainer.employee_id": me}, {"training.planner_id": me, "training.plan.trainer": None}]}
+    q = {"status": {"$nin": ["rejected", "cancelled"]}, "$or": [recent, {"training.attendance.attended.employee_id": me}, held]}   # pt.629 / 630 — a training attended or held stays: its certificate is here
     found = [t async for t in db.tickets.find(q, {"_id": 0, "ticket_id": 1, "title": 1, "status": 1, "training": 1})]
     rated = set(await db[after.FEEDBACK].distinct("ticket_id", {"employee_id": me, "ticket_id": {"$in": [t["ticket_id"] for t in found]}}))
     rows = [_row(t, me, today.isoformat(), rated) for t in found]
