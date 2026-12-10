@@ -654,6 +654,9 @@ async def portal_screens(b, errs, Ad, L2, f2):
     ok("portal · Settings → sign-in codes: 'E-mail only — WhatsApp just for people with no e-mail' is ticked and the app's 'No code on this device' is 1 day (owner can change both)",
        await pg.is_checked(T("ss-mail-first")) and await pg.input_value(T("ss-app-days")) == "1" and "E-mail only — WhatsApp just for people with no e-mail on their profile" in card
        and "the password is still asked" in card and await t4.n_of(pg, T("ss-save")) == 1, card[-400:])
+    await pg.wait_for_function("() => !['lockout-fields', 'password-policy-fields', 'session-fields', 'doc-expiry-fields'].some(i => { const e = document.getElementById(i); return e && e.innerText.includes('Loading'); })",
+                               timeout=60000)   # the other cards of the Settings page finish loading before the page is left (they paint after their own fetch)
+    await pg.wait_for_timeout(1500)
     await u.go(pg, "trusted-devices-admin", T("tda-counts"))
     await pg.wait_for_function("() => document.querySelector(\"[data-testid='tda-counts']\").innerText.includes('App')", timeout=60000)
     await pg.select_option(T("tda-f-kind"), "app")

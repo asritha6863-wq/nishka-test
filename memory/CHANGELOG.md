@@ -5,7 +5,7 @@
 - **Manager's daily list**: each approving manager gets one short list a day of the team's waiting requests without their document (app note; WhatsApp and e-mail by HR's switches).
 - **Ticket dates**: the travel dates on an annual-leave ticket / return ticket are read automatically; the report warns HR when they fall outside the leave. HR can correct the dates or have the ticket read again.
 - **Swap summary**: per month, swaps per person with the frequent swappers (3 or more) marked — store managers for their store, HR for all stores (app Duty Roster + portal Duty Roster → Shift swaps).
-- Tests: t636_codes_limits_tickets_swaps (82) · _pt529 (31, one check moved to the new rule) · _pt528 (20) · t635 (58)
+- Tests: t636_codes_limits_tickets_swaps (82) · iteration_666 (_t636_independent, 24) · regression _pt529 (31, one check moved to the new rule) · _pt528 (20) · t635 (58)
 
 
 ## pt.635 — 2026-12-10
