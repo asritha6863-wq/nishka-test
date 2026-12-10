@@ -92,6 +92,11 @@ async def send_whatsapp_text(
         logger.warning("[store-head-hold] check failed: %s", e)
     res = await _send_whatsapp_text(recipient_phone, message_text, config)
     ctx = dict(context or {})
+    try:  # pt.633 — credit used up → the admins are warned once (e-mail + bell); accepted again → they hear that too
+        from routes import whatsapp_credit
+        await whatsapp_credit.note(res)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-credit] could not record the credit state: %s", e)
     try:  # pt.532 — provider briefly down → 3 tries over ~15 min (never for sign-in codes: they expire, the e-mail copy covers them)
         from helpers import wa_retry
         from routes.whatsapp_delivery import _SECRET_SOURCES

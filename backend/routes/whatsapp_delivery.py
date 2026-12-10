@@ -60,13 +60,28 @@ def source_label(src: str) -> str:
     return tail.title() or "Other"
 
 
+NO_CREDIT_TEXT = "WhatsApp credit has run out, please top up"
+
+
+def is_no_credit(err: Any) -> bool:
+    """pt.633 — the provider refused the message because its prepaid credit is used up (e& Nexus: ERROR_INSUFFICIENT_BALANCE)."""
+    low = str(err or "").lower()
+    return "insufficient" in low and any(t in low for t in ("balance", "credit", "fund"))
+
+
 async def log_send(phone: str, text: str, res: Dict[str, Any], caller: str, ctx: Dict[str, Any]) -> None:
     ph = _norm(phone)
     if not ph:
         return
     src = str(ctx.get("module") or caller or "")
     msg = "(login code — not stored)" if src in _SECRET_SOURCES else str(text or "")[:220]
+    extra: Dict[str, Any] = {"resend_of": ctx["resend_of"]} if ctx.get("resend_of") else {}
+    if not res.get("success") and not res.get("suppressed") and is_no_credit(res.get("error")):   # pt.633 — refused for no credit: the whole text is kept so it can be sent again
+        extra["no_credit"] = True
+        if src not in _SECRET_SOURCES:
+            extra["full_text"] = str(text or "")
     await db[SEND_LOG].insert_one({
+        **extra,
         "log_id": str(uuid.uuid4()), "phone": ph, "phone_masked": _mask(ph), "message": msg, "sent_at": _now().isoformat(),
         "success": bool(res.get("success")), "suppressed": bool(res.get("suppressed")), "error": None if res.get("success") else (res.get("error") or res.get("reason")),
         "provider": res.get("provider") or ("engati" if res.get("message_id") == "engati" else None), "source": src,
@@ -85,6 +100,8 @@ def plain_reason(err: Any) -> str:
     low = e.lower()
     if not e:
         return "Not delivered"
+    if is_no_credit(e):
+        return NO_CREDIT_TEXT
     if "msisdn" in low or "length" in low or ("invalid" in low and ("number" in low or "phone" in low or "recipient" in low)):
         return "Mobile number on the profile looks wrong (country code / length) — please correct it"
     if "muted" in low:
@@ -194,7 +211,10 @@ def _decorate(rows: List[dict], idx: Dict[str, dict]) -> None:
         r["name"] = who.get("name") or r.get("name") or "(unknown number)"
         r["employee_id"] = r.get("employee_id") or who.get("employee_id")
         r["department"] = who.get("department")
+        if r.get("tick") in ("failed", "undelivered", "rejected"):
+            r["reason"] = plain_reason(r.get("tick_error") or r.get("error") or r["tick"])   # pt.633 — plain words, never the provider's code
         r.pop("phone", None)
+        r.pop("full_text", None)
 
 
 BAD = ("failed", "undelivered", "rejected", "awaiting")
@@ -255,6 +275,7 @@ def _flagged(rows: List[dict], idx: Dict[str, dict]) -> List[dict]:
             who = idx.get(ph) or idx.get("#" + str(r.get("employee_id") or "")) or {}
             flagged.append({"phone_masked": r["phone_masked"], "name": who.get("name") or "(unknown number)", "employee_id": r.get("employee_id") or who.get("employee_id"),
                             "department": who.get("department"), "tick": r["tick"], "error": r.get("error") or r.get("tick_error"), "last_at": r["sent_at"], "label": r.get("label"),
+                            "reason": plain_reason(r.get("error") or r.get("tick_error") or r["tick"]),
                             **per_phone[ph]})
     flagged.sort(key=lambda f: (f["tick"] == "awaiting", -(f["fails"]), f["last_at"]))
     return flagged
@@ -329,7 +350,7 @@ def _digest_text(flagged: List[dict], first: str, link: str, day_label: str) -> 
     for f in flagged[:12]:
         when = _ddmmyyyy(f["last_at"]) if f.get("last_at") else ""
         why = {"failed": "send failed", "undelivered": "not delivered", "rejected": "rejected by WhatsApp", "awaiting": "no receipt yet"}.get(f["tick"], f["tick"])
-        lines.append(f"• {f['name']}{(' #' + f['employee_id']) if f.get('employee_id') else ''} ({f['phone_masked']}) — {why}{(' · ' + f['error']) if f.get('error') else ''} · last {when} ({f.get('label') or 'alert'}) · {f['fails']} failed of {f['sends']}")
+        lines.append(f"• {f['name']}{(' #' + f['employee_id']) if f.get('employee_id') else ''} ({f['phone_masked']}) — {why}{(' · ' + plain_reason(f['error'])) if f.get('error') else ''} · last {when} ({f.get('label') or 'alert'}) · {f['fails']} failed of {f['sends']}")
     more = f"\n…and {len(flagged) - 12} more" if len(flagged) > 12 else ""
     return (f"⚠ WhatsApp delivery digest · {day_label} | Hi {first}, {len(flagged)} number{'s' if len(flagged) != 1 else ''} did not get our last WhatsApp message "
             f"(last {DIGEST_DAYS} days):\n" + "\n".join(lines) + more + f"\n\nPlease check the number on the staff record or the WhatsApp account. Board: {link}")

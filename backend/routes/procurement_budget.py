@@ -258,3 +258,38 @@ async def put_budgets(body: BudgetsIn, request: Request):
     await db.proc_settings.update_one({"key": SETTINGS_KEY}, {"$set": {"category_budgets": clean, "budgets_updated_at": _now(), "budgets_updated_by": actor.get("employee_id")}}, upsert=True)
     await _audit(actor, "budgets_updated", "settings", SETTINGS_KEY, note=", ".join(f"{k}: {v['amount'] or '—'}{' +' + str(len(v['branches'])) + ' store(s)' if v['branches'] else ''}" for k, v in sorted(clean.items())) or "all cleared")
     return await get_budgets(request)
+
+
+async def release_budget_waits(only: Optional[list] = None, dry_run: bool = False, settings: Optional[dict] = None) -> dict:
+    """pt.633 — requests ALREADY waiting at the Budget Controller that are within the limit (Settings → Budget Controller limit,
+    AED 50,000) move on to the next approver by themselves, and that approver is told. A request whose last approval is the
+    Budget Controller stays with it. `only` narrows it to these pr_ids."""
+    from routes import procurement as P
+    settings = settings or await P.get_settings()
+    free = _r2(settings.get("budget_free_upto"))
+    out: dict = {"limit": free, "moved": [], "kept": []}
+    if free <= 0:
+        return out
+    system = {"employee_id": "system", "name": "Nishka One"}
+    flt = {"status": "pending_budget", **({"pr_id": {"$in": list(only)}} if only is not None else {})}
+    async for pr in db.proc_requisitions.find(flt, {"_id": 0}):
+        if _r2(pr.get("est_total")) > free:
+            continue
+        step, rows, moved_on = await P.rebudget({**pr, "stages": list(pr.get("stages") or P.DEFAULT_PURCHASE_STAGES)}, settings)
+        row = {"pr_id": pr["pr_id"], "number": pr.get("number"), "est_total": _r2(pr.get("est_total")), "to": step.get("status")}
+        if not moved_on or step.get("status") in (None, "pending_budget"):
+            out["kept"].append({**row, "why": "the Budget Controller is its last approval"})
+            continue
+        if not dry_run:
+            got = await db.proc_requisitions.update_one({"pr_id": pr["pr_id"], "status": "pending_budget"}, {"$set": {**step, "updated_at": P._now()}, "$push": {"history": {"$each": rows}}})
+            if not got.modified_count:
+                continue
+            await P._audit(system, "pr_budget_released", "requisition", pr["pr_id"], pr.get("number") or "", rows[0]["note"], pr.get("branch") or "")
+            fresh = await db.proc_requisitions.find_one({"pr_id": pr["pr_id"]}, {"_id": 0})
+            try:
+                await P._sync_linked_ticket(fresh, "stage", system, rows[0]["note"])
+                await alerts.notify_stage(fresh, fresh["status"], system, settings, reason="forwarded")
+            except Exception as e:  # noqa: BLE001
+                logger.warning("[proc-budget] %s moved on, telling the next approver failed: %s", pr.get("number"), e)
+        out["moved"].append(row)
+    return out

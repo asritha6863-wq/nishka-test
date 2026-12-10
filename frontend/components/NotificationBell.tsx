@@ -103,6 +103,9 @@ export default function NotificationBell() {
     if (notification.reference_type === 'ticket' && notification.reference_id) {
       setShowModal(false);
       router.push(`/tickets/${notification.reference_id}`);
+    } else if (notification.reference_type === 'wa_delivery' && (user?.employee_id === '007' || String((user as any)?.role || '').toLowerCase() === 'superadmin')) {
+      setShowModal(false);
+      router.push('/whatsapp-delivery' as any);
     } else if (notification.reference_type === 'targets') {
       setShowModal(false);
       router.push('/director/target-reminder' as any);

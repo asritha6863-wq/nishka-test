@@ -349,6 +349,8 @@ app.include_router(procurement_joiner.router)
 app.include_router(whatsapp_delivery.router)
 from routes import message_log as _message_log  # pt.532 — Message Log (WhatsApp · e-mail · in-app per person)
 app.include_router(_message_log.router)
+from routes import whatsapp_credit as _wa_credit  # pt.633 — WhatsApp credit ran out: warning + resend of what was refused
+app.include_router(_wa_credit.router)
 from routes import whatsapp_po_copy  # pt.379 — PO copy from WhatsApp (inbound message webhook → attachment)
 app.include_router(whatsapp_po_copy.router)
 from routes import scheme_targets  # noqa: E402  — pt.380 scheme targets · POS instalment report importer · overdue reminders

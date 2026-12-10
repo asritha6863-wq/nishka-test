@@ -878,6 +878,14 @@ async def _loop():
     while True:
         try:
             if (_now() + UAE).hour in AGING_HOURS_UAE:
+                if os.environ.get("SAFETY_MODE", "false").strip().lower() not in ("true", "1", "yes"):   # pt.633 — live only: a preview copy never moves requests by itself
+                    try:
+                        from routes.procurement_budget import release_budget_waits
+                        bres = await release_budget_waits()
+                        if bres.get("moved"):
+                            logger.info("[proc-budget] %s request(s) within AED %s left the Budget Controller step: %s", len(bres["moved"]), bres["limit"], [m["number"] for m in bres["moved"]])
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("[proc-budget] releasing the waiting requests failed: %s", e)
                 res = await run_aging_check()
                 if res.get("nudged"):
                     logger.info("[proc-aging] nudged %s requisition(s)", res["nudged"])

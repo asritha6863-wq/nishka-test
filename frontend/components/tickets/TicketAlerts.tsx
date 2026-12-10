@@ -6,7 +6,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { tickOf, uaeDate, uaeTime, shortName } from './ticks';
 
-interface Row { log_id: string; name: string; employee_id?: string | null; phone_masked: string; label: string; kind?: string | null; message: string; sent_at: string; tick: string; tick_at?: string | null; error?: string | null; tick_error?: string | null }
+interface Row { log_id: string; name: string; employee_id?: string | null; phone_masked: string; label: string; kind?: string | null; message: string; sent_at: string; tick: string; tick_at?: string | null; error?: string | null; reason?: string | null; tick_error?: string | null }
 const WA = '#128C7E';
 
 export function TicketAlerts({ ticketId, showEmpty = false }: { ticketId: string; showEmpty?: boolean }) {
@@ -36,7 +36,7 @@ export function TicketAlerts({ ticketId, showEmpty = false }: { ticketId: string
             <Text style={[styles.glyph, { color: t.color }]} testID={`ticket-alert-tick-${r.log_id}`}>{t.glyph}</Text>
             <View style={{ flex: 1 }}>
               <Text style={styles.name} numberOfLines={1}>{shortName(r.name)}{r.employee_id ? <Text style={styles.eid}> #{r.employee_id}</Text> : null} <Text style={styles.kind}>· {r.kind ? r.kind.replace(/_/g, ' ') : r.label}</Text></Text>
-              <Text style={styles.meta}>{t.label}{r.tick_at && r.tick !== 'sent' ? ` ${uaeTime(r.tick_at)}` : ''} · sent {uaeDate(r.sent_at)} {uaeTime(r.sent_at)} · {r.phone_masked}{r.error || r.tick_error ? ` · ${r.error || r.tick_error}` : ''}</Text>
+              <Text style={styles.meta}>{t.label}{r.tick_at && r.tick !== 'sent' ? ` ${uaeTime(r.tick_at)}` : ''} · sent {uaeDate(r.sent_at)} {uaeTime(r.sent_at)} · {r.phone_masked}{r.reason || r.error || r.tick_error ? ` · ${r.reason || r.error || r.tick_error}` : ''}</Text>
               {open && <Text style={styles.msg}>{r.message}</Text>}
             </View>
           </TouchableOpacity>
