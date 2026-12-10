@@ -326,6 +326,8 @@ from routes import ticket_training_own  # noqa: E402  pt.628 — Training module
 app.include_router(ticket_training_own.router)
 from routes import ticket_training_cert  # noqa: E402  pt.629 — training certificate (PDF) · the signatures on it
 app.include_router(ticket_training_cert.router)
+from routes import ticket_training_verify  # noqa: E402  pt.631 — the page behind the QR code on a training certificate (no sign-in)
+app.include_router(ticket_training_verify.router)
 from routes import view_as as view_as_routes  # noqa: E402  pt.617 — View As Staff (Super Admin / 007, view only)
 app.include_router(view_as_routes.router)
 from routes import download_log as download_log_routes  # noqa: E402  pt.617 — who downloaded which attendance file

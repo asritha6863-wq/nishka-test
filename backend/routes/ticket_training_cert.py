@@ -1,4 +1,5 @@
-"""pt.629 / pt.630 — training certificates (PDF): the Nishka emblem, the topic, what was covered and when.
+"""pt.629 / pt.630 / pt.631 — training certificates (PDF): the Nishka emblem, the topic, what was covered and when — and a QR code
+that anyone scans to see whether the paper is genuine (routes/ticket_training_verify.py).
   • everyone marked as attended: 'Certificate of Attendance' — under My trainings, and told by WhatsApp the moment the attendance is saved
   • the trainer: 'Certificate of Conducting' for every training held
   • whoever opens the attendance report (the planner, HR, admins): anybody's certificate of a training, from that report
@@ -20,12 +21,13 @@ from fastapi.responses import Response
 from database import db
 from helpers import object_storage
 from helpers.module_gate import gate
-from routes import ticket_training as TT
+from routes import ticket_training as TT, ticket_training_verify as VERIFY
 
 router = APIRouter(prefix="/api/tickets", tags=["Training module"])
 EMBLEM = Path(__file__).resolve().parent.parent / "static" / "img" / "nishka_emblem.png"   # the transparent one
 FIXED = (("Operations Head", "007"), ("Chairman", "001"))   # who signs every certificate besides the trainer
 BACK_DAYS = 183
+QR = 62   # points — the side of the QR code in the bottom right corner
 _emblem = None
 
 
@@ -74,9 +76,19 @@ def _logo():
     return _emblem
 
 
+def when_line(c: dict) -> str:
+    when = " · ".join(x for x in (date.fromisoformat(c["date"]).strftime("%A, %d %B %Y"), c.get("time"), c.get("place")) if x)
+    return f"held on {when}" + (f" · {c['count']} staff attended" if c.get("kind") == "held" and c.get("count") else "")
+
+
+def foot_line(c: dict) -> str:
+    marked = TT._day(str(c["marked_at"])[:10])[4:] if c.get("marked_at") else ""
+    return f"Certificate no. {c['number']} · attendance recorded by {c['marked_by']}" + (f" on {marked}" if marked else "") + " · issued through Nishka One"
+
+
 def build(c: dict) -> bytes:
     """One landscape A4 page. c = {kind: attended | held, name, employee_id, title, covered, date, time, place, number, count, marked_by,
-    marked_at, signers[{label, name, image}]}"""
+    marked_at, signers[{label, name, image}], verify: the link behind the QR code}"""
     from reportlab.lib.colors import HexColor
     from reportlab.lib.enums import TA_CENTER
     from reportlab.lib.pagesizes import A4, landscape
@@ -141,8 +153,7 @@ def build(c: dict) -> bytes:
     line(f"Employee ID {c['employee_id']}", H - 258, "Helvetica", 9, soft)
     line("conducted the training" if held else "attended the training", H - 281, "Times-Italic", 13, soft)
     y = block(c["title"], H - 291, "Times-Bold", 19, plum, 50)
-    when = " · ".join(x for x in (date.fromisoformat(c["date"]).strftime("%A, %d %B %Y"), c.get("time"), c.get("place")) if x)
-    line(f"held on {when}" + (f" · {c['count']} staff attended" if held and c.get("count") else ""), y - 18, "Helvetica", 10.5, plum)
+    line(when_line(c), y - 18, "Helvetica", 10.5, plum)
     if _txt(c.get("covered")):
         line("WHAT THE TRAINING COVERED", y - 42, "Helvetica-Bold", 7.5, soft, space=1.5)
         block(c["covered"], y - 48, "Times-Roman", 11.5, plum, y - 48 - 162)
@@ -162,8 +173,19 @@ def build(c: dict) -> bytes:
         pdf.line(x - 85, 108, x + 85, 108)
         line(s["name"], 96, "Helvetica-Bold", 9.5, plum, width=195, cx=x)
         line(s["label"], 85, "Helvetica", 8.5, soft, width=195, cx=x)
-    marked = TT._day(str(c["marked_at"])[:10])[4:] if c.get("marked_at") else ""
-    line(f"Certificate no. {c['number']} · attendance recorded by {c['marked_by']}" + (f" on {marked}" if marked else "") + " · issued through Nishka One", 46, "Helvetica", 7.5, soft)
+    line(foot_line(c), 46, "Helvetica", 7.5, soft, width=W - 300)
+    if c.get("verify"):   # pt.631 — scanned (or tapped on a screen) it opens the check page: genuine or not, and what the paper must say
+        from reportlab.graphics import renderPDF
+        from reportlab.graphics.barcode.qr import QrCodeWidget
+        from reportlab.graphics.shapes import Drawing
+        q = QrCodeWidget(c["verify"], barLevel="M", barBorder=2, barFillColor=plum)
+        x0, y0, x1, y1 = q.getBounds()
+        d = Drawing(QR, QR, transform=[QR / (x1 - x0), 0, 0, QR / (y1 - y0), 0, 0])
+        d.add(q)
+        qx = W - 40 - QR
+        renderPDF.draw(d, pdf, qx, 54)
+        pdf.linkURL(c["verify"], (qx, 54, qx + QR, 54 + QR))
+        line("Scan to verify", 46, "Helvetica", 6.5, soft, width=QR + 14, cx=qx + QR / 2)
     pdf.showPage()
     pdf.save()
     return buf.getvalue()
@@ -189,7 +211,7 @@ async def _ticket(ticket_id: str) -> dict:
     return t
 
 
-async def cert_for(t: dict, eid: str) -> Optional[dict]:
+async def cert_for(t: dict, eid: str, images: bool = True) -> Optional[dict]:
     """One person's certificate of one training, once its attendance is saved: marked as attended → Attendance; the trainer →
     Conducting; anybody else → None."""
     tr = t["training"]
@@ -198,10 +220,11 @@ async def cert_for(t: dict, eid: str) -> Optional[dict]:
     person = who if held else next((x for x in att.get("attended") or [] if x["employee_id"] == eid), None)
     if not att.get("at") or not person:
         return None
-    qa = await TT._qa(str(t.get("created_by") or ""))
+    signers = await signers_of(who, await TT._qa(str(t.get("created_by") or "")), own=held)
     return {"kind": "held" if held else "attended", "name": person["name"], "employee_id": eid, "title": t.get("title") or "Training", "covered": pl.get("note") or "", "date": pl["date"],
             "time": TT._time(pl), "place": pl.get("place") or "", "number": f"{t['ticket_id']}-{eid}" + ("-T" if held else ""), "count": len(att.get("attended") or []),
-            "marked_by": att.get("by_name") or tr["planner_name"], "marked_at": att.get("at"), "signers": await _with_images(await signers_of(who, qa, own=held))}
+            "marked_by": att.get("by_name") or tr["planner_name"], "marked_at": att.get("at"), "signers": await _with_images(signers) if images else signers,
+            "verify": VERIFY.check_url(t["ticket_id"], eid)}
 
 
 @router.get("/{ticket_id}/training/certificate.pdf", dependencies=[Depends(gate("training", "Training"))])
@@ -335,5 +358,5 @@ async def sample(request: Request):
     p = await TT.current_planner(qa) or {"employee_id": "", "name": "The trainer"}
     cert = {"kind": "attended", "name": "EMPLOYEE NAME", "employee_id": "000", "title": "Diamond grading basics", "date": TT._today().isoformat(), "time": "10:00 am – 12:00 pm", "place": "Head Office",
             "covered": "The 4 Cs with stones on the table — cut, colour, clarity and carat — and how to explain them to a customer.", "number": "SAMPLE", "marked_by": p["name"],
-            "marked_at": None, "signers": await _with_images(await signers_of({"employee_id": p["employee_id"], "name": p["name"]}, qa))}
+            "marked_at": None, "signers": await _with_images(await signers_of({"employee_id": p["employee_id"], "name": p["name"]}, qa)), "verify": VERIFY.check_url(*VERIFY.SAMPLE)}
     return _file(await run_in_threadpool(build, cert), "Training_Certificate_Sample")

@@ -117,6 +117,7 @@ _PUBLIC_PREFIXES = (
     "/api/ticket-confirm/link/",  # pt.593 — store confirms + rates a finished ticket from the e-mail button (hashed token, 7 days, dies when the ticket stops waiting)
     "/api/ticket-handler/link/",  # pt.627 — the handler's 'Checking now' button in the ticket e-mail (hashed token, 7 days, that person only, dies when the ticket leaves them)
     "/api/ticket-decide/",  # pt.507 — ticket approver one-tap Approve / Reject from WhatsApp (hashed token in URL, single-use, 7 days)
+    "/api/cert/",  # pt.631 — the page behind the QR code of a training certificate (code in the URL that only the server can make; read-only)
     "/api/approve/",  # pt.508 — every module's one-tap Approve / Reject (hashed token, single-use, WhatsApp 24 h / e-mail 48 h)
     "/api/sales-report/file/",
     "/api/sales-dashboard/v2/stock-velocity-radar/views/by-token/",
