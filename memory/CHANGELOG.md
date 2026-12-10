@@ -1,3 +1,10 @@
+## pt.634 — 2026-12-10
+- **Leave documents**: sick leave needs the medical certificate and annual leave the ticket (or another travel document). Without it the request cannot be sent, and a request that has none can never be approved — in the app, from the e-mail buttons and from the WhatsApp one-tap page (Reject stays). Photo or PDF, up to 10 MB, 5 files per request; the person sees and adds them in My Leaves, the approver sees them on the approval screen and gets one app note when a missing one is uploaded. HR / Super Admin choose per leave type in the portal (Leave Accrual Rules → Documents needed for leave): before sending · before approval · not needed. The certificate also counts as the sick note of My Duty.
+- **My Duty for everyone**: its own line in the Permission Center (HR Management → My Duty) with two ticks — View and Swap duty — on for every role; Home tile and Attendance button for every employee; unticking 'Swap duty' for a role or a person stops swap requests on the server too.
+- **Weekly off**: locked on Saturday and Sunday only — Friday can be given (planner, suggested plan, swaps, fixed weekly offs). The lock days stay a setting in Duty Roster → Settings.
+- Leave lists open only for the person, their manager / director and HR / admins.
+- Tests: t634_leave_docs_my_duty_friday (65) · iteration_664 (_t634_independent)
+
 ## pt.631 — 2026-12-10
 - **Certificate QR check**: every training certificate (attendance, the trainer's Certificate of Conducting, HR's copy, the portal sample) has a QR code in the bottom right corner with 'Scan to verify'. Anyone scans it — no sign-in — and a Nishka page says 'Genuine certificate' with everything printed on the paper, read from the records at that moment. A made-up or altered code shows 'Not a Nishka certificate' and no details; a certificate whose attendance was corrected or whose training was cancelled shows 'No longer valid'. On a screen the code can be tapped.
 - Tests: t631_certificate_qr (17) · still pass: t629 (28), t630 (50)
