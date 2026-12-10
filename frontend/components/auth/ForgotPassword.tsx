@@ -1,4 +1,4 @@
-/** pt.318 — Forgot password: Employee ID → WhatsApp code → new password (policy-checked). Returns the fresh session payload. */
+/** pt.318 — Forgot password: Employee ID → code by e-mail (WhatsApp only without an e-mail, pt.636) → new password (policy-checked). Returns the fresh session payload. */
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TextInput, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -70,7 +70,7 @@ export function ForgotPassword({ initialId, onSignedIn, onCancel }: { initialId?
         <Ionicons name="key-outline" size={20} color={Colors.primary} />
         <Text style={styles.title}>Forgot password</Text>
       </View>
-      <Text style={styles.sub} testID="forgot-step">{step === 'id' ? 'Step 1 of 3 · We will WhatsApp a 6-digit code to your number on file.' : step === 'code' ? `Step 2 of 3 · Code sent to ${info?.masked_phone || 'your WhatsApp'}${info?.name ? ` · ${info.name}` : ''}` : 'Step 3 of 3 · Choose a new password.'}</Text>
+      <Text style={styles.sub} testID="forgot-step">{step === 'id' ? 'Step 1 of 3 · We will e-mail a 6-digit code to the address on your profile (WhatsApp if you have no e-mail on file).' : step === 'code' ? `Step 2 of 3 · Code sent to ${info?.masked_phone || 'your WhatsApp'}${info?.name ? ` · ${info.name}` : ''}` : 'Step 3 of 3 · Choose a new password.'}</Text>
       {!!err && <View style={styles.errBox} testID="forgot-error"><Text style={styles.errTxt}>{err}</Text></View>}
 
       {step === 'id' && (
@@ -82,7 +82,7 @@ export function ForgotPassword({ initialId, onSignedIn, onCancel }: { initialId?
               onSubmitEditing={sendCode} testID="forgot-id-input" />
           </View>
           <TouchableOpacity style={[styles.cta, busy && styles.ctaOff]} onPress={sendCode} disabled={busy} testID="forgot-send-btn">
-            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaTxt}>Send code via WhatsApp</Text>}
+            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.ctaTxt}>Send code</Text>}
           </TouchableOpacity>
         </>
       )}

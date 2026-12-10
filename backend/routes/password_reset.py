@@ -66,7 +66,7 @@ async def _indexes():
 
 @router.post("/request")
 async def request_reset(body: ResetRequest, request: Request = None):
-    """Send the 6-digit WhatsApp code (same store/cooldown as OTP login, tagged purpose=reset)."""
+    """Send the 6-digit code — by e-mail, WhatsApp only without an e-mail on file (pt.636; same store/cooldown as OTP login, tagged purpose=reset)."""
     from routes.otp_auth import request_otp, OtpRequest, OTP_COLLECTION, _client_ip
     eid = body.employee_id.strip()
     since = _now() - timedelta(hours=1)
@@ -135,7 +135,7 @@ async def complete_reset(body: ResetComplete, request: Request = None):
         raise HTTPException(status_code=400, detail={"message": weak, "errors": [weak]})
     await db.users.update_one({"employee_id": eid}, {"$set": {"password": hash_password(body.new_password), "must_change_password": False, "password_changed_at": now, "password_reset_via": "whatsapp_otp"}})
     await bump_session_epoch(eid)
-    await log_audit(employee_id=eid, action="password_reset_completed", details="Password set via forgot-password (WhatsApp OTP); other sessions signed out", ip_address=_client_ip(request))
+    await log_audit(employee_id=eid, action="password_reset_completed", details="Password set via forgot-password (one-time code); other sessions signed out", ip_address=_client_ip(request))
     user = await db.users.find_one({"employee_id": eid})
     payload = await build_session_payload(user, _client_ip(request), "Signed in after password reset", request, "password-reset")
     payload["must_change_password"] = False

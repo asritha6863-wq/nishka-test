@@ -2277,6 +2277,59 @@ def _decorate_swaps(rows: List[dict], r: dict, shifts: Dict[str, dict]) -> List[
     return rows
 
 
+FREQUENT_SWAPS = 3   # pt.636 — a 'frequent swapper': 3 or more approved swaps in one month
+
+
+@router.get("/swap-summary")
+async def swap_summary(employee_id: str = Query(...), month: Optional[str] = None, branch: Optional[str] = None):
+    """pt.636 — swaps per person in one month (by the duty day swapped): store managers / Store Directors for their stores, HR / owner for every store."""
+    r = await role_of(employee_id)
+    mine = sorted(set(r["maker_stores"]) | set(r["approver_stores"]))
+    if not (r["view_all"] or mine):
+        raise HTTPException(403, "The swap summary is for store managers, Store Directors and HR")
+    m = (month or _uae_today().isoformat()[:7]).strip()
+    try:
+        datetime.strptime(m + "-01", "%Y-%m-%d")
+        assert len(m) == 7
+    except (ValueError, AssertionError):
+        raise HTTPException(400, "Month must be YYYY-MM")
+    q: dict = {"my_date": {"$gte": f"{m}-01", "$lte": f"{m}-31"}}
+    bb = normalize_branch(branch) if branch else ""
+    if bb:
+        if not (r["view_all"] or bb in mine):
+            raise HTTPException(403, "Not your store")
+        q["branch"] = bb
+    elif not r["view_all"]:
+        q["branch"] = {"$in": mine}
+    qa = await db.users.distinct("employee_id", {"is_test_account": True})
+    q["requester"] = {"$in" if _TEST_SCOPE.get() else "$nin": qa}   # QA test swaps only ever count for QA accounts
+    rows = await db[SWAPS].find(q, {"_id": 0, "before": 0, "after": 0, "trail": 0}).to_list(5000)
+    people: Dict[str, dict] = {}
+
+    def person(eid: str, name: Optional[str], store: str) -> dict:
+        return people.setdefault(eid, {"employee_id": eid, "name": name or eid, "branch": store, "swaps": 0, "asked": 0, "not_approved": 0, "withdrawn": 0, "waiting": 0, "last_day": ""})
+
+    for sw in rows:
+        a, st = person(sw["requester"], sw.get("requester_name"), sw["branch"]), sw.get("status")
+        a["asked"] += 1
+        if st == "approved":
+            for x in (a, person(sw["colleague"], sw.get("colleague_name"), sw["branch"])):
+                x["swaps"] += 1
+                x["last_day"] = max(x["last_day"], sw["my_date"])
+        elif st in ("rejected", "declined"):
+            a["not_approved"] += 1
+        elif st in ("cancelled", "expired"):
+            a["withdrawn"] += 1
+        else:
+            a["waiting"] += 1
+    out = sorted(people.values(), key=lambda x: (-x["swaps"], -x["asked"], x["name"]))
+    for x in out:
+        x["frequent"] = x["swaps"] >= FREQUENT_SWAPS
+    return {"month": m, "branch": bb, "stores": (await _all_stores(r["settings"])) if r["view_all"] else mine, "all_stores": bool(r["view_all"]), "frequent_from": FREQUENT_SWAPS,
+            "totals": {"requests": len(rows), "approved": sum(1 for s in rows if s.get("status") == "approved"), "people": len(out), "frequent": sum(1 for x in out if x["frequent"])},
+            "people": out}
+
+
 async def _swap_or_404(swap_id: str) -> dict:
     sw = await db[SWAPS].find_one({"swap_id": swap_id}, {"_id": 0})
     if not sw:

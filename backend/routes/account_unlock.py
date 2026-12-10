@@ -153,6 +153,11 @@ async def request_unlock_code(body: UnlockRequest, request: Request = None):
         elapsed = (_now() - created).total_seconds()
         if 0 <= elapsed < OTP_COOLDOWN:
             raise HTTPException(429, f"Please wait {int(OTP_COOLDOWN - elapsed) or 1}s before requesting another code.")
+    if channel == "whatsapp":   # pt.636 — codes go by e-mail; WhatsApp only for people with no e-mail on their profile
+        from routes.signin_security import settings as signin_settings
+        cfg = await signin_settings()
+        if cfg.get("code_email_first", True) and cfg.get("code_email", True) and login_alert_email(user)[0]:
+            channel = "email"
     if channel == "whatsapp":
         raw, kind = _choose_otp_mobile(user)
         dest = normalize_phone_intl(raw) if raw else ""

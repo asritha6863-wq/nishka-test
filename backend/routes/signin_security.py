@@ -24,7 +24,8 @@ EMAIL_LOG = "signin_email_log"  # pt.530 — sign-in code e-mails (WhatsApp send
 CODE_SOURCES = ("routes.signin_security", "routes.portal_login", "routes.otp_auth")
 _BG: set = set()
 TTL, COOLDOWN, MAX_TRIES, MAX_RESENDS = 300, 45, 5, 3
-DEFAULTS = {"code_whatsapp": True, "code_email": True, "app_code_scope": "portal", "trust_days": 7, "reminder_email": True, "reminder_whatsapp": False,
+DEFAULTS = {"code_whatsapp": True, "code_email": True, "code_email_first": True, "app_code_scope": "portal", "trust_days": 7, "app_trust_days": 1,
+            "reminder_email": True, "reminder_whatsapp": False,
             "app_launched": False, "launched_at": None, "launched_by": None}
 CONTACT = ("official_mobile", "personal_mobile", "mobile_number", "work_email", "email", "personal_email", "nationality")
 PORTAL_ROLES = {"hr", "coo", "chairman", "superadmin", "it", "md", "director"}
@@ -80,6 +81,33 @@ def _destinations(user: dict, cfg: dict) -> dict:
     return {"mobile": mobile if cfg["code_whatsapp"] and len(mobile) >= 8 else "", "email": email if cfg["code_email"] else ""}
 
 
+def code_destinations(user: dict, cfg: dict) -> dict:
+    """pt.636 — a sign-in code goes by e-mail only; WhatsApp only for the people with no e-mail on their profile (owner's switch 'E-mail first')."""
+    dest = _destinations(user, cfg)
+    if cfg.get("code_email_first", True) and dest["email"]:
+        dest["mobile"] = ""
+    return dest
+
+
+async def mail_code(eid: str, name: str, email: str, code: str, purpose: Optional[str], what: str = "sign-in code") -> dict:
+    """One 6-digit code by e-mail; the send is written to the sign-in e-mail log (never the code)."""
+    from routes.email_service import send_email
+    body = (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
+            f"<div style='background:#C04365;color:#fff;padding:14px 18px;font-size:13px;letter-spacing:1px;font-weight:700'>NISHKA ONE · {html.escape(what.upper())}</div>"
+            f"<div style='padding:18px;color:#374151;font-size:14px'><p style='margin:0 0 10px'>Hi {html.escape(name or 'there')}, your {html.escape(what)} is</p>"
+            f"<p style='margin:0 0 12px;font-size:30px;letter-spacing:8px;font-weight:800;color:#111827'>{code}</p>"
+            f"<p style='margin:0 0 8px'>It expires in 5 minutes. Enter it on the Nishka One sign-in screen.</p>"
+            f"<p style='margin:0;color:#6B7280;font-size:12px'>If you did not try to sign in, change your password and tell IT — nobody can get in without this code.</p></div></div>")
+    try:
+        res = await send_email([email], f"[Nishka One] Your {what}", body)
+    except Exception as e:  # noqa: BLE001
+        res = {"success": False, "error": str(e)[:200]}
+    await db[EMAIL_LOG].insert_one({"employee_id": eid, "purpose": purpose, "to_masked": _mask_email(email), "sent_at": _now().isoformat(),
+                                    "success": bool(res.get("success")), "suppressed": bool(res.get("suppressed")),
+                                    "error": None if res.get("success") else str(res.get("error") or res.get("reason") or "not sent")[:200]})
+    return res
+
+
 def _mask_email(addr: str) -> str:
     from routes.account_unlock import _mask_email as m
     return m(addr)
@@ -97,20 +125,7 @@ async def _deliver(ch: dict, code: str) -> None:
                                  context={"module": "routes.signin_security", "kind": "signin_code", "employee_id": ch["employee_id"]})
 
     async def mail():
-        from routes.email_service import send_email
-        body = (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
-                f"<div style='background:#C04365;color:#fff;padding:14px 18px;font-size:13px;letter-spacing:1px;font-weight:700'>NISHKA ONE · SIGN-IN CODE</div>"
-                f"<div style='padding:18px;color:#374151;font-size:14px'><p style='margin:0 0 10px'>Hi {html.escape(ch.get('name') or 'there')}, your sign-in code is</p>"
-                f"<p style='margin:0 0 12px;font-size:30px;letter-spacing:8px;font-weight:800;color:#111827'>{code}</p>"
-                f"<p style='margin:0 0 8px'>It expires in 5 minutes. Enter it on the Nishka One sign-in screen.</p>"
-                f"<p style='margin:0;color:#6B7280;font-size:12px'>If you did not try to sign in, change your password and tell IT — nobody can get in without this code.</p></div></div>")
-        try:
-            res = await send_email([ch["email"]], "[Nishka One] Your sign-in code", body)
-        except Exception as e:  # noqa: BLE001
-            res = {"success": False, "error": str(e)[:200]}
-        await db[EMAIL_LOG].insert_one({"employee_id": ch["employee_id"], "purpose": ch.get("purpose"), "to_masked": _mask_email(ch["email"]), "sent_at": _now().isoformat(),
-                                        "success": bool(res.get("success")), "suppressed": bool(res.get("suppressed")),
-                                        "error": None if res.get("success") else str(res.get("error") or res.get("reason") or "not sent")[:200]})
+        await mail_code(ch["employee_id"], ch.get("name") or "there", ch["email"], code, ch.get("purpose"))
 
     jobs = ([wa()] if ch.get("mobile") else []) + ([mail()] if ch.get("email") else [])
     for r in await asyncio.gather(*jobs, return_exceptions=True):
@@ -136,7 +151,8 @@ async def new_challenge(user: dict, ip: str, purpose: str, device: Optional[dict
     if not _indexed:
         await db[COL].create_index("expires_at", expireAfterSeconds=3600)
         _indexed = True
-    dest = _destinations(user, await settings())
+    cfg = await settings()
+    dest = code_destinations(user, cfg)
     if not dest["mobile"] and not dest["email"]:
         raise HTTPException(409, "A sign-in code is needed, but there is no mobile number or e-mail on your profile to send it to. Please ask HR to add them.")
     code, now = _code(), _now()
@@ -144,7 +160,7 @@ async def new_challenge(user: dict, ip: str, purpose: str, device: Optional[dict
     recent = await db[COL].find_one({"employee_id": user["employee_id"], "purpose": purpose, "used": False, "attempts": 0,
                                      "sent_at": {"$gte": now - timedelta(seconds=COOLDOWN)}}, {"_id": 0}, sort=[("sent_at", -1)])
     if recent and _utc(recent["expires_at"]) > now:
-        return {**reply(recent, recent.get("dev_code", "")), "trust_days": int((await settings())["trust_days"] or 7), "already_sent": True}
+        return {**reply(recent, recent.get("dev_code", "")), "trust_days": int(cfg["trust_days"] or 7), "app_trust_days": int(cfg["app_trust_days"] or 1), "already_sent": True}
     await db[COL].update_many({"employee_id": user["employee_id"], "used": False}, {"$set": {"used": True}})
     ch = {"challenge_id": secrets.token_urlsafe(24), "employee_id": user["employee_id"], "name": (user.get("name") or "").split(" ")[0].title(),
           "purpose": purpose, **dest, "device": device or {}, "code_hash": hash_password(code), "created_at": now, "sent_at": now,
@@ -152,7 +168,7 @@ async def new_challenge(user: dict, ip: str, purpose: str, device: Optional[dict
     await db[COL].insert_one(dict(ch))
     await _deliver(ch, code)
     await log_audit(employee_id=user["employee_id"], action="signin_code_sent", details=f"{purpose} sign-in code sent to {', '.join(_sent_to(ch))}", ip_address=ip)
-    return {**reply(ch, code), "trust_days": int((await settings())["trust_days"] or 7)}
+    return {**reply(ch, code), "trust_days": int(cfg["trust_days"] or 7), "app_trust_days": int(cfg["app_trust_days"] or 1)}
 
 
 async def _live(challenge_id: str) -> dict:
@@ -242,9 +258,45 @@ async def trust_computer(eid: str, device: dict, ip: str = "") -> dict:
     return {"device_id": did, "trust_secret": secret, "trusted_until": until, "trust_days": days}
 
 
+# ── pt.636 — the app: 'No code on this device for 1 day' (the password is still asked) ──
+def _app_did(device_id: str) -> str:
+    return "app:" + (device_id or "").strip()[:80]
+
+
+async def app_device_trusted(eid: str, device_id: str, secret: str) -> bool:
+    if not (device_id or "").strip() or not secret:
+        return False
+    rec = await db.trusted_devices.find_one({"employee_id": eid, "device_id": _app_did(device_id), "kind": "app", "active": True})
+    until = _utc((rec or {}).get("trusted_until"))
+    if not rec or not until or until < _now() or not device_secret_matches(secret, rec.get("secret_hash")):
+        return False
+    await db.trusted_devices.update_one({"_id": rec["_id"]}, {"$set": {"last_used_at": _now().isoformat()}})
+    return True
+
+
+async def trust_app_device(eid: str, device: dict, ip: str = "") -> dict:
+    """The person ticked 'No code on this device' after a correct code: this app install skips the code until the end date."""
+    days = int((await settings())["app_trust_days"] or 1)
+    secret, now = secrets.token_urlsafe(32), _now()
+    until = (now + timedelta(days=days)).isoformat()
+    raw = (device.get("device_id") or "").strip()[:80]
+    did, name = _app_did(raw), (device.get("device_name") or "Nishka One app").strip()[:80]
+    before = await db.trusted_devices.find_one({"employee_id": eid, "device_id": did}, {"_id": 0, "active": 1})
+    await db.trusted_devices.update_one({"employee_id": eid, "device_id": did}, {
+        "$set": {"kind": "app", "device_name": name, "platform": (device.get("platform") or "").strip()[:20], "os_version": (device.get("os_version") or "").strip()[:20],
+                 "active": True, "last_used_at": now.isoformat(), "trusted_until": until, "secret_hash": hash_device_secret(secret),
+                 "code_verified_at": now.isoformat(), "revoked_at": None, "revoked_by": None},
+        "$setOnInsert": {"id": secrets.token_hex(16), "employee_id": eid, "device_id": did, "enabled_at": now.isoformat()}}, upsert=True)
+    if not before or before.get("active") is False:
+        schedule_new_device_alert(eid, name, "app", ip)
+    return {"device_id": raw, "trust_secret": secret, "trusted_until": until, "trust_days": days}
+
+
 # ── pt.530 — new-device alert (WhatsApp + e-mail) ─────────────────────────
 def new_device_text(first: str, device_name: str, kind: str, when: str, ip: str, days: int) -> str:
-    what = f"Face ID / fingerprint sign-in was turned on for *{device_name}*" if kind == "phone" else f"the computer *{device_name}* was trusted for {days} days (no code needed there)"
+    what = (f"Face ID / fingerprint sign-in was turned on for *{device_name}*" if kind == "phone"
+            else f"the Nishka One app on *{device_name}* was trusted for {days} day{'' if days == 1 else 's'} (no sign-in code needed there)" if kind == "app"
+            else f"the computer *{device_name}* was trusted for {days} days (no code needed there)")
     return (f"🔐 Nishka One security — Hi {first}, {what} on {when} UAE{f' (IP {ip})' if ip else ''}. "
             f"Not you? Open Profile → Trusted devices and remove it, change your password and tell IT.")
 
@@ -253,10 +305,11 @@ async def alert_new_device(eid: str, device_name: str, kind: str, ip: str = "") 
     u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "employee_id": 1, "name": 1, "is_test_account": 1, **{k: 1 for k in CONTACT}})
     if not u or u.get("is_test_account"):
         return {"skipped": "test account or not found"}
-    dest = _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True})
+    cfg = await settings()
+    dest = (code_destinations if kind == "app" else _destinations)(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True, "code_email_first": cfg["code_email_first"]})
     first = (u.get("name") or "").split(" ")[0].title() or "there"
     when = (_now() + timedelta(hours=4)).strftime("%d/%m/%Y %H:%M")
-    text = new_device_text(first, device_name or "a device", kind, when, ip, int((await settings())["trust_days"] or 7))
+    text = new_device_text(first, device_name or "a device", kind, when, ip, int(cfg["app_trust_days" if kind == "app" else "trust_days"] or 7))
     out = {"whatsapp": None, "email": None}
     try:
         if dest["mobile"]:
@@ -294,6 +347,11 @@ async def phone_code_due(rec: dict) -> bool:
 class CodeIn(BaseModel):
     challenge_id: str
     code: str
+    trust_device: bool = False   # pt.636 — 'No code on this device for 1 day'
+    device_id: str = ""
+    device_name: str = ""
+    platform: str = ""
+    os_version: str = ""
 
 
 class ResendIn(BaseModel):
@@ -313,7 +371,10 @@ async def app_verify(body: CodeIn, request: Request):
         did = (ch.get("device") or {}).get("device_id")
         await db.trusted_devices.update_one({"employee_id": user["employee_id"], "device_id": did}, {"$set": {"code_verified_at": _now().isoformat(), "last_used_at": _now().isoformat()}})
         return await build_session_payload(user, _ip(request), "Login via trusted device + sign-in code", request, "biometric")
-    return await build_session_payload(user, _ip(request), "Login successful (password + sign-in code)", request, "password")
+    out = await build_session_payload(user, _ip(request), "Login successful (password + sign-in code)", request, "password")
+    if body.trust_device and body.device_id.strip():
+        out["code_trust"] = await trust_app_device(user["employee_id"], body.model_dump(include={"device_id", "device_name", "platform", "os_version"}), _ip(request))
+    return out
 
 
 @router.post("/signin-code/resend")
@@ -345,8 +406,10 @@ async def get_settings(request: Request):
 class SettingsIn(BaseModel):
     code_whatsapp: bool = True
     code_email: bool = True
+    code_email_first: bool = True   # pt.636 — e-mail only; WhatsApp only for people without an e-mail
     app_code_scope: str = "portal"
     trust_days: int = 7
+    app_trust_days: int = 1         # pt.636 — the app's 'No code on this device' tick
 
 
 @router.put("/signin-security")
@@ -354,7 +417,7 @@ async def put_settings(body: SettingsIn, request: Request):
     actor = _owner(request)
     if not (body.code_whatsapp or body.code_email):
         raise HTTPException(400, "Keep at least one way to send the sign-in code (WhatsApp or e-mail)")
-    if body.app_code_scope not in ("portal", "admins") or not 1 <= body.trust_days <= 30:
+    if body.app_code_scope not in ("portal", "admins") or not 1 <= body.trust_days <= 30 or not 1 <= body.app_trust_days <= 30:
         raise HTTPException(400, "Choose who needs the code in the app, and trust a computer / phone for 1–30 days")
     await db.settings.update_one({"setting_type": "signin_security"}, {"$set": {"setting_type": "signin_security", **{f"config.{k}": v for k, v in body.model_dump().items()},
                                                                                "updated_by": actor.get("employee_id"), "updated_at": _now()}}, upsert=True)

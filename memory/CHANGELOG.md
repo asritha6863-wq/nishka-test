@@ -1,3 +1,13 @@
+## pt.636 — 2026-12-11
+- **Sign-in codes by e-mail**: every sign-in code (after the password in the portal and the app, OTP sign-in, Forgot password, weekly Face ID check, self-unlock) goes by e-mail only; WhatsApp only for people with no e-mail on their profile. Owner's switch in portal → Settings → sign-in codes ('E-mail only', on).
+- **App: 'Don't ask for a code on this device for 1 day'**: tick on the code step; the password is still asked. Days are the owner's setting (1). Shown under Trusted devices (app + portal), removable.
+- **Reminder limit**: HR sets after how many reminders a request without its document is flagged ('Needs HR decision' in the Leave Documents report + one app note to HR) and whether the employee is still reminded after that.
+- **Manager's daily list**: each approving manager gets one short list a day of the team's waiting requests without their document (app note; WhatsApp and e-mail by HR's switches).
+- **Ticket dates**: the travel dates on an annual-leave ticket / return ticket are read automatically; the report warns HR when they fall outside the leave. HR can correct the dates or have the ticket read again.
+- **Swap summary**: per month, swaps per person with the frequent swappers (3 or more) marked — store managers for their store, HR for all stores (app Duty Roster + portal Duty Roster → Shift swaps).
+- Tests: t636_codes_limits_tickets_swaps (82) · _pt529 (31, one check moved to the new rule) · _pt528 (20) · t635 (58)
+
+
 ## pt.635 — 2026-12-10
 - **Missing-document reminder**: every day at 11:00 (UAE) an employee whose leave request is still waiting without its medical certificate / ticket gets a WhatsApp and an app note — once a day per request, from the day after it was sent, until the document is uploaded or the request is approved, rejected or cancelled.
 - **Return ticket**: HR / Super Admin can ask for the return ticket on a waiting request (app approve screen and the portal report) with 'Ask + remind daily' or 'Ask once'. It is never mandatory — approval is not held up — and it is not counted as the leave's own document. The employee uploads it from My Leaves; HR gets an app note when it arrives.

@@ -180,7 +180,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (Platform.OS === 'web') {
         // On web, also clear localStorage and sessionStorage
         try {
+          const keep: Record<string, string> = {};   // pt.636 — this browser's own id and its 'No code on this device' ticks outlive a sign-out
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i) || '';
+            if (k === 'trusted_device_id' || k.startsWith('code_trust_')) keep[k] = localStorage.getItem(k) || '';
+          }
           localStorage.clear();
+          Object.entries(keep).forEach(([k, v]) => localStorage.setItem(k, v));
           sessionStorage.clear();
           console.log('Logout: Web storage cleared');
         } catch (e) {

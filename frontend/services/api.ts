@@ -292,7 +292,9 @@ export const authAPI = {
   login: async (employee_id: string, password: string) => {
     // Try health check first if login fails
     try {
-      return await api.post('/login', { employee_id, password, supports_code: true });
+      let trust = {};   // pt.636 — a device ticked 'No code on this device' skips the code step for a day
+      try { const dev = require('./device'); trust = { device_id: await dev.getDeviceId(), trust_secret: await dev.loadCodeTrust(employee_id) }; } catch {}
+      return await api.post('/login', { employee_id, password, supports_code: true, ...trust });
     } catch (error: any) {
       // If it's a network error, check if server is healthy
       if (!error.response) {

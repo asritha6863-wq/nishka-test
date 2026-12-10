@@ -551,7 +551,32 @@ async function _drRenderSwaps(body) {
   var h = '<div data-testid="dr-swaps-list"><div style="font-size:12px;color:#64748b;margin-bottom:8px">Staff propose swaps in the app (My Duty → Swap). Once the colleague accepts, the <b>store manager</b> approves here and the roster updates at once.</div>';
   h += '<b style="font-size:13px">Waiting for your approval (' + pend.length + ')</b>' + (pend.length ? pend.map(_drSwapCard).join('') : '<div style="padding:14px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:10px;color:#64748b;font-size:13px;margin-top:6px">No swaps waiting.</div>');
   if (rest.length) h += '<div style="margin-top:16px"><b style="font-size:13px">Recent</b>' + rest.slice(0, 20).map(_drSwapCard).join('') + '</div>';
-  body.innerHTML = h + '</div>';
+  body.innerHTML = h + '<div id="dr-swap-summary" style="margin-top:22px"></div></div>';
+  _drSwapSummary();
+}
+
+// ───────── pt.636 · swap summary: swaps per person in a month, frequent swappers on top (store managers: their stores · HR / owner: all) ─────────
+async function _drSwapSummary() {
+  var el = document.getElementById('dr-swap-summary'); if (!el) return;
+  var m = window._drSumMonth || new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 7), b = window._drSumStore || '';
+  var d; try { d = await _drGet('/swap-summary' + _drQ('&month=' + m + (b ? '&branch=' + encodeURIComponent(b) : ''))); } catch (e) { el.innerHTML = ''; return; }
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]; }); };
+  var inp = 'padding:7px 9px;border:1px solid #ddd;border-radius:8px;font-size:13px';
+  var h = '<div data-testid="dr-swap-summary" style="border:1px solid #E2E8F0;border-radius:12px;padding:14px;background:#fff"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><b style="font-size:14px">Swap summary</b>'
+    + '<input type="month" data-testid="dr-sum-month" value="' + d.month + '" onchange="window._drSumMonth=this.value;_drSwapSummary()" style="' + inp + '">'
+    + '<select data-testid="dr-sum-store" onchange="window._drSumStore=this.value;_drSwapSummary()" style="' + inp + '"><option value="">' + (d.all_stores ? 'All stores' : 'My stores') + '</option>'
+    + d.stores.map(function (s) { return '<option value="' + esc(s) + '"' + (s === d.branch ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select>'
+    + '<span data-testid="dr-sum-totals" style="font-size:12.5px;color:#64748b"><b>' + d.totals.approved + '</b> approved swap(s) of ' + d.totals.requests + ' asked · <b style="color:' + (d.totals.frequent ? '#B91C1C' : '#64748b') + '">' + d.totals.frequent + '</b> frequent (' + d.frequent_from + ' or more in the month)</span></div>';
+  if (!d.people.length) { el.innerHTML = h + '<div data-testid="dr-sum-empty" style="padding:14px;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:10px;color:#64748b;font-size:13px">No duty swap was asked for in this month.</div></div>'; return; }
+  var th = 'padding:7px 10px;text-align:left;color:#64748b;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px', td = 'padding:8px 10px;border-top:1px solid #F1F5F9;font-size:13px';
+  h += '<div style="overflow:auto"><table data-testid="dr-sum-table" style="width:100%;border-collapse:collapse"><tr style="background:#F8FAFC">' + ['Employee', 'Store', 'Swaps', 'Asked', 'Not approved', 'Withdrawn', 'Waiting', 'Last swap'].map(function (t) { return '<th style="' + th + '">' + t + '</th>'; }).join('') + '</tr>';
+  d.people.forEach(function (p) {
+    h += '<tr data-testid="dr-sum-row-' + esc(p.employee_id) + '"><td style="' + td + '"><b>' + esc(p.name) + '</b> <span style="color:#94A3B8;font-size:11.5px">' + esc(p.employee_id) + '</span>'
+      + (p.frequent ? ' <span data-testid="dr-sum-frequent-' + esc(p.employee_id) + '" style="font-size:10.5px;font-weight:800;color:#B91C1C;background:#FEE2E2;border-radius:999px;padding:2px 8px">Frequent</span>' : '') + '</td>'
+      + '<td style="' + td + '">' + esc(p.branch) + '</td><td style="' + td + ';font-weight:800;color:' + (p.frequent ? '#B91C1C' : '#1E293B') + '">' + p.swaps + '</td><td style="' + td + '">' + p.asked + '</td><td style="' + td + '">' + (p.not_approved || '—') + '</td>'
+      + '<td style="' + td + '">' + (p.withdrawn || '—') + '</td><td style="' + td + '">' + (p.waiting || '—') + '</td><td style="' + td + '">' + (p.last_day ? _drNice(p.last_day) : '—') + '</td></tr>';
+  });
+  el.innerHTML = h + '</table></div></div>';
 }
 
 // ───────── pt.416 · attendance match tab ─────────

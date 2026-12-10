@@ -121,6 +121,8 @@ async def link(leave: dict, files: List[dict]) -> None:
     if files:
         await db[FILES].update_many({"file_id": {"$in": [f["file_id"] for f in files]}, "leave_id": None},
                                     {"$set": {"leave_id": leave["leave_id"], "employee_id": str(leave["employee_id"]), "linked_at": _now()}})
+        from routes import leave_ticket_check as TC   # pt.636 — the ticket's travel dates are read for HR's report
+        TC.schedule(leave.get("leave_type"), files)
 
 
 async def require_for_approval(leave: dict) -> None:
@@ -286,6 +288,9 @@ async def upload(request: Request, leave_id: Optional[str] = None, kind: Optiona
         await _after_return_ticket(leave, doc)
     elif leave:
         await _after_added(leave, doc, first=n_docs == 0)
+    if leave:
+        from routes import leave_ticket_check as TC   # pt.636 — the ticket's travel dates are read for HR's report
+        TC.schedule(leave.get("leave_type"), [doc])
     return {**_public(doc), "leave_id": leave_id or None}
 
 

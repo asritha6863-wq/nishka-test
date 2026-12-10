@@ -45,6 +45,8 @@ class UserLogin(BaseModel):
     employee_id: str
     password: str
     supports_code: bool = False  # pt.529 — app builds that can show the sign-in code step send true
+    device_id: str = ""          # pt.636 — with trust_secret: this app install was ticked 'No code on this device' (1 day)
+    trust_secret: str = ""
 
 class PasswordResetRequest(BaseModel):
     employee_id: str
@@ -68,6 +70,9 @@ async def login(credentials: UserLogin, request: Request = None):
     user, real_ip = await password_user(credentials, request)
     from routes.signin_security import app_code_needed, new_challenge, settings as signin_settings
     if app_code_needed(user, await signin_settings()):  # pt.529 — portal people / admins: password, then a sign-in code
+        from routes.signin_security import app_device_trusted
+        if await app_device_trusted(user["employee_id"], credentials.device_id, credentials.trust_secret):   # pt.636 — ticked 'No code on this device'
+            return {**await build_session_payload(user, real_ip, "Login successful (password, no code on this device today)", request, "password"), "code_trusted": True}
         if not credentials.supports_code:
             raise HTTPException(status_code=426, detail=OLD_APP_MSG)
         return await new_challenge(user, real_ip, "app")

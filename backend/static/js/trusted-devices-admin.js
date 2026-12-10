@@ -20,7 +20,7 @@ async function renderTrustedDevicesAdmin(c) {
       <select id="tda-f-status" data-testid="tda-f-status" onchange="_tdaFilter.status=this.value;tdaLoadAll()" style="padding:7px 10px;border:1px solid #ccc;border-radius:8px">
         <option value="active">Active</option><option value="revoked">Revoked / expired</option><option value="all">All</option></select>
       <select id="tda-f-kind" data-testid="tda-f-kind" onchange="_tdaFilter.kind=this.value;tdaPaintAll()" style="padding:7px 10px;border:1px solid #ccc;border-radius:8px">
-        <option value="all">Phones + computers</option><option value="phone">Phones only</option><option value="computer">Computers only</option></select>
+        <option value="all">Phones + computers + app</option><option value="phone">Phones only</option><option value="computer">Computers only</option><option value="app">App “no code” only</option></select>
       <input id="tda-f-q" data-testid="tda-f-q" placeholder="Search name, ID or device…" oninput="_tdaFilter.q=this.value.toLowerCase();tdaPaintAll()" style="padding:7px 10px;border:1px solid #ccc;border-radius:8px;min-width:240px">
     </div>
     <div id="tda-all" data-testid="tda-all"><p style="color:#666">Loading…</p></div>
@@ -56,14 +56,15 @@ async function tdaLoadAll() {
     _tdaAll = d;
     const k = d.counts || {};
     const chip = (label, n, col) => '<div style="padding:8px 14px;border-radius:10px;background:' + col + '1a;color:' + col + ';font-weight:700;font-size:13px">' + label + ': ' + (n || 0) + '</div>';
-    document.getElementById('tda-counts').innerHTML = chip('Active', k.active, '#047857') + chip('Phones', k.phones, '#2563EB') + chip('Computers', k.computers, '#7C3AED') + chip('Revoked / expired', k.revoked, '#6B7280');
+    document.getElementById('tda-counts').innerHTML = chip('Active', k.active, '#047857') + chip('Phones', k.phones, '#2563EB') + chip('Computers', k.computers, '#7C3AED') + chip('App “no code”', k.apps, '#0F766E') + chip('Revoked / expired', k.revoked, '#6B7280');
     tdaPaintAll();
   } catch (e) { out.innerHTML = '<p style="color:#DC2626">Error: ' + _tdaEsc(e) + '</p>'; }
 }
 
 function _tdaThisPc() { try { return localStorage.getItem('nishka_pc_id') || ''; } catch (e) { return ''; } }
-function _tdaKind(x) { return x.kind === 'computer' ? 'computer' : 'phone'; }
-function _tdaExpired(x) { return x.kind === 'computer' && x.trusted_until && new Date(x.trusted_until) < new Date(); }
+function _tdaKind(x) { return x.kind === 'computer' ? 'computer' : x.kind === 'app' ? 'app' : 'phone'; }   // pt.636 — 'app' = the app's "No code on this device" tick
+function _tdaTimed(x) { return x.kind === 'computer' || x.kind === 'app'; }
+function _tdaExpired(x) { return _tdaTimed(x) && x.trusted_until && new Date(x.trusted_until) < new Date(); }
 
 function tdaPaintAll() {
   const out = document.getElementById('tda-all');
@@ -83,9 +84,9 @@ function tdaPaintAll() {
       return '<tr data-testid="tda-row-' + i + '" style="border-top:1px solid #F3F4F6;' + (off ? 'opacity:.6' : '') + '">'
         + '<td style="padding:8px"><b>' + _tdaEsc(x.name || x.employee_id) + '</b><div style="font-size:11px;color:#888">' + _tdaEsc(x.employee_id) + (x.branch ? ' · ' + _tdaEsc(x.branch) : '') + '</div></td>'
         + '<td style="padding:8px">' + _tdaEsc(x.device_name || 'Unknown device') + (x.kind === 'computer' && x.device_id === _tdaThisPc() ? ' <span data-testid="tda-this-pc-' + i + '" style="padding:1px 7px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:10.5px;font-weight:700">This computer</span>' : '') + '<div style="font-size:11px;color:#888">' + (x.kind === 'computer' ? 'ID …' + _tdaEsc(String(x.device_id || '').slice(-6)) + ' · ' : '') + _tdaEsc(((x.platform || '') + (x.os_version ? ' ' + x.os_version : '')).toUpperCase()) + '</div></td>'
-        + '<td style="padding:8px"><span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:' + (_tdaKind(x) === 'computer' ? '#EDE9FE;color:#6D28D9' : '#DBEAFE;color:#1D4ED8') + '">' + (_tdaKind(x) === 'computer' ? 'Computer' : 'Phone') + '</span></td>'
+        + '<td style="padding:8px"><span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:' + (_tdaKind(x) === 'computer' ? '#EDE9FE;color:#6D28D9' : _tdaKind(x) === 'app' ? '#CCFBF1;color:#0F766E' : '#DBEAFE;color:#1D4ED8') + '">' + (_tdaKind(x) === 'computer' ? 'Computer' : _tdaKind(x) === 'app' ? 'App · no code' : 'Phone') + '</span></td>'
         + '<td style="padding:8px">' + _tdaDate(x.enabled_at) + '</td><td style="padding:8px">' + _tdaDate(x.last_used_at) + '</td>'
-        + '<td style="padding:8px">' + (x.kind === 'computer' ? (exp ? '<span style="color:#B45309">Expired ' + _tdaDate(x.trusted_until) + '</span>' : _tdaDate(x.trusted_until)) : (x.active ? 'Until revoked' : 'Revoked ' + _tdaDate(x.revoked_at))) + '</td>'
+        + '<td style="padding:8px">' + (_tdaTimed(x) ? (exp ? '<span style="color:#B45309">Expired ' + _tdaDate(x.trusted_until) + '</span>' : _tdaDate(x.trusted_until)) : (x.active ? 'Until revoked' : 'Revoked ' + _tdaDate(x.revoked_at))) + '</td>'
         + '<td style="padding:8px;text-align:right">' + (x.active && !exp ? '<button class="btn" style="border:1.5px solid #DC2626;color:#DC2626;font-weight:600" onclick="tdaRevokeRow(' + i + ')" data-testid="tda-row-revoke-' + i + '">Revoke</button>' : '') + '</td></tr>';
     }).join('') + '</table></div>';
 }
@@ -152,7 +153,7 @@ async function tdaRevokeAll() {
 }
 
 function tdaCard(x, i, revoked) {
-  const meta = (_tdaKind(x) === 'computer' ? 'COMPUTER · ' : 'PHONE · ') + (x.platform || '').toUpperCase() + (x.os_version ? ' ' + x.os_version : '');
+  const meta = (_tdaKind(x) === 'computer' ? 'COMPUTER · ' : _tdaKind(x) === 'app' ? 'APP · NO CODE · ' : 'PHONE · ') + (x.platform || '').toUpperCase() + (x.os_version ? ' ' + x.os_version : '');
   return '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid ' + (revoked ? '#eee' : '#e2e8f0') + ';border-radius:12px;padding:12px 16px;margin-bottom:10px;' + (revoked ? 'opacity:.6' : '') + '" data-testid="tda-device-' + (revoked ? 'revoked-' : '') + i + '">'
     + '<div><div style="font-weight:700">' + _tdaEsc(x.device_name || 'Unknown device') + '</div>'
     + '<div style="font-size:12px;color:#888">' + _tdaEsc(meta) + ' · Enabled ' + _tdaDate(x.enabled_at) + ' · Last used ' + _tdaDate(x.last_used_at) + (x.trusted_until ? ' · Until ' + _tdaDate(x.trusted_until) : '') + '</div></div>'

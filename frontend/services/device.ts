@@ -79,6 +79,30 @@ export async function getDeviceInfo() {
 
 const DEVICE_SECRET_KEY = 'trusted_device_secret';
 
+// pt.636 — 'No code on this device for 1 day': the server's secret for this install, kept per person until the end date.
+const codeTrustKey = (employeeId: string) => `code_trust_${String(employeeId).replace(/[^A-Za-z0-9._-]/g, '_')}`;
+
+export async function saveCodeTrust(employeeId: string, trust: { trust_secret?: string; trusted_until?: string }) {
+  if (!trust?.trust_secret) return;
+  const v = JSON.stringify({ s: trust.trust_secret, u: trust.trusted_until || '' });
+  try {
+    if (Platform.OS !== 'web' && SecureStore) await SecureStore.setItemAsync(codeTrustKey(employeeId), v);
+    else await AsyncStorage.setItem(codeTrustKey(employeeId), v);
+  } catch {}
+}
+
+export async function loadCodeTrust(employeeId: string): Promise<string> {
+  try {
+    const k = codeTrustKey(employeeId);
+    const raw = Platform.OS !== 'web' && SecureStore ? await SecureStore.getItemAsync(k) : await AsyncStorage.getItem(k);
+    if (!raw) return '';
+    const t = JSON.parse(raw);
+    if (t?.s && (!t.u || new Date(t.u).getTime() > Date.now())) return String(t.s);
+    if (Platform.OS !== 'web' && SecureStore) await SecureStore.deleteItemAsync(k); else await AsyncStorage.removeItem(k);
+  } catch {}
+  return '';
+}
+
 async function saveDeviceSecret(secret: string) {
   try {
     if (Platform.OS !== 'web' && SecureStore) await SecureStore.setItemAsync(DEVICE_SECRET_KEY, secret);

@@ -16,7 +16,9 @@ from database import db
 from helpers import object_storage
 from helpers.date_fmt import fmt_ddmmyyyy
 from helpers.permissions import verify_permission
+from routes import leave_doc_reminder as REM
 from routes import leave_documents as LD
+from routes import leave_ticket_check as TC
 
 router = APIRouter(prefix="/api/leave/documents-report", tags=["leave-documents-report"])
 MODULE = "leave_documents"
@@ -27,6 +29,8 @@ DOCS = {
     "none": lambda r: not r["attachments"],
     "missing": lambda r: r["status"] == "pending" and r["document"]["missing"],
     "return_ticket": lambda r: r["return_ticket"]["asked"],
+    "mismatch": lambda r: r["ticket_check"]["state"] == "mismatch",   # pt.636 — the ticket's travel dates fall outside the leave
+    "flagged": lambda r: r["hr_flag"]["needs_hr"],                    # pt.636 — the reminder limit is reached, still waiting
 }
 MAX_ROWS, ZIP_MAX_FILES, ZIP_MAX_MB = 1000, 300, 200
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -45,14 +49,19 @@ def _iso(v) -> str:
     return v.isoformat() if isinstance(v, datetime) else str(v or "")
 
 
-def _row(lv: dict, fs: List[dict], need: Dict[str, str], names: Dict[str, str], hr: bool) -> dict:
+def _row(lv: dict, fs: List[dict], need: Dict[str, str], names: Dict[str, str], hr: bool, cfg: dict) -> dict:
     rem = lv.get("doc_reminder") or {}
-    return {"leave_id": lv["leave_id"], "employee_id": str(lv.get("employee_id") or ""), "employee_name": lv.get("employee_name") or "", "branch": lv.get("branch_id") or "",
+    doc, rt = LD.state(lv.get("leave_type"), len(LD.doc_files(fs)), need), LD.return_ticket_state(lv, fs, hr)
+    waiting = lv.get("status") == "pending" and (doc["missing"] or (rt["asked"] and rt["remind"] and not rt["uploaded"]))
+    flagged = bool(rem.get("flagged_at")) and waiting
+    return {"ticket_check": TC.check(lv, fs),
+            "hr_flag": {"limit": cfg["limit"], "flagged_at": rem.get("flagged_at"), "needs_hr": flagged, "stopped": flagged and cfg["after_limit"] == "stop" and int(rem.get("count") or 0) >= cfg["limit"]},
+            "leave_id": lv["leave_id"], "employee_id": str(lv.get("employee_id") or ""), "employee_name": lv.get("employee_name") or "", "branch": lv.get("branch_id") or "",
             "department": lv.get("department") or "", "leave_type": lv.get("leave_type"), "leave_name": LD.LEAVE_NAME.get(str(lv.get("leave_type")), "Leave"),
             "start_date": lv.get("start_date"), "end_date": lv.get("end_date"), "days_count": lv.get("days_count"), "status": lv.get("status"), "reason": lv.get("reason") or "",
             "approver_id": lv.get("approver_id"), "approver_name": names.get(str(lv.get("approver_id") or "")) or "", "decided_by_name": names.get(str(lv.get("approved_by") or "")) or "",
-            "requested_at": _iso(lv.get("created_at")), "document": LD.state(lv.get("leave_type"), len(LD.doc_files(fs)), need), "attachments": [LD._public(f) for f in fs],
-            "return_ticket": LD.return_ticket_state(lv, fs, hr), "reminders": {"count": int(rem.get("count") or 0), "last_day": rem.get("day")}}
+            "requested_at": _iso(lv.get("created_at")), "document": doc, "attachments": [{**LD._public(f), "travel": TC.public(f) if TC.wants(lv.get("leave_type"), f) else None} for f in fs],
+            "return_ticket": rt, "reminders": {"count": int(rem.get("count") or 0), "last_day": rem.get("day")}}
 
 
 async def _scope(actor: dict) -> dict:
@@ -85,23 +94,28 @@ async def _load(actor: dict, date_from: str, date_to: str, leave_type: str, stat
     need = await LD.rules()
     ids = sorted({str(lv[k]) for lv in leaves for k in ("approver_id", "approved_by") if lv.get(k)})
     names = {u["employee_id"]: u.get("name") or "" async for u in db.users.find({"employee_id": {"$in": ids}}, {"_id": 0, "employee_id": 1, "name": 1})}
-    hr = LD.is_hr(actor)
-    rows = [_row(lv, by_leave.get(lv["leave_id"], []), need, names, hr) for lv in leaves]
+    hr, cfg = LD.is_hr(actor), await REM.settings()
+    rows = [_row(lv, by_leave.get(lv["leave_id"], []), need, names, hr, cfg) for lv in leaves]
     return [r for r in rows if DOCS[docs](r)], by_leave
 
 
 def _summary(rows: List[dict]) -> dict:
     return {"leaves": len(rows), "with_documents": sum(1 for r in rows if r["attachments"]), "files": sum(len(r["attachments"]) for r in rows),
             "missing_pending": sum(1 for r in rows if DOCS["missing"](r)),
-            "return_ticket_waiting": sum(1 for r in rows if r["return_ticket"]["asked"] and not r["return_ticket"]["uploaded"] and r["status"] == "pending")}
+            "return_ticket_waiting": sum(1 for r in rows if r["return_ticket"]["asked"] and not r["return_ticket"]["uploaded"] and r["status"] == "pending"),
+            "ticket_mismatch": sum(1 for r in rows if DOCS["mismatch"](r)), "needs_hr": sum(1 for r in rows if DOCS["flagged"](r))}
 
 
 @router.get("")
 async def report(request: Request, date_from: str = "", date_to: str = "", leave_type: str = "", status: str = "", branch: str = "", q: str = "", docs: str = "all", limit: int = 300):
     actor = await _who(request)
-    rows, _ = await _load(actor, date_from, date_to, leave_type, status, branch, q, docs)
+    rows, by_leave = await _load(actor, date_from, date_to, leave_type, status, branch, q, docs)
     branches = sorted(b for b in await db.leave_requests.distinct("branch_id", await _scope(actor)) if b)
+    todo = [(r["leave_type"], f) for r in rows for f in by_leave.get(r["leave_id"], []) if TC.wants(r["leave_type"], f) and TC.needs_read(f)][:TC.BACKFILL]
+    for lt, f in todo:   # pt.636 — tickets uploaded before the date check are read when HR opens the report (a few per visit)
+        TC.schedule(lt, [f])
     return {"rows": rows[:max(1, min(limit, MAX_ROWS))], "total": len(rows), "summary": _summary(rows), "branches": branches,
+            "reminder_settings": {**await REM.settings(), "can_edit": LD.is_hr(actor), "time": f"{REM.REMIND_AT[0]:02d}:{REM.REMIND_AT[1]:02d}"}, "grace_days": TC.GRACE_DAYS,
             "can_export": await verify_permission(str(actor["employee_id"]), MODULE, "export"), "can_ask": LD.is_hr(actor),
             "zip_max_files": ZIP_MAX_FILES, "zip_max_mb": ZIP_MAX_MB}
 
@@ -112,6 +126,10 @@ def _rt_text(rt: dict) -> str:
     return f"Asked {fmt_ddmmyyyy(rt['asked_at'])} by {rt.get('asked_by_name') or 'HR'} — {'uploaded' if rt['uploaded'] else 'not uploaded'}"
 
 
+def _tc_text(tc: dict) -> str:
+    return {"mismatch": "Dates differ: " + "; ".join(tc["reasons"]), "ok": "Within the leave", "unread": "Could not be read — check by eye", "reading": "Being read"}.get(tc["state"], "")
+
+
 def _workbook(rows: List[dict]) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -120,7 +138,7 @@ def _workbook(rows: List[dict]) -> bytes:
     ws = wb.active
     ws.title = "Leave documents"
     head = ["Leave ID", "Emp ID", "Name", "Store", "Department", "Leave type", "From", "To", "Days", "Status", "Approver", "Requested on", "Document needed",
-            "Files", "File names", "Document missing", "Return ticket", "Reminders sent"]
+            "Files", "File names", "Document missing", "Return ticket", "Reminders sent", "Ticket dates", "Ticket check", "Needs HR decision"]
     ws.append(head)
     for c in ws[1]:
         c.font, c.alignment, c.fill = Font(bold=True), Alignment(wrap_text=True, vertical="center"), PatternFill("solid", fgColor="F1F5F9")
@@ -129,11 +147,16 @@ def _workbook(rows: List[dict]) -> bytes:
         ws.append([r["leave_id"], r["employee_id"], r["employee_name"], r["branch"], r["department"], r["leave_name"], fmt_ddmmyyyy(r["start_date"]), fmt_ddmmyyyy(r["end_date"]),
                    r["days_count"], str(r["status"] or "").title(), r["approver_name"], fmt_ddmmyyyy(r["requested_at"][:10]), d["label"] if d["need"] != "none" else "Not needed",
                    len(r["attachments"]), ", ".join(("Return ticket: " if f["kind"] == LD.RT else "") + f["name"] for f in r["attachments"]),
-                   "Yes" if d["missing"] else "", _rt_text(r["return_ticket"]), r["reminders"]["count"] or ""])
+                   "Yes" if d["missing"] else "", _rt_text(r["return_ticket"]), r["reminders"]["count"] or "",
+                   r["ticket_check"]["text"] if r["ticket_check"]["state"] in ("ok", "mismatch") else "", _tc_text(r["ticket_check"]), "Yes" if r["hr_flag"]["needs_hr"] else ""])
         if d["missing"] and r["status"] == "pending":
             ws.cell(row=ws.max_row, column=16).font = Font(bold=True, color="B91C1C")
+        if r["ticket_check"]["state"] == "mismatch":
+            ws.cell(row=ws.max_row, column=20).font = Font(bold=True, color="B91C1C")
+        if r["hr_flag"]["needs_hr"]:
+            ws.cell(row=ws.max_row, column=21).font = Font(bold=True, color="B91C1C")
     ws.freeze_panes = "D2"
-    for i, w in enumerate([22, 9, 28, 16, 18, 16, 12, 12, 6, 11, 24, 13, 26, 6, 46, 10, 44, 10], 1):
+    for i, w in enumerate([22, 9, 28, 16, 18, 16, 12, 12, 6, 11, 24, 13, 26, 6, 46, 10, 44, 10, 40, 56, 10], 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     buf = io.BytesIO()
     wb.save(buf)

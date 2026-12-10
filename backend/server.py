@@ -142,6 +142,10 @@ from routes import leave_documents as _leave_documents  # noqa: E402  pt.634 —
 app.include_router(_leave_documents.router)
 from routes import leave_doc_report as _leave_doc_report  # noqa: E402  pt.635 — Leave Documents report (portal)
 app.include_router(_leave_doc_report.router)
+from routes import leave_doc_reminder as _leave_doc_reminder  # noqa: E402  pt.636 — reminder limit + manager list settings
+app.include_router(_leave_doc_reminder.router)
+from routes import leave_ticket_check as _leave_ticket_check  # noqa: E402  pt.636 — travel dates read from the ticket
+app.include_router(_leave_ticket_check.router)
 from routes import duty_roster_cover as _duty_roster_cover  # noqa: E402  pt.535 — emergency cover + sick notes
 app.include_router(_duty_roster_cover.router)
 app.include_router(_duty_roster.router)

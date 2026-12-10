@@ -103,8 +103,8 @@ class OtpRequest(BaseModel):
 
 @router.post("/request")
 async def request_otp(body: OtpRequest, request: Request = None):
-    """Send a 6-digit WhatsApp login code to a staff member's OFFICIAL mobile
-    (falling back to personal → legacy) after looking them up by Employee ID."""
+    """Send a 6-digit login code after looking the person up by Employee ID: by e-mail (pt.636); by WhatsApp to the official mobile
+    (personal → legacy) only when there is no e-mail on the profile."""
     await _ensure_indexes()
     eid = (body.employee_id or "").strip()
     if not eid:
@@ -112,19 +112,26 @@ async def request_otp(body: OtpRequest, request: Request = None):
 
     user = await db.users.find_one(
         {"employee_id": eid},
-        {"_id": 0, "employee_id": 1, "name": 1, "official_mobile": 1,
-         "personal_mobile": 1, "mobile_number": 1, "is_active": 1},
+        {"_id": 0, "employee_id": 1, "name": 1, "official_mobile": 1, "personal_mobile": 1, "mobile_number": 1, "is_active": 1,
+         "work_email": 1, "email": 1, "personal_email": 1, "nationality": 1},
     )
     if not user or user.get("is_active") is False:
         raise HTTPException(404, "No active Nishka account was found for that Employee ID. Please check your ID, or sign in with your password.")
 
-    raw_number, channel = _choose_otp_mobile(user)
-    if not raw_number:
-        raise HTTPException(409, "No mobile number is on file for your account. Please sign in with your Employee ID + password, or ask HR to add your number.")
-
-    mobile = normalize_phone_intl(raw_number)
-    if not mobile or len(mobile) < 8:
-        raise HTTPException(409, "The mobile number on your profile is invalid. Please ask HR to correct it, or sign in with your password.")
+    # pt.636 — the code goes by e-mail; WhatsApp only for the people with no e-mail on their profile (owner's switch 'E-mail first')
+    from helpers.security_alerts import login_alert_email
+    from routes.signin_security import _mask_email, mail_code, settings as signin_settings
+    cfg = await signin_settings()
+    email = login_alert_email(user)[0] if cfg.get("code_email_first", True) and cfg.get("code_email", True) else ""
+    mobile, channel = "", "email"
+    if not email:
+        raw_number, channel = _choose_otp_mobile(user)
+        if not raw_number:
+            raise HTTPException(409, "No e-mail address or mobile number is on file for your account. Please sign in with your Employee ID + password, or ask HR to add them.")
+        mobile = normalize_phone_intl(raw_number, nationality=user.get("nationality"))
+        if not mobile or len(mobile) < 8:
+            raise HTTPException(409, "The mobile number on your profile is invalid. Please ask HR to correct it, or sign in with your password.")
+    masked = f"e-mail {_mask_email(email)}" if email else _mask_phone(mobile)
 
     now = datetime.now(timezone.utc)
 
@@ -142,6 +149,7 @@ async def request_otp(body: OtpRequest, request: Request = None):
     await db[OTP_COLLECTION].insert_one({
         "employee_id": eid,
         "mobile_number": mobile,
+        "email_masked": _mask_email(email) if email else None,
         "delivery_channel": channel,
         "code_hash": hash_password(code),
         "created_at": now,
@@ -150,33 +158,31 @@ async def request_otp(body: OtpRequest, request: Request = None):
         "used": False,
     })
 
-    # Deliver over WhatsApp (single-line — Engati/Meta drop messages with newlines).
-    msg = (f"Your Nishka One login code is {code}. It expires in 5 minutes. "
-           f"Do not share this code with anyone.")
-    suppressed = False
     try:
-        from routes.whatsapp_service import send_whatsapp_text
-        res = await send_whatsapp_text(mobile, msg)
-        suppressed = bool(res.get("suppressed"))
+        if email:
+            await mail_code(eid, (user.get("name") or "").split(" ")[0].title() or "there", email, code, "otp_login", "one-time code")
+        else:  # single-line — Engati/Meta drop messages with newlines. Never retried on another number (the live code would go out twice).
+            from routes.whatsapp_service import send_whatsapp_text
+            await send_whatsapp_text(mobile, f"Your Nishka One login code is {code}. It expires in 5 minutes. Do not share this code with anyone.")
     except Exception as e:
-        # Do NOT retry on another number — that could deliver the live code twice.
-        logger.warning(f"[otp] whatsapp send failed: {e}")
+        logger.warning(f"[otp] code send failed: {e}")
 
     await log_audit(employee_id=eid, action="otp_requested",
-                    details=f"Login OTP sent to {channel} mobile {_mask_phone(mobile)}",
+                    details=f"Login OTP sent to {masked}" if email else f"Login OTP sent to {channel} mobile {masked}",
                     ip_address=_client_ip(request))
 
     resp = {
         "sent": True,
-        "masked_phone": _mask_phone(mobile),
+        "masked_phone": masked,
+        "sent_to": [masked if email else f"WhatsApp {masked}"],
         "name": user.get("name"),
         "delivery": channel,
         "expires_in_seconds": OTP_TTL_SECONDS,
-        "channel": "whatsapp",
+        "channel": "email" if email else "whatsapp",
     }
     if _safety_mode():
         resp["dev_otp"] = code
-        resp["dev_note"] = "SAFETY_MODE (preview): real WhatsApp send suppressed; code returned for testing only."
+        resp["dev_note"] = "SAFETY_MODE (preview): the real send is suppressed; code returned for testing only."
     return resp
 
 

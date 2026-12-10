@@ -226,5 +226,6 @@ async def all_devices(request: Request, status: str = Query("active")):
         u = names.get(r["employee_id"]) or {}
         r.update({"name": u.get("name"), "branch": u.get("branch_id"), "designation": u.get("designation")})
     counts = {"active": await db[COL].count_documents({"active": True}), "revoked": await db[COL].count_documents({"active": {"$ne": True}}),
-              "phones": await db[COL].count_documents({"active": True, "kind": {"$ne": "computer"}}), "computers": await db[COL].count_documents({"active": True, "kind": "computer"})}
+              "phones": await db[COL].count_documents({"active": True, "kind": {"$nin": ["computer", "app"]}}), "computers": await db[COL].count_documents({"active": True, "kind": "computer"}),
+              "apps": await db[COL].count_documents({"active": True, "kind": "app"})}   # pt.636 — app installs ticked 'No code on this device'
     return {"devices": rows, "counts": counts}

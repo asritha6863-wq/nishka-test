@@ -124,8 +124,8 @@ export default function TrustedDevices() {
                     )}
                   </View>
                   <Text style={styles.meta}>
-                    {d.kind === 'computer' ? 'COMPUTER · ' : 'PHONE · '}{(d.platform || '').toString().toUpperCase()}{d.os_version ? ` ${d.os_version}` : ''}
-                    {d.kind === 'computer' && d.trusted_until ? ` · until ${fmtDMY(d.trusted_until)}` : ''}
+                    {d.kind === 'computer' ? 'COMPUTER · ' : d.kind === 'app' ? 'APP · NO SIGN-IN CODE · ' : 'PHONE · '}{(d.platform || '').toString().toUpperCase()}{d.os_version ? ` ${d.os_version}` : ''}
+                    {(d.kind === 'computer' || d.kind === 'app') && d.trusted_until ? ` · until ${fmtDMY(d.trusted_until)}` : ''}
                   </Text>
                   <Text style={styles.meta}>Enabled {fmtDMY(d.enabled_at)} · Last used {fmtDMY(d.last_used_at)}</Text>
                 </View>

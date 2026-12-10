@@ -549,7 +549,7 @@ export default function Login() {
               <Text style={styles.errorText}>{errorMessage}</Text>
               {lockedOut && loginMode === 'password' && (
                 <TouchableOpacity onPress={() => { setLoginMode('otp'); setErrorMessage(''); setLockedOut(false); }} style={{ marginTop: 8, alignSelf: 'flex-start', backgroundColor: '#FEF3C7', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 }} testID="login-locked-otp-hint">
-                  <Text style={{ color: '#92400E', fontWeight: '800', fontSize: 12.5 }}>Locked out? Sign in with a WhatsApp OTP instead — it also clears the lock →</Text>
+                  <Text style={{ color: '#92400E', fontWeight: '800', fontSize: 12.5 }}>Locked out? Sign in with an OTP code instead — it also clears the lock →</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -587,7 +587,7 @@ export default function Login() {
                 testID="mode-otp"
                 data-testid="mode-otp"
               >
-                <Text style={[styles.modeBtnText, loginMode === 'otp' && styles.modeBtnTextActive]}>WhatsApp OTP</Text>
+                <Text style={[styles.modeBtnText, loginMode === 'otp' && styles.modeBtnTextActive]}>OTP Code</Text>
               </TouchableOpacity>
             </View>
 
@@ -728,9 +728,9 @@ export default function Login() {
                       testID="otp-send-btn"
                       data-testid="otp-send-btn"
                     >
-                      {otpLoading ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.loginButtonText}>Send Code via WhatsApp</Text>}
+                      {otpLoading ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.loginButtonText}>Send Code</Text>}
                     </TouchableOpacity>
-                    <Text style={styles.otpHint}>We'll WhatsApp a 6-digit code to your official number on file (personal if none).</Text>
+                    <Text style={styles.otpHint} testID="otp-hint">We'll e-mail a 6-digit code to the address on your profile. No e-mail on file? It comes by WhatsApp instead.</Text>
                   </>
                 ) : (
                   <>

@@ -1668,18 +1668,21 @@ async function loadSigninSecurity() {
     box.innerHTML =
       '<p style="font-size:12px;color:#6b7280;margin:0 0 10px">The admin portal always asks for a 6-digit code after the password. In the app, the people chosen below get the code too; Face ID phones and “trusted” computers are asked once every few days.</p>'
       + '<div style="' + row + '"><b style="min-width:190px">Send the code by</b><label><input type="checkbox" id="ss-wa" data-testid="ss-wa"' + (c.code_whatsapp ? ' checked' : '') + dis + '> WhatsApp</label>'
-      + '<label><input type="checkbox" id="ss-mail" data-testid="ss-mail"' + (c.code_email ? ' checked' : '') + dis + '> E-mail</label><span style="font-size:11px;color:#999">(both = the code goes to both at once)</span></div>'
+      + '<label><input type="checkbox" id="ss-mail" data-testid="ss-mail"' + (c.code_email ? ' checked' : '') + dis + '> E-mail</label><span style="font-size:11px;color:#999">(the ways a code may go out)</span></div>'
+      + '<div style="' + row + '"><b style="min-width:190px"></b><label><input type="checkbox" id="ss-mail-first" data-testid="ss-mail-first"' + (c.code_email_first !== false ? ' checked' : '') + dis + '> E-mail only — WhatsApp just for people with no e-mail on their profile</label><span style="font-size:11px;color:#999">(unticked = the code goes to both at once; also used for the OTP sign-in and “Forgot password”)</span></div>'
       + '<div style="' + row + '"><b style="min-width:190px">In the app, ask the code from</b><select id="ss-scope" data-testid="ss-scope" style="padding:6px 8px;border:1px solid #d1d5db;border-radius:6px"' + dis + '>'
       + '<option value="portal"' + (c.app_code_scope !== 'admins' ? ' selected' : '') + '>Everyone who can open the admin portal</option>'
       + '<option value="admins"' + (c.app_code_scope === 'admins' ? ' selected' : '') + '>Only HR, IT, Super Admin and 007</option></select></div>'
       + '<div style="' + row + '"><b style="min-width:190px">Trusted computer / Face ID phone</b>asks the code again every <input id="ss-days" data-testid="ss-days" type="number" min="1" max="30" value="' + (c.trust_days || 7) + '" style="width:60px;padding:5px;border:1px solid #d1d5db;border-radius:6px"' + dis + '> days</div>'
+      + '<div style="' + row + '"><b style="min-width:190px">App: “No code on this device”</b>skips the code on that phone / browser for <input id="ss-app-days" data-testid="ss-app-days" type="number" min="1" max="30" value="' + (c.app_trust_days || 1) + '" style="width:60px;padding:5px;border:1px solid #d1d5db;border-radius:6px"' + dis + '> day(s) — the password is still asked</div>'
       + (c.can_edit ? '<button class="btn" data-testid="ss-save" onclick="saveSigninSecurity()" style="background:#C04365;color:#fff;font-weight:700;margin-top:6px">Save sign-in settings</button>' : '<p style="font-size:11.5px;color:#999">Only 007 / Super Admin can change these.</p>');
   } catch (e) { box.innerHTML = '<p style="color:red">Error: ' + e.message + '</p>'; }
 }
 
 async function saveSigninSecurity() {
-  const body = { code_whatsapp: document.getElementById('ss-wa').checked, code_email: document.getElementById('ss-mail').checked,
-                 app_code_scope: document.getElementById('ss-scope').value, trust_days: parseInt(document.getElementById('ss-days').value, 10) || 7 };
+  const body = { code_whatsapp: document.getElementById('ss-wa').checked, code_email: document.getElementById('ss-mail').checked, code_email_first: document.getElementById('ss-mail-first').checked,
+                 app_code_scope: document.getElementById('ss-scope').value, trust_days: parseInt(document.getElementById('ss-days').value, 10) || 7,
+                 app_trust_days: parseInt(document.getElementById('ss-app-days').value, 10) || 1 };
   const r = await fetch(API + '/signin-security', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const d = await r.json();
   if (!r.ok) { alert(d.detail || 'Could not save'); return; }

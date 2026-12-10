@@ -10,6 +10,7 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { SwapList, Swap } from '../../components/duty/SwapList';
+import { SwapSummary } from '../../components/duty/SwapSummary';
 
 // pt.418 — Duty Roster module in the app: store managers plan, Store Directors approve, swaps get decided — same APIs as the portal
 type Me = { employee_id: string; can_plan: boolean; view_all: boolean; is_owner: boolean; is_hr: boolean; maker_stores: string[]; approver_stores: string[]; stores: string[]; can_hr_approve: boolean; pending: { rosters: number; changes: number; swaps: number }; off_blocked_days?: string[] };
@@ -247,6 +248,7 @@ export default function DutyRosterHome() {
             );
           })}
           {swaps.length > 0 && <View style={{ marginTop: 16 }}><Text style={styles.section}>Shift swaps to decide</Text><SwapList swaps={swaps} employeeId={eid} onChanged={load} manage /></View>}
+          {hasInbox && <SwapSummary employeeId={eid} branch={allView ? undefined : store} />}
         </ScrollView>
       )}
       <Modal visible={showNew} transparent animationType="slide" onRequestClose={() => setShowNew(false)}>
