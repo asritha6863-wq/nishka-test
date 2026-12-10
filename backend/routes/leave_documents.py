@@ -3,7 +3,10 @@
 document). Owner's rule (both ticked): a new request cannot be SENT without it, and a request that has none (sent before this
 rule, or a leave type HR set to 'before approval') cannot be APPROVED until it is uploaded. HR / Super Admin / 007 set the
 rule per leave type: send · approve · none.
-Files: photo or PDF, 10 MB, up to 5 per request. Seen only by the person, the approver of that leave and HR / leadership."""
+Files: photo or PDF, 10 MB, up to 5 per request. Seen only by the person, the approver of that leave and HR / leadership —
+and by whoever holds the Leave Documents report in the Permission Center (pt.635).
+pt.635 — return ticket: HR may ask for it while the request waits for approval. It is never mandatory (approval is not blocked,
+it does not count as the leave's own document); the person uploads it in My Leaves, also after approval."""
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -31,6 +34,7 @@ CTYPE = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": 
 MAX_FILES, MAX_MB, STAGED_PER_DAY = 5, 10, 20
 OPEN = ("pending", "approved")                       # documents can still be added
 HR_ROLES = {"hr", "coo", "superadmin", "chairman"}   # the people who may decide any leave (attendance._LEAVE_DECIDER_ROLES)
+RT = "return_ticket"                                  # file kind — everything else is the leave's own document
 
 
 def _now() -> str:
@@ -54,7 +58,19 @@ async def rules() -> Dict[str, str]:
 
 
 def _public(f: dict) -> dict:
-    return {k: f.get(k) for k in ("file_id", "name", "size", "content_type", "at", "by", "by_name")}
+    return {**{k: f.get(k) for k in ("file_id", "name", "size", "content_type", "at", "by", "by_name")}, "kind": f.get("kind") or "document"}
+
+
+def doc_files(fs: List[dict]) -> List[dict]:
+    """The leave's own documents (medical certificate / ticket) — a return ticket HR asked for is not one of them."""
+    return [f for f in fs if f.get("kind") != RT]
+
+
+def return_ticket_state(leave: dict, fs: List[dict], hr: bool = False) -> dict:
+    rt = leave.get("return_ticket") if isinstance(leave.get("return_ticket"), dict) else {}
+    asked = bool(rt.get("asked_at"))
+    return {"asked": asked, "asked_at": rt.get("asked_at"), "asked_by_name": rt.get("asked_by_name"), "remind": bool(rt.get("remind")),
+            "uploaded": any(f.get("kind") == RT for f in fs), "can_ask": bool(hr) and leave.get("status") == "pending" and not asked}
 
 
 def state(leave_type: Optional[str], n_files: int, need_by_type: Dict[str, str]) -> dict:
@@ -78,7 +94,8 @@ async def decorate(rows: List[dict], viewer: Optional[dict] = None) -> List[dict
     for r in rows:
         fs = by_leave.get(r.get("leave_id"), [])
         r["attachments"] = [_public(f) for f in fs]
-        r["document"] = state(r.get("leave_type"), len(fs), need)
+        r["document"] = state(r.get("leave_type"), len(doc_files(fs)), need)
+        r["return_ticket"] = return_ticket_state(r, fs, hr)
         r["can_upload"] = r.get("status") in OPEN and len(fs) < MAX_FILES and (me == str(r.get("employee_id")) or hr)
     return rows
 
@@ -109,7 +126,7 @@ async def link(leave: dict, files: List[dict]) -> None:
 async def require_for_approval(leave: dict) -> None:
     """No medical certificate / ticket, no approval — also for requests that were sent before the rule."""
     lt = str(leave.get("leave_type"))
-    if (await rules()).get(lt, "none") == "none" or await db[FILES].count_documents({"leave_id": leave["leave_id"], "removed_at": None}):
+    if (await rules()).get(lt, "none") == "none" or await db[FILES].count_documents({"leave_id": leave["leave_id"], "removed_at": None, "kind": {"$ne": RT}}):
         return
     who = leave.get("employee_name") or leave.get("employee_id")
     raise HTTPException(status_code=400, detail=f"No {LABEL[lt].lower()} is attached — this {LEAVE_NAME[lt].lower()} cannot be approved until {who} uploads it "
@@ -119,6 +136,43 @@ async def require_for_approval(leave: dict) -> None:
 async def _is_test(eid) -> bool:
     """What a QA test account does only ever reaches QA test accounts."""
     return bool((await db.users.find_one({"employee_id": str(eid or "")}, {"_id": 0, "is_test_account": 1}) or {}).get("is_test_account"))
+
+
+async def tell(eid, title: str, text: str, kind: str, leave_id: str, wa: bool = True) -> None:
+    """App note (+ WhatsApp) to one person about a leave request."""
+    try:
+        from helpers.notifications import create_notification
+        await create_notification(title, text, kind, recipient_employee_id=str(eid), reference_type="leave", reference_id=leave_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[leave-docs] app note to %s failed: %s", eid, e)
+    if not wa:
+        return
+    try:
+        from helpers.email_settings import normalize_phone_intl
+        from routes.otp_auth import _choose_otp_mobile
+        from routes.whatsapp_service import send_whatsapp_text
+        u = await db.users.find_one({"employee_id": str(eid)}, {"_id": 0}) or {}
+        raw, _ = _choose_otp_mobile(u)
+        mobile = normalize_phone_intl(raw, nationality=u.get("nationality")) if raw else ""
+        if mobile:
+            await send_whatsapp_text(mobile, f"{title} — {text}", context={"module": "routes.leave_documents", "kind": kind, "employee_id": str(eid), "leave_id": leave_id})
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[leave-docs] whatsapp to %s failed: %s", eid, e)
+
+
+def _span(leave: dict) -> str:
+    from helpers.date_fmt import fmt_ddmmyyyy
+    return f"{LEAVE_NAME.get(str(leave.get('leave_type')), 'Leave').lower()} {fmt_ddmmyyyy(leave.get('start_date'))} → {fmt_ddmmyyyy(leave.get('end_date'))}"
+
+
+async def _after_return_ticket(leave: dict, f: dict) -> None:
+    """The return ticket HR asked for is there: stamped on the request, the HR person who asked gets one app note."""
+    rt = leave.get("return_ticket") or {}
+    first = await db.leave_requests.update_one({"leave_id": leave["leave_id"], "return_ticket.uploaded_at": {"$exists": False}}, {"$set": {"return_ticket.uploaded_at": f["at"]}})
+    asker = str(rt.get("asked_by") or "")
+    if first.modified_count and asker and asker != f["by"] and not (await _is_test(leave.get("employee_id")) and not await _is_test(asker)):
+        await tell(asker, "Return ticket uploaded", f"{leave.get('employee_name') or leave.get('employee_id')} uploaded the return ticket for the {_span(leave)}.",
+                   "leave_return_ticket_uploaded", leave["leave_id"], wa=False)
 
 
 def note_meta(f: dict) -> dict:
@@ -184,23 +238,29 @@ async def put_rules(body: RulesIn, request: Request):
 
 
 @router.post("/files")
-async def upload(request: Request, leave_id: Optional[str] = None, file: UploadFile = File(...)):
+async def upload(request: Request, leave_id: Optional[str] = None, kind: Optional[str] = None, file: UploadFile = File(...)):
     """A photo or PDF for a leave request: without leave_id it waits for the request the person is writing; with leave_id it is
-    added to that request (the person, or HR for them) while it is pending or approved."""
+    added to that request (the person, or HR for them) while it is pending or approved. kind=return_ticket = the return ticket HR asked for."""
     actor = _actor(request)
     me = str(actor["employee_id"])
     leave = None
+    kind = RT if kind == RT else "document"
+    n_docs = 0
     if leave_id:
         leave = await db.leave_requests.find_one({"leave_id": leave_id}, {"_id": 0})
         if not leave or not (me == str(leave.get("employee_id")) or is_hr(actor)):
             raise HTTPException(status_code=404, detail="Leave request not found")
         if leave.get("status") not in OPEN:
             raise HTTPException(status_code=400, detail=f"This leave request is {leave.get('status')} — documents can no longer be added")
+        if kind == RT and not (leave.get("return_ticket") or {}).get("asked_at"):
+            raise HTTPException(status_code=400, detail="HR has not asked for a return ticket on this leave request")
         count = await db[FILES].count_documents({"leave_id": leave_id, "removed_at": None})
         if count >= MAX_FILES:
             raise HTTPException(status_code=400, detail=f"A leave request holds up to {MAX_FILES} files")
+        n_docs = await db[FILES].count_documents({"leave_id": leave_id, "removed_at": None, "kind": {"$ne": RT}})
+    elif kind == RT:
+        raise HTTPException(status_code=400, detail="A return ticket is uploaded on the leave request it was asked for (My Leaves)")
     else:
-        count = 0
         since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
         if await db[FILES].count_documents({"leave_id": None, "by": me, "at": {"$gte": since}}) >= STAGED_PER_DAY:
             raise HTTPException(status_code=429, detail="Too many uploads today — send the request with the files you already attached")
@@ -220,19 +280,62 @@ async def upload(request: Request, leave_id: Optional[str] = None, file: UploadF
     if not stored:
         raise HTTPException(status_code=503, detail="File storage is unavailable right now — please try again shortly")
     doc = {"file_id": file_id, "leave_id": leave_id or None, "employee_id": owner, "path": stored.get("path") or path, "name": name[:120], "size": len(data),
-           "content_type": CTYPE[ext], "at": _now(), "by": me, "by_name": actor.get("name"), "removed_at": None, "source": "upload"}
+           "content_type": CTYPE[ext], "at": _now(), "by": me, "by_name": actor.get("name"), "removed_at": None, "source": "upload", "kind": kind}
     await db[FILES].insert_one(dict(doc))
-    if leave:
-        await _after_added(leave, doc, first=count == 0)
+    if leave and kind == RT:
+        await _after_return_ticket(leave, doc)
+    elif leave:
+        await _after_added(leave, doc, first=n_docs == 0)
     return {**_public(doc), "leave_id": leave_id or None}
 
 
+class AskIn(BaseModel):
+    remind: bool = True
+
+
+@router.post("/{leave_id}/return-ticket")
+async def ask_return_ticket(leave_id: str, body: AskIn, request: Request):
+    """HR asks the employee for the return ticket while the request waits for approval. Never mandatory. remind = also in the daily reminder."""
+    actor = _actor(request)
+    me = str(actor["employee_id"])
+    if not is_hr(actor):
+        raise HTTPException(status_code=403, detail="Only HR can ask for a return ticket")
+    leave = await db.leave_requests.find_one({"leave_id": leave_id}, {"_id": 0})
+    if not leave:
+        raise HTTPException(status_code=404, detail="Leave request not found")
+    if await _is_test(me) and not await _is_test(leave.get("employee_id")):
+        raise HTTPException(status_code=403, detail="QA test accounts can only ask on QA leave requests")
+    if leave.get("status") != "pending":
+        raise HTTPException(status_code=400, detail=f"This leave request is {leave.get('status')} — a return ticket can only be asked for while it waits for approval")
+    from helpers.date_fmt import fmt_ddmmyyyy
+    if (leave.get("return_ticket") or {}).get("asked_at"):
+        raise HTTPException(status_code=400, detail=f"The return ticket was already asked for on {fmt_ddmmyyyy(leave['return_ticket']['asked_at'][:10])}")
+    rt = {"asked_at": _now(), "asked_by": me, "asked_by_name": actor.get("name"), "remind": bool(body.remind)}
+    done = await db.leave_requests.update_one({"leave_id": leave_id, "status": "pending", "return_ticket.asked_at": {"$exists": False}}, {"$set": {"return_ticket": rt}})
+    if not done.modified_count:
+        raise HTTPException(status_code=409, detail="This leave request has just changed — reload and try again")
+    await tell(leave["employee_id"], "Return ticket requested",
+               f"HR ({actor.get('name') or 'HR'}) asks for the return ticket of your {_span(leave)}. Upload a photo or PDF in the app → Attendance → My Leaves. "
+               "It is not mandatory — your leave can be approved without it." + (" You get a reminder every day until it is uploaded or the leave is decided." if rt["remind"] else ""),
+               "leave_return_ticket_asked", leave_id)
+    fs = (await files_of([leave_id])).get(leave_id, [])
+    return {"leave_id": leave_id, "return_ticket": return_ticket_state({**leave, "return_ticket": rt}, fs, True)}
+
+
+async def can_report(actor: dict, employee_id) -> bool:
+    """pt.635 — Permission Center → Leave Documents Report: its holder opens the documents of every leave request (a QA account: QA requests only)."""
+    from helpers.permissions import verify_permission
+    me = str(actor["employee_id"])
+    return await verify_permission(me, "leave_documents", "view") and (not await _is_test(me) or await _is_test(employee_id))
+
+
 async def _visible(file_id: str, actor: dict) -> tuple:
-    """(file, leave) when this person may see the file: it is theirs / they uploaded it, they approve that leave, or HR."""
+    """(file, leave) when this person may see the file: it is theirs / they uploaded it, they approve that leave, HR, or the report's holder."""
     me = str(actor["employee_id"])
     f = await db[FILES].find_one({"file_id": file_id, "removed_at": None}, {"_id": 0})
     leave = await db.leave_requests.find_one({"leave_id": f["leave_id"]}, {"_id": 0, "approver_id": 1, "status": 1}) if f and f.get("leave_id") else None
-    if not f or not (me in (f["by"], f["employee_id"]) or is_hr(actor) or (leave and me == str(leave.get("approver_id") or ""))):
+    if not f or not (me in (f["by"], f["employee_id"]) or is_hr(actor) or (leave and me == str(leave.get("approver_id") or ""))
+                     or (leave and await can_report(actor, f["employee_id"]))):
         raise HTTPException(status_code=404, detail="File not found")
     return f, leave
 

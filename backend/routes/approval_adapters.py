@@ -115,7 +115,11 @@ async def _l_sum(lv, sub):
             ("Leave", str(lv.get("leave_type") or "").replace("_", " ").title()), ("From", lv.get("start_date")), ("To", lv.get("end_date")),
             ("Days", lv.get("days_count")), ("Contact", lv.get("contact_number"))]
     from routes import leave_documents as LD   # pt.634 — the approver sees whether the certificate / ticket is there
-    n = len((await LD.files_of([lv["leave_id"]])).get(lv["leave_id"]) or [])
+    fs = (await LD.files_of([lv["leave_id"]])).get(lv["leave_id"]) or []
+    n = len(LD.doc_files(fs))
+    rt = LD.return_ticket_state(lv, fs)
+    if rt["asked"]:   # pt.635 — asked by HR, never mandatory
+        rows.append(("Return ticket", "uploaded — open the app to view" if rt["uploaded"] else "asked by HR, not uploaded yet (not mandatory)"))
     st = LD.state(lv.get("leave_type"), n, await LD.rules())
     if n or st["need"] != "none":
         rows.append((st["label"], f"{n} file{'s' if n != 1 else ''} attached — open the app to view" if n else "NOT uploaded yet — cannot be approved"))

@@ -18,6 +18,7 @@ import Colors from '../../../constants/Colors';
 
 import { BackButton } from '../../../components/BackButton';
 import { LeaveDocs } from '../../../components/leave/LeaveDocs';
+import { ReturnTicket } from '../../../components/leave/ReturnTicket';
 
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
@@ -267,6 +268,14 @@ export default function ApproveLeave() {
               canAdd={!!leave.can_upload}
               onAdded={loadLeaveDetails}
             />
+          </View>
+        )}
+
+        {/* pt.635 — return ticket: HR may ask for it before approval; it never blocks the approval */}
+        {(!!leave?.return_ticket?.asked || !!leave?.return_ticket?.can_ask) && (
+          <View style={styles.detailsCard} testID="return-ticket-card">
+            <Text style={styles.reasonLabel}>Return ticket</Text>
+            <ReturnTicket tid="approve-rt" leaveId={leave.leave_id} rt={leave.return_ticket} who={(leave.employee_name || '').split(' ')[0]} onChanged={loadLeaveDetails} />
           </View>
         )}
 

@@ -60,6 +60,8 @@ BASE_MODULES: List[Dict] = [
     {"key": "attendance", "rbac": "attendance", "label": "Attendance", "actions": DEFAULT_ACTIONS, "icon": "clock", "route": "/attendance", "category": "HR Management", "mobile_key": "attendance"},
     # pt.634 — My Duty: every employee's own published duties + duty swaps (untick 'Swap duty' to stop a role / person swapping)
     {"key": "my_duty", "rbac": "my_duty", "label": "My Duty", "actions": ["view", "swap"], "icon": "user-clock", "route": "/attendance/my-roster", "category": "HR Management", "mobile_key": "my-duty", "default_roles": ["all"], "default_actions": ["view", "swap"]},
+    # pt.635 — portal report: every leave request with its documents (medical certificates, tickets). HR by default; Super Admin / 007 always
+    {"key": "leave_documents", "rbac": "leave_documents", "label": "Leave Documents Report", "actions": ["view", "export"], "icon": "folder-open", "route": "portal: Attendance Settings → Leave Documents", "category": "HR Management", "default_roles": ["hr"]},
     # pt.414 — day-by-day store duty roster (plan → Store Director approves → published; changes need a reason + two approvals)
     {"key": "duty_roster", "rbac": "duty_roster", "label": "Duty Roster", "actions": ["view", "add", "update", "approve"], "icon": "calendar-days", "route": "/duty-roster", "category": "HR Management", "mobile_key": "duty-roster", "default_roles": MGMT + ["manager"]},
     # pt.526 — salary + attendance-sheet pages: HR / Super Admin / 007 by default, grantable in Permission Center and Portal Access

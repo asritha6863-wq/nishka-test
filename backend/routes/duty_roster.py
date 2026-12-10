@@ -2236,19 +2236,40 @@ async def list_swaps(employee_id: str = Query(...), scope: str = "mine", status:
             q["branch"] = bb
         elif not r["view_all"]:
             q["branch"] = {"$in": sorted(set(r["maker_stores"]) | set(r["approver_stores"]))}
+        if not _TEST_SCOPE.get():   # pt.635 — QA test swaps are only ever listed for QA accounts
+            q["requester"] = {"$nin": await db.users.distinct("employee_id", {"is_test_account": True})}
     else:
         q["$or"] = [{"requester": employee_id}, {"colleague": employee_id}]
     if status == "pending":
         q["status"] = {"$in": ["pending_colleague", "pending_manager"]}
+    elif status == "history":   # pt.635 — My Duty → Swap history: the decided swaps, with who decided them
+        from helpers.permissions import verify_permission
+        if scope != "manage" and not await verify_permission(employee_id, "my_duty", "view"):
+            raise HTTPException(403, "My Duty is switched off for you — ask HR if you need it")
+        q["status"] = {"$in": list(SWAP_DONE)}
     elif status:
         q["status"] = status
     rows = await db[SWAPS].find(q, {"_id": 0}).sort("requested_at", -1).limit(limit).to_list(limit)
     return {"swaps": _decorate_swaps(rows, r, {x["shift_id"]: x for x in await _shifts()})}
 
 
+SWAP_DONE = ("approved", "rejected", "declined", "cancelled")
+
+
+def _swap_decision(sw: dict) -> Optional[dict]:
+    """Who ended the swap, when and why: the store manager / director (approved, rejected), the colleague (declined), the requester (cancelled)."""
+    st = sw.get("status")
+    if st not in SWAP_DONE:
+        return None
+    last = next((t for t in reversed(sw.get("trail") or []) if t.get("step") == st), {})
+    return {"step": st, "by": last.get("by") or sw.get("approved_by") or sw.get("rejected_by"), "by_name": sw.get("approved_by_name") if st == "approved" else last.get("name"),
+            "at": sw.get(f"{st}_at") or last.get("at"), "reason": sw.get("reject_reason") or sw.get("decline_reason") or ""}
+
+
 def _decorate_swaps(rows: List[dict], r: dict, shifts: Dict[str, dict]) -> List[dict]:
     eid = r["employee_id"]
     for sw in rows:
+        sw["decision"] = _swap_decision(sw)
         sw["can"] = _swap_can(sw, r)
         sw["role"] = "requester" if sw["requester"] == eid else ("colleague" if sw["colleague"] == eid else "manager")
         sw["labels"] = {k: {who: _code_label(c, shifts) if c else "—" for who, c in v.items()} for k, v in sw["after"].items()}

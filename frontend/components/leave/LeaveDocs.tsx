@@ -12,7 +12,7 @@ import { apiBase } from '../assets/shared';
 import { showAlert } from '../../utils/dialog';
 
 export type Need = 'send' | 'approve' | 'none';
-export type LeaveFile = { file_id: string; name: string; size: number; content_type: string; at: string; by?: string; by_name?: string };
+export type LeaveFile = { file_id: string; name: string; size: number; content_type: string; at: string; by?: string; by_name?: string; kind?: string };
 export type DocState = { need: Need; label: string; count: number; missing: boolean };
 export type DocRule = { leave_type: string; name: string; need: Need; label: string };
 
@@ -20,7 +20,7 @@ const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', '
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const withExt = (name: string, type: string) => (/\.[a-z0-9]{3,4}$/i.test(name) ? name : `${name}.${EXT[type] || 'jpg'}`);
 
-async function pick(source: 'camera' | 'file'): Promise<{ uri: string; name: string; type: string } | null> {
+export async function pick(source: 'camera' | 'file'): Promise<{ uri: string; name: string; type: string } | null> {
   if (source === 'camera') {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') { showAlert('Permission', 'Camera permission is needed to take a photo.'); return null; }
@@ -64,7 +64,7 @@ export function LeaveDocs({ tid, files, doc, leaveId, who, canAdd, canRemove, ma
     catch (e: any) { showAlert('Not removed', e?.response?.data?.detail || 'Please try again.'); }
     finally { setBusy(''); }
   };
-  const missing = !files.length && !!doc && doc.need !== 'none';
+  const missing = !files.some((f) => f.kind !== 'return_ticket') && !!doc && doc.need !== 'none';   // pt.635 — a return ticket is not the leave's own document
   return (
     <View style={s.box} testID={tid}>
       {missing && (
@@ -80,7 +80,7 @@ export function LeaveDocs({ tid, files, doc, leaveId, who, canAdd, canRemove, ma
           <Ionicons name={f.content_type === 'application/pdf' ? 'document-text-outline' : 'image-outline'} size={18} color={Colors.primary} />
           <View style={{ flex: 1 }}>
             <Text style={s.name} numberOfLines={1}>{f.name}</Text>
-            <Text style={s.meta}>{kb(f.size)}{f.by_name ? ` · ${f.by_name}` : ''}</Text>
+            <Text style={s.meta}>{f.kind === 'return_ticket' ? 'Return ticket · ' : ''}{kb(f.size)}{f.by_name ? ` · ${f.by_name}` : ''}</Text>
           </View>
           <TouchableOpacity onPress={() => openLeaveFile(f)} style={s.link} testID={`${tid}-view-${f.file_id}`}><Text style={s.linkTxt}>View</Text></TouchableOpacity>
           {canRemove && (

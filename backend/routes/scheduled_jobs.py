@@ -295,6 +295,11 @@ async def scheduler_loop() -> None:
             await ticket_training.tick()
         except Exception as e:  # noqa: BLE001
             logger.error("[training] tick failed: %s", e)
+        try:
+            from routes import leave_doc_reminder   # pt.635 — 11:00 UAE: pending leave without its document / asked return ticket
+            await leave_doc_reminder.tick()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[leave-doc-reminder] tick failed: %s", e)
         await asyncio.sleep(60)
 
 

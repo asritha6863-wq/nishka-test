@@ -140,6 +140,8 @@ from routes import duty_roster_ops as _duty_roster_ops  # noqa: E402  pt.485 —
 app.include_router(_duty_roster_ops.router)
 from routes import leave_documents as _leave_documents  # noqa: E402  pt.634 — medical certificate / ticket on leave requests
 app.include_router(_leave_documents.router)
+from routes import leave_doc_report as _leave_doc_report  # noqa: E402  pt.635 — Leave Documents report (portal)
+app.include_router(_leave_doc_report.router)
 from routes import duty_roster_cover as _duty_roster_cover  # noqa: E402  pt.535 — emergency cover + sick notes
 app.include_router(_duty_roster_cover.router)
 app.include_router(_duty_roster.router)

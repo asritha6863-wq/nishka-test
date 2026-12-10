@@ -8,6 +8,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { SwapModal } from '../../components/duty/SwapModal';
 import { SwapList, Swap } from '../../components/duty/SwapList';
+import { SwapHistory } from '../../components/duty/SwapHistory';
 import { FairnessCard } from '../../components/duty/FairnessCard';
 import { OwedOffsCard } from '../../components/duty/OwedOffsCard';
 import { CoverList, Cover } from '../../components/duty/CoverList';
@@ -30,12 +31,14 @@ export default function MyDuty() {
   const [denied, setDenied] = useState('');   // pt.634 — My Duty switched off in the Permission Center
   const [swaps, setSwaps] = useState<Swap[]>([]);
   const [swapDay, setSwapDay] = useState<Day | null>(null);
+  const [swapTick, setSwapTick] = useState(0);   // pt.635 — the history list reloads with the open swaps
   const [covers, setCovers] = useState<Cover[]>([]);
   const [notes, setNotes] = useState<SickNote[]>([]);
 
   const loadSwaps = useCallback(async () => {
     if (!user?.employee_id) return;
-    try { const r = await api.get('/duty-roster/swaps', { params: { employee_id: user.employee_id, limit: 20 } }); setSwaps(r.data.swaps || []); } catch { setSwaps([]); }
+    try { const r = await api.get('/duty-roster/swaps', { params: { employee_id: user.employee_id, status: 'pending', limit: 20 } }); setSwaps(r.data.swaps || []); } catch { setSwaps([]); }
+    setSwapTick((n) => n + 1);   // open swaps above, decided ones in Swap history
     // pt.535 — shifts I am asked to cover + my sick notes (photo due within 48 h)
     try { setCovers((await api.get('/duty-roster/covers', { params: { employee_id: user.employee_id, status: 'open', limit: 20 } })).data.covers || []); } catch { setCovers([]); }
     try { setNotes(((await api.get('/duty-roster/sick-notes', { params: { employee_id: user.employee_id, limit: 10 } })).data.notes || []).filter((n: SickNote) => n.status !== 'uploaded' || Date.now() - new Date(n.due_at).getTime() < 7 * 864e5)); } catch { setNotes([]); }
@@ -137,6 +140,7 @@ export default function MyDuty() {
             ))}
             </>
           )}
+          {!denied && !!user?.employee_id && <SwapHistory employeeId={user.employee_id} refresh={swapTick} />}
         </ScrollView>
       )}
       {swapDay && user?.employee_id && (

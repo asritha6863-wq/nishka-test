@@ -18,6 +18,7 @@ import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
 import { LeaveDocs } from '../../components/leave/LeaveDocs';
+import { ReturnTicket } from '../../components/leave/ReturnTicket';
 
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
@@ -224,6 +225,12 @@ export default function MyLeaves() {
                         onAdded={loadData}
                         onRemoved={loadData}
                       />
+                    </View>
+                  )}
+                  {/* pt.635 — HR asked for the return ticket (never mandatory) */}
+                  {!!leave.return_ticket?.asked && (
+                    <View style={{ marginBottom: 10 }}>
+                      <ReturnTicket tid={`leave-rt-${leave.leave_id}`} leaveId={leave.leave_id} rt={leave.return_ticket} canUpload={!!leave.can_upload} onChanged={loadData} />
                     </View>
                   )}
                   

@@ -1213,7 +1213,7 @@ async def process_leave_action(
         from routes import duty_roster_cover as _cover
         if leave.get("leave_type") == "sick" and request.action == "approve":
             from routes import leave_documents as _LD   # pt.634 — the certificate on the request is the sick note
-            _files = (await _LD.files_of([leave_id])).get(leave_id) or []
+            _files = _LD.doc_files((await _LD.files_of([leave_id])).get(leave_id) or [])
             await _cover.request_sick_note(leave["employee_id"], leave.get("branch_id") or "", leave["start_date"], leave_id, leave["end_date"], leave_id,
                                            file=_LD.note_meta(_files[0]) if _files else None)
         elif request.action != "approve":

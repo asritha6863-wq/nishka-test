@@ -15,6 +15,7 @@ FILES = (
     ("attendance_sheet", "Monthly Attendance Sheet", re.compile(r"^/api/attendance-sheet/export$")),
     ("training_report", "Training Attendance Report", re.compile(r"^/api/tickets/training/report\.(xlsx|pdf)$")),
     ("download_log", "Download Log (Excel)", re.compile(r"^/api/download-log/export\.xlsx$")),   # pt.619 — taking the log out is written down too
+    ("leave_documents", "Leave Documents (Excel list / ZIP of documents)", re.compile(r"^/api/leave/documents-report/export\.(xlsx|zip)$")),   # pt.635
 )
 KINDS = {k: label for k, label, _ in FILES}
 _NAME = re.compile(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)\"?", re.I)
@@ -43,6 +44,10 @@ def what(kind: str, q: dict) -> str:
         bits = [_dmy(q.get("date") or today.strftime("%Y-%m-%d")), store] + ([f"only: {q['status']}"] if q.get("status") else [])
     elif kind == "attendance_sheet":
         bits = [_month(q.get("month") or ""), store] + [f"{k}: {q[n]}" for n, k in (("q", "search"), ("code", "code"), ("day", "day")) if q.get(n)]
+    elif kind == "leave_documents":
+        a, b = q.get("date_from"), q.get("date_to")
+        bits = [f"{_dmy(a) if a else 'start'} to {_dmy(b) if b else 'today'}" if a or b else "all dates", store] + \
+               [f"{k}: {q[n]}" for n, k in (("leave_type", "leave"), ("status", "status"), ("docs", "documents"), ("q", "search")) if q.get(n)]
     elif kind == "download_log":
         a, b = sorted([q.get("start") or "", q.get("end") or ""])
         bits = [_month(a) if a == b else f"{_month(a)} to {_month(b)}"]
@@ -71,7 +76,7 @@ async def record(request, real: dict, view, claims: dict, response) -> None:
         _indexed = True
     await db[COL].insert_one({
         "id": uuid.uuid4().hex, "kind": hit[0], "file": hit[1], "what": what(hit[0], q), "filename": name.group(1).strip() if name else "",
-        "format": "PDF" if "pdf" in (response.headers.get("content-type") or "").lower() else "Excel",
+        "format": "PDF" if "pdf" in (response.headers.get("content-type") or "").lower() else "ZIP" if "zip" in (response.headers.get("content-type") or "").lower() else "Excel",
         "employee_id": eid, "name": who.get("name") or "", "role": who.get("role") or "",
         "designation": who.get("designation") or "", "branch_id": who.get("branch_id") or "", "qa": bool(who.get("is_test_account")),
         "viewed_as": {"employee_id": view["target"], "name": view["name"]} if view else None,

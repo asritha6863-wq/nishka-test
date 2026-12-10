@@ -4101,7 +4101,7 @@ VALID_PORTAL_MODULES: set[str] = {
     # HR
     "dashboard", "users", "scores", "store-ranking", "employee-positions", "hr-completed", "employee-feedback",
     # Attendance
-    "shift-master", "weekly-off-rules", "leave-accrual-rules", "holiday-master",
+    "shift-master", "weekly-off-rules", "leave-accrual-rules", "leave-documents", "holiday-master",
     "roster-management", "leave-accrual-run", "branch-locations", "face-approvals",
     "biotime-dashboard", "mobile-checkin-config",
     # Masters / Branches
@@ -4324,6 +4324,9 @@ _PORTAL_ACTION_MODULES = {
                        "labels": {"update": "Upload / change salaries", "export": "Download the salary sheet"}},
     "attendance_sheet": {"portal_key": "attendance-sheet", "actions": ["view", "update", "export", "approve"], "sensitive": True,
                          "labels": {"update": "Change days, late rules & 'no punch needed'", "export": "Download to Excel", "approve": "Lock the month (salary done)"}},
+    # pt.635 — every leave request with its medical certificates / tickets
+    "leave_documents": {"portal_key": "leave-documents", "actions": ["view", "export"], "sensitive": True,
+                        "labels": {"export": "Download the documents (ZIP) and the Excel list"}},
 }
 
 

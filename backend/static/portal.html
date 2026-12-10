@@ -911,11 +911,12 @@ function canSeeModule(moduleKey) {
   if (!currentUser) return false;
   // pt.526 — salary + attendance-sheet pages need the Permission Center right too (default HR / Super Admin / 007)
   const rbacKey = {'attendance-sheet': 'attendance_sheet', 'late-rules': 'attendance_sheet', 'employee-salary': 'payroll_salary', 'payroll-process': 'payroll_salary',
-                   'payslips': 'payroll_salary', 'payroll-analytics': 'payroll_salary'}[moduleKey];
+                   'payslips': 'payroll_salary', 'payroll-analytics': 'payroll_salary', 'leave-documents': 'leave_documents'}[moduleKey];
   const holds = rbacKey && (((currentUser.held_actions || {})[rbacKey]) || []).includes('view');
   // pt.543 — Payroll Processing / Payslips are locked to HR, Super Admin and 007 (+ a personal Permission Center grant); approvers no longer
   if (['payroll-process', 'payslips'].includes(moduleKey) && !currentUser.payroll_access) return false;
   if (rbacKey && !holds) return false;
+  if (moduleKey === 'leave-documents') return true;   // pt.635 — the Permission Center tick ('Leave Documents Report') alone opens it
   if (currentUser.is_admin === true) return true;
   // v213.103 (01/06/2026): An explicit per-user `portal_access` whitelist is
   // now AUTHORITATIVE. When an admin has picked specific modules for a user
@@ -1039,6 +1040,7 @@ function renderSidebar() {
       {key: 'shift-master', label: 'Shift Master'},
       {key: 'weekly-off-rules', label: 'Weekly Off Rules'},
       {key: 'leave-accrual-rules', label: 'Leave Accrual Rules'},
+      {key: 'leave-documents', label: 'Leave Documents'},
       {key: 'holiday-master', label: 'Holiday Master'},
       {key: 'roster-management', label: 'Roster Management'},
       {key: 'duty-roster', label: 'Duty Roster'},
@@ -1124,6 +1126,8 @@ function renderSidebar() {
     _add('db-backup', 'Database Backup');
     _add('data-migration', 'Data Migration', {style: 'font-weight:600;color:#DC2626'});
     _add('category-remap', 'Category Re-map', {style: 'font-weight:600;color:#DC2626'});
+  } else if (canSeeModule('leave-documents')) {   // pt.635 — ticked in the Permission Center, no other portal page: the report on its own line
+    html += '<div class="nav-item" data-nav="leave-documents" data-testid="nav-leave-documents" onclick="navigate(\'leave-documents\')">Leave Documents</div>';
   }
   document.getElementById('sidebar-items').innerHTML = html;
   const _sbq = document.getElementById('sidebar-search');   // pt.570 — keep the module search applied after a redraw
@@ -1318,6 +1322,7 @@ const CMD_MODULES = [
   {key:'face-approvals',label:'Face Approvals',cat:'Attendance',icon:'F'},
   {key:'leave-accrual-rules',label:'Leave Accrual Rules',cat:'Leave',icon:'L'},
   {key:'leave-accrual-run',label:'Leave Accrual Run',cat:'Leave',icon:'L'},
+  {key:'leave-documents',label:'Leave Documents',cat:'Leave',icon:'L'},
   {key:'payroll-settings',label:'Payroll Settings',cat:'Payroll',icon:'P'},
   {key:'salary-grades',label:'Salary Grades',cat:'Payroll',icon:'G'},
   {key:'employee-salary',label:'Employee Salary',cat:'Payroll',icon:'S'},
@@ -1633,7 +1638,7 @@ async function refreshCurrentUserAccess(notifyOnChange) {
     document.getElementById('user-role').textContent = (currentUser.role || '').toUpperCase();
     renderSidebar();
     _hideDownloadButtons(document);   // pt.576
-    if (typeof currentPage !== 'undefined' && ['users', 'employee-salary', 'attendance-sheet', 'late-rules', 'payroll-process', 'payslips'].includes(currentPage) && !document.querySelector('#portal-access-modal, #emp-modal, .modal-overlay')) navigate(currentPage);   // pt.412 / pt.526 — re-paint buttons that follow the user's rights
+    if (typeof currentPage !== 'undefined' && ['users', 'employee-salary', 'attendance-sheet', 'late-rules', 'payroll-process', 'payslips', 'leave-documents'].includes(currentPage) && !document.querySelector('#portal-access-modal, #emp-modal, .modal-overlay')) navigate(currentPage);   // pt.412 / pt.526 — re-paint buttons that follow the user's rights
     if (notifyOnChange) showAccessToast();
   } catch (e) { /* offline / transient — keep the cached sidebar */ }
 }
@@ -2316,6 +2321,7 @@ async function renderPage(page) {
     case 'shift-master': await renderShiftMaster(c); break;
     case 'weekly-off-rules': await renderWeeklyOffRules(c); break;
     case 'leave-accrual-rules': await renderLeaveAccrualRules(c); break;
+    case 'leave-documents': if (await _ensure('renderLeaveDocuments', 'leave-documents.js')) await _safeCall('Leave Documents', () => renderLeaveDocuments(c)); break;
     case 'holiday-master': await renderHolidayMaster(c); break;
     case 'roster-management': await renderRosterManagement(c); break;
     case 'duty-roster': if (await _ensure('renderDutyRoster', 'duty-roster.js')) await _safeCall('Duty Roster', () => renderDutyRoster(c)); break;
