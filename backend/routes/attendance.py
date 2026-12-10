@@ -154,6 +154,7 @@ class LeaveRequest(BaseModel):
     end_date: str    # YYYY-MM-DD
     reason: str
     contact_number: Optional[str] = None
+    attachment_ids: Optional[List[str]] = None   # pt.634 — medical certificate / ticket uploaded on the form
 
 class LeaveActionRequest(BaseModel):
     action: Literal["approve", "reject"]
@@ -889,7 +890,7 @@ async def location_heartbeat(request: LocationHeartbeatRequest, http: Request):
 # ============ LEAVE MANAGEMENT ENDPOINTS ============
 
 @router.post("/leave/request")
-async def create_leave_request(request: LeaveRequest):
+async def create_leave_request(request: LeaveRequest, http_request: Request = None):
     """Submit a new leave request"""
     # Validate dates
     try:
@@ -924,6 +925,12 @@ async def create_leave_request(request: LeaveRequest):
     
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
+
+    # pt.634 — sick leave needs the medical certificate, annual leave the ticket: no document, no request
+    from routes import leave_documents as LD
+    from helpers.session_auth import actor_id as _actor_id
+    doc_files = await LD.staged(request.attachment_ids, {str(request.employee_id), _actor_id(http_request)} - {""})
+    doc_state = await LD.check_send(request.leave_type, doc_files)
     
     # Determine approver (manager first, then director)
     approver_id = employee.get("manager_id") or employee.get("director_id")
@@ -953,11 +960,13 @@ async def create_leave_request(request: LeaveRequest):
     }
     
     await db.leave_requests.insert_one(leave_record)
+    await LD.link(leave_record, doc_files)
 
-    if request.leave_type == "sick":  # pt.535 — a sick-note photo is due within 48 h, otherwise the day turns unpaid
+    if request.leave_type == "sick":  # pt.535 — a sick-note photo is due within 48 h, otherwise the day turns unpaid (pt.634: already there when attached)
         try:
             from routes.duty_roster_cover import request_sick_note
-            await request_sick_note(request.employee_id, employee.get("branch_id") or "", request.start_date, leave_id, request.end_date, leave_id)
+            await request_sick_note(request.employee_id, employee.get("branch_id") or "", request.start_date, leave_id, request.end_date, leave_id,
+                                    file=LD.note_meta(doc_files[0]) if doc_files else None)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[leave] sick note request failed: {e}")
 
@@ -967,7 +976,9 @@ async def create_leave_request(request: LeaveRequest):
             from routes import approval_engine
             nm = employee.get("name") or request.employee_id
             await approval_engine.request("leave", leave_id, str(approver_id), head=f"🌴 Leave request · {nm} · {request.start_date} → {request.end_date}",
-                                          lead=f"{nm} asks for {days_count} day(s) of {str(request.leave_type).replace('_', ' ')} leave" + (f": {request.reason}" if request.reason else "."),
+                                          lead=f"{nm} asks for {days_count} day(s) of {str(request.leave_type).replace('_', ' ')} leave" + (f": {request.reason}" if request.reason else ".")
+                                          + (f" {doc_state['label']} attached ({len(doc_files)} file{'s' if len(doc_files) != 1 else ''})." if doc_files
+                                             else f" No {doc_state['label'].lower()} yet — it cannot be approved until it is uploaded." if doc_state["missing"] else ""),
                                           notif_type="leave_approval_needed", reference_type="leave", reference_id=leave_id)
         except Exception as e:  # noqa: BLE001 — never fail the request because of the alert
             logger.warning(f"[leave-notify] approver alert failed: {e}")
@@ -977,7 +988,9 @@ async def create_leave_request(request: LeaveRequest):
         "leave_id": leave_id,
         "status": "pending",
         "days_count": days_count,
-        "approver_id": approver_id
+        "approver_id": approver_id,
+        "document": doc_state,
+        "attachments": [LD._public(f) for f in doc_files],
     }
 
 
@@ -985,9 +998,19 @@ async def create_leave_request(request: LeaveRequest):
 async def get_my_leave_requests(
     employee_id: str,
     status: Optional[str] = None,
-    year: Optional[int] = None
+    year: Optional[int] = None,
+    http_request: Request = None,
 ):
     """Get all leave requests for an employee"""
+    if http_request is not None:   # pt.634 — own leaves only (they now carry the documents); HR / admins and the person's manager too
+        from helpers.session_auth import current_actor as _who, actor_rank as _rank
+        _me = _who(http_request)
+        if not _me:
+            raise HTTPException(status_code=401, detail="Please sign in to continue")
+        if str(_me.get("employee_id")) != str(employee_id) and _rank(_me) < 999:
+            _emp = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
+            if str(_me.get("employee_id")) not in (str(_emp.get("manager_id") or ""), str(_emp.get("director_id") or "")):
+                raise HTTPException(status_code=403, detail="You can only open your own leave requests")
     query = {"employee_id": employee_id}
     
     if status:
@@ -1007,6 +1030,9 @@ async def get_my_leave_requests(
         if req.get("approved_at"):
             req["approved_at"] = req["approved_at"].isoformat()
         requests.append(req)
+    from routes import leave_documents as LD   # pt.634 — the documents on each request, and whether one is still missing
+    from helpers.session_auth import current_actor as _cur
+    await LD.decorate(requests, _cur(http_request) or {"employee_id": employee_id})
     
     # Calculate leave balance summary using accrual rules
     current_year = datetime.now(UAE_TZ).year
@@ -1084,6 +1110,9 @@ async def get_pending_approvals(approver_id: str, http_request: Request):
         if req.get("updated_at"):
             req["updated_at"] = req["updated_at"].isoformat()
         requests.append(req)
+    from routes import leave_documents as LD   # pt.634
+    from helpers.session_auth import current_actor as _cur
+    await LD.decorate(requests, _cur(http_request))
     
     return {
         "approver_id": approver_id,
@@ -1131,6 +1160,9 @@ async def process_leave_action(
     
     if leave.get("status") != "pending":
         raise HTTPException(status_code=400, detail=f"Leave request is already {leave.get('status')}")
+    if request.action == "approve":   # pt.634 — no medical certificate / ticket, no approval (app, e-mail and WhatsApp one-tap alike)
+        from routes import leave_documents as LD
+        await LD.require_for_approval(leave)
     
     now = datetime.now(UAE_TZ)
     
@@ -1180,7 +1212,10 @@ async def process_leave_action(
     try:  # pt.535 — sick leave: a note is asked for (if not already); rejected → the request for a note is withdrawn
         from routes import duty_roster_cover as _cover
         if leave.get("leave_type") == "sick" and request.action == "approve":
-            await _cover.request_sick_note(leave["employee_id"], leave.get("branch_id") or "", leave["start_date"], leave_id, leave["end_date"], leave_id)
+            from routes import leave_documents as _LD   # pt.634 — the certificate on the request is the sick note
+            _files = (await _LD.files_of([leave_id])).get(leave_id) or []
+            await _cover.request_sick_note(leave["employee_id"], leave.get("branch_id") or "", leave["start_date"], leave_id, leave["end_date"], leave_id,
+                                           file=_LD.note_meta(_files[0]) if _files else None)
         elif request.action != "approve":
             await _cover.cancel_for_leave(leave_id)
     except Exception as _e:  # noqa: BLE001

@@ -114,6 +114,11 @@ async def _l_sum(lv, sub):
     rows = [("Employee", f"{lv.get('employee_name')} (#{lv.get('employee_id')})"), ("Store / dept", lv.get("branch_id") or lv.get("department")),
             ("Leave", str(lv.get("leave_type") or "").replace("_", " ").title()), ("From", lv.get("start_date")), ("To", lv.get("end_date")),
             ("Days", lv.get("days_count")), ("Contact", lv.get("contact_number"))]
+    from routes import leave_documents as LD   # pt.634 — the approver sees whether the certificate / ticket is there
+    n = len((await LD.files_of([lv["leave_id"]])).get(lv["leave_id"]) or [])
+    st = LD.state(lv.get("leave_type"), n, await LD.rules())
+    if n or st["need"] != "none":
+        rows.append((st["label"], f"{n} file{'s' if n != 1 else ''} attached — open the app to view" if n else "NOT uploaded yet — cannot be approved"))
     return {"title": f"{lv.get('employee_name')}'s leave", "rows": rows, "details": lv.get("reason") or "", "link": _app("/attendance"), "test": await _is_test(lv.get("employee_id"))}
 
 

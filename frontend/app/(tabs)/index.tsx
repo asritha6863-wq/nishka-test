@@ -93,6 +93,12 @@ const PLATFORM_MODULES = [
     color: '#0288D1', route: '/attendance', roles: ['all'], priority: 0.6
   },
   {
+    // pt.634 — My Duty for every employee: own published duties + duty swaps (Permission Center → My Duty: View / Swap duty)
+    key: 'my-duty', icon: 'calendar-number-outline', title: 'My Duty',
+    description: 'Your shifts, weekly off & duty swaps',
+    color: '#4338CA', route: '/attendance/my-roster', roles: ['all'], priority: 0.7
+  },
+  {
     // pt.526 — salaries from one Excel sheet (Permission Center 'Employee Salaries': HR / Super Admin / 007 by default)
     key: 'salaries', icon: 'cash-outline', title: 'Employee Salaries',
     description: 'Salary sheet upload & list',
@@ -465,6 +471,7 @@ export default function Home() {
       'travel':             'travel',
       'scheme-followup':    'scheme_followup',
       'duty-roster':        'duty_roster',
+      'my-duty':            'my_duty',
     };
     // Wait until permissions are loaded to avoid flashing all modules
     if (!permissionsLoaded) return [];
@@ -539,7 +546,7 @@ export default function Home() {
 
         {/* pt.432 — today's punch-in status · one tap to Attendance (hidden for BioTime-only staff) */}
         {deferReady && <PunchCard />}
-        {deferReady && <MyDutyCard />}
+        {deferReady && hasModule('my-duty') && <MyDutyCard />}
 
         {/* Celebrations Banner */}
         {celebrations && celebrations.total_celebrations > 0 && (

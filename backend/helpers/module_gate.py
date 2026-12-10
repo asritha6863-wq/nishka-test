@@ -70,3 +70,22 @@ async def keep_for_locked() -> dict:
     await db.proc_flags.update_one({"_id": FLAG}, {"$set": {"rows": rows}})
     clear()
     return {"rows": rows}
+
+
+FLAG_634 = "pt634_my_duty_locked"
+
+
+async def keep_my_duty_for_locked() -> dict:
+    """pt.634 — once: a person locked to "ticked only" gets My Duty (own duties + swaps) like every employee; an admin can untick it."""
+    from pymongo.errors import DuplicateKeyError
+    try:
+        await db.proc_flags.insert_one({"_id": FLAG_634, "at": datetime.now(timezone.utc).isoformat()})
+    except DuplicateKeyError:
+        return {"skipped": "done before"}
+    q = {"locked": True, "permissions.my_duty": {"$exists": False}}
+    ids = [o["employee_id"] async for o in db.user_rbac_overrides.find(q, {"_id": 0, "employee_id": 1})]
+    if ids:
+        await db.user_rbac_overrides.update_many({**q, "employee_id": {"$in": ids}}, {"$set": {"permissions.my_duty": ["view", "swap"]}})
+    await db.proc_flags.update_one({"_id": FLAG_634}, {"$set": {"rows": ids}})
+    clear()
+    return {"rows": ids}

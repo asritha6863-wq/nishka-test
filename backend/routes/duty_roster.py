@@ -74,6 +74,16 @@ def _nice(s: str) -> str:
 
 
 # ───────────────────────── settings / roles ─────────────────────────
+DEFAULT_BLOCKED = ("sat", "sun")   # pt.634 — owner's rule: no weekly off on Saturday and Sunday; Friday is allowed
+
+
+async def open_friday_634() -> bool:
+    """pt.634 — the saved setting (Fri + Sat + Sun) becomes Saturday + Sunday, once; what HR sets in Settings afterwards stays."""
+    got = await db[SETTINGS].update_one({"_id": "settings", "friday_open_634": {"$ne": True}},
+                                        {"$set": {"off_blocked_days": list(DEFAULT_BLOCKED), "friday_open_634": True, "updated_at": _now(), "updated_by": "system (pt.634)"}})
+    return bool(got.modified_count)
+
+
 async def get_settings() -> dict:
     doc = await db[SETTINGS].find_one({"_id": "settings"}, {"_id": 0})
     if doc:
@@ -89,7 +99,7 @@ async def get_settings() -> dict:
             r["makers"].append(u["employee_id"])
         elif des in APPROVER_DESIGNATIONS:
             r["approvers"].append(u["employee_id"])
-    doc = {"store_roles": roles, "hr_approvers": DEFAULT_HR, "off_blocked_days": ["fri", "sat", "sun"], "min_weekly_off": 1,
+    doc = {"store_roles": roles, "hr_approvers": DEFAULT_HR, "off_blocked_days": list(DEFAULT_BLOCKED), "friday_open_634": True, "min_weekly_off": 1,
            "max_off_share": 0.34, "reminder_time_uae": "20:00", "reminder_enabled": True, "notify_whatsapp": True,
            "attendance_alerts_enabled": True, "attendance_alert_morning": "09:00", "attendance_alert_live": "11:00", "late_repeat_threshold": 3, "swap_nudge_hours": 24, "suggest_weekly_off": True, "updated_at": _now()}
     await db[SETTINGS].update_one({"_id": "settings"}, {"$setOnInsert": doc}, upsert=True)
@@ -1094,9 +1104,9 @@ FAIR_WEEKS = 4
 
 
 def _suggest_offs(entries: Dict[str, Dict[str, str]], staff: List[dict], days: List[str], settings: dict) -> List[dict]:
-    """pt.527 — owner's rule: every retail staff gets 1 weekly off per 7 days, never on a blocked day (Fri / Sat / Sun by default).
+    """pt.527 — owner's rule: every retail staff gets 1 weekly off per 7 days, never on a blocked day (Sat / Sun by default, pt.634).
     Their fixed weekly-off day first, else the allowed blank day with the fewest people off. Existing offs / leave are kept."""
-    blocked = set(settings.get("off_blocked_days") if settings.get("off_blocked_days") is not None else ["fri", "sat", "sun"])
+    blocked = set(settings.get("off_blocked_days") if settings.get("off_blocked_days") is not None else DEFAULT_BLOCKED)
     cells: List[dict] = []
     for w in range(0, len(days) - 6, 7):
         week = days[w:w + 7]
@@ -1260,6 +1270,7 @@ async def get_roster(roster_id: str, employee_id: str = Query(...)):
         raise HTTPException(403, "Not your store")
     s = r["settings"]
     doc["validation"] = await validate(doc["branch"], doc["days"], doc.get("entries") or {}, s)
+    doc["off_blocked_days"] = list(s.get("off_blocked_days") or [])   # pt.634 — the planner greys out exactly these days
     doc["staff"] = await _staff(doc["branch"])
     doc["shifts"] = await _shifts_for(doc["branch"], _used_codes(doc.get("entries")))   # pt.560 — store-wise shift list
     doc["changes"] = await db[CHANGES].find({"roster_id": roster_id}, {"_id": 0}).sort("requested_at", -1).to_list(50)
@@ -1790,8 +1801,17 @@ async def list_changes(employee_id: str = Query(...), branch: Optional[str] = No
     return {"changes": rows}
 
 
+async def swap_allowed(eid: str) -> bool:
+    """pt.634 — Permission Center → My Duty → 'Swap duty' (ticked for every role unless HR unticks it)."""
+    from helpers.permissions import verify_permission
+    return await verify_permission(str(eid), "my_duty", "swap")
+
+
 @router.get("/my-duty")
 async def my_duty(employee_id: str = Query(...), date_from: Optional[str] = None, days: int = 14):
+    from helpers.permissions import verify_permission
+    if not await verify_permission(employee_id, "my_duty", "view"):   # pt.634 — Permission Center → My Duty
+        raise HTTPException(403, "My Duty is switched off for you — ask HR if you need it")
     today = _uae_today()
     start = _d(date_from) if date_from else today - timedelta(days=today.weekday())
     span = [(start + timedelta(days=i)).isoformat() for i in range(max(1, min(days, 31)))]
@@ -1813,7 +1833,8 @@ async def my_duty(employee_id: str = Query(...), date_from: Optional[str] = None
         out.append({"date": d, "dow": _d(d).strftime("%a"), "is_today": d == today.isoformat(), "code": code, "label": _code_label(code, shifts) if code else None,
                     "slots": (sh or {}).get("slots") if sh else None, "shift_name": (sh or {}).get("name") if sh else ("Weekly off" if code == OFF else ("Leave" if code == LEAVE else None)),
                     "branch": branch, "published": bool(code), "change_pending": d in pending_dates})
-    return {"employee_id": employee_id, "name": u.get("name"), "branch": normalize_branch(u.get("branch_id") or ""), "from": span[0], "to": span[-1], "days": out, "has_roster": any(x["code"] for x in out)}
+    return {"employee_id": employee_id, "name": u.get("name"), "branch": normalize_branch(u.get("branch_id") or ""), "from": span[0], "to": span[-1], "days": out, "has_roster": any(x["code"] for x in out),
+            "can_swap": await swap_allowed(employee_id)}
 
 
 @router.get("/history")
@@ -2143,6 +2164,10 @@ async def create_swap(body: SwapIn):
     ua, ub = await _user(a), await _user(b)
     if not ua or not ub:
         raise HTTPException(404, "Unknown employee")
+    if not await swap_allowed(a):   # pt.634 — Permission Center → My Duty → Swap duty
+        raise HTTPException(403, "Duty swaps are switched off for you — ask HR if you need one")
+    if not await swap_allowed(b):
+        raise HTTPException(400, f"{ub.get('name')} cannot take part in duty swaps — pick another colleague")
     branch = normalize_branch(ua.get("branch_id") or "")
     if normalize_branch(ub.get("branch_id") or "") != branch:
         raise HTTPException(400, "Swaps are only possible with colleagues of your own store")
@@ -2245,6 +2270,8 @@ async def accept_swap(swap_id: str, body: ActIn):
         raise HTTPException(403, "Only the colleague who was asked can accept")
     if sw["status"] != "pending_colleague":
         raise HTTPException(400, "Swap is already " + sw["status"].replace("_", " "))
+    if not await swap_allowed(body.employee_id):   # pt.634
+        raise HTTPException(403, "Duty swaps are switched off for you — you can decline this request")
     s = await get_settings()
     await db[SWAPS].update_one({"swap_id": swap_id}, {"$set": {"status": "pending_manager", "accepted_at": _now()}, "$push": {"trail": {"step": "accepted", "by": body.employee_id, "name": sw["colleague_name"], "at": _now()}}})
     managers = [m for m in await _store_makers(sw["branch"], s) if m not in (sw["requester"], sw["colleague"])]

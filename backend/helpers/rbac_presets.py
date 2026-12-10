@@ -23,6 +23,7 @@ PRESETS: List[Dict] = [
         "permissions": {
             "chat": ["view"],
             "training": ["view"],
+            "my_duty": ["view", "swap"],
             "sales_dashboard": VIEW_EXPORT,
             "sales_turnover": VIEW_EXPORT,
             "branch_performance": VIEW_EXPORT,
@@ -52,6 +53,7 @@ PRESETS: List[Dict] = [
         "permissions": {
             "chat": ["view"],
             "training": ["view"],
+            "my_duty": ["view", "swap"],
             "crm": ["view", "add", "update", "export", "view_all"],
             "scheme_customers": ["view", "export", "view_all"],
             "scheme_followup": ["view"],

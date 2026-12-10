@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -14,11 +14,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
-import { leaveAPI } from '../../services/api';
+import { api, leaveAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
 import { DateInput } from '../../components/DateInput';
+import { LeaveDocs, LeaveFile, DocRule } from '../../components/leave/LeaveDocs';
 
 const LEAVE_TYPES = [
   { key: 'annual', label: 'Annual Leave', description: 'Paid vacation leave', color: '#3B82F6', icon: 'sunny-outline' },
@@ -40,6 +41,12 @@ export default function RequestLeave() {
   const [error, setError] = useState<string | null>(null);
   const [successModal, setSuccessModal] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState<'start' | 'end' | null>(null);
+  // pt.634 — sick leave needs the medical certificate, annual leave the ticket (HR sets the rule per leave type)
+  const [rules, setRules] = useState<DocRule[]>([]);
+  const [docs, setDocs] = useState<LeaveFile[]>([]);
+  useEffect(() => { api.get('/leave/document-rules').then((r) => setRules(r.data?.rules || [])).catch(() => {}); }, []);
+  const rule = rules.find((r) => r.leave_type === leaveType);
+  const ruleOf = (key: string) => rules.find((r) => r.leave_type === key);
 
   // Simple date validation
   const isValidDate = (dateStr: string) => {
@@ -80,6 +87,10 @@ export default function RequestLeave() {
       setError('Please provide a reason for your leave');
       return;
     }
+    if (rule?.need === 'send' && !docs.length) {
+      setError(`Please attach the ${rule.label.toLowerCase()} — ${rule.name.toLowerCase()} cannot be sent without it`);
+      return;
+    }
 
     setSubmitting(true);
     
@@ -91,6 +102,7 @@ export default function RequestLeave() {
         end_date: endDate,
         reason: reason.trim(),
         contact_number: contactNumber.trim() || undefined,
+        attachment_ids: docs.map((d) => d.file_id),
       });
       
       setSuccessModal(true);
@@ -117,7 +129,7 @@ export default function RequestLeave() {
         {/* Leave Type Selection */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Leave Type</Text>
-          <View style={styles.leaveTypesGrid} data-testid="leave-types-grid">
+          <View style={styles.leaveTypesGrid} testID="leave-types-grid">
             {LEAVE_TYPES.map((type) => (
               <TouchableOpacity
                 key={type.key}
@@ -127,13 +139,16 @@ export default function RequestLeave() {
                   leaveType === type.key && { borderColor: type.color },
                 ]}
                 onPress={() => setLeaveType(type.key)}
-                data-testid={`leave-type-${type.key}`}
+                testID={`leave-type-${type.key}`}
               >
                 <View style={[styles.leaveTypeIcon, { backgroundColor: type.color + '15' }]}>
                   <Ionicons name={type.icon as any} size={24} color={type.color} />
                 </View>
                 <Text style={styles.leaveTypeLabel}>{type.label}</Text>
                 <Text style={styles.leaveTypeDesc}>{type.description}</Text>
+                {!!ruleOf(type.key) && ruleOf(type.key)!.need !== 'none' && (
+                  <Text style={styles.leaveTypeDoc} testID={`leave-type-doc-${type.key}`}>{ruleOf(type.key)!.label} needed</Text>
+                )}
                 {leaveType === type.key && (
                   <View style={[styles.selectedIndicator, { backgroundColor: type.color }]}>
                     <Ionicons name="checkmark" size={14} color="#FFF" />
@@ -192,9 +207,25 @@ export default function RequestLeave() {
             multiline
             numberOfLines={4}
             textAlignVertical="top"
-            data-testid="reason-input"
+            testID="reason-input"
           />
         </View>
+
+        {/* pt.634 — Medical certificate / ticket */}
+        {!!rule && (
+          <View style={styles.section} testID="leave-docs-section">
+            <Text style={styles.sectionTitle} testID="leave-docs-title">{rule.label} ({rule.need === 'send' ? 'required' : rule.need === 'approve' ? 'needed for approval' : 'optional'})</Text>
+            <LeaveDocs
+              tid="leave-docs"
+              files={docs}
+              doc={{ need: rule.need, label: rule.label, count: docs.length, missing: rule.need !== 'none' && !docs.length }}
+              canAdd
+              canRemove
+              onAdded={(f) => { setDocs((d) => [...d, f]); setError(null); }}
+              onRemoved={(id) => setDocs((d) => d.filter((x) => x.file_id !== id))}
+            />
+          </View>
+        )}
 
         {/* Contact Number (Optional) */}
         <View style={styles.section}>
@@ -206,7 +237,7 @@ export default function RequestLeave() {
             placeholder="Phone number during leave"
             placeholderTextColor={Colors.textSecondary}
             keyboardType="phone-pad"
-            data-testid="contact-input"
+            testID="contact-input"
           />
         </View>
 
@@ -223,7 +254,7 @@ export default function RequestLeave() {
           style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
           onPress={handleSubmit}
           disabled={submitting}
-          data-testid="submit-leave-btn"
+          testID="submit-leave-btn"
         >
           {submitting ? (
             <ActivityIndicator size="small" color="#FFF" />
@@ -248,6 +279,7 @@ export default function RequestLeave() {
             <Text style={styles.modalTitle}>Request Submitted!</Text>
             <Text style={styles.modalText}>
               Your leave request has been submitted for approval. You will be notified once it's processed.
+              {rule && rule.need !== 'none' && !docs.length ? ` Upload the ${rule.label.toLowerCase()} in My Leaves — it cannot be approved before that.` : ''}
             </Text>
             <TouchableOpacity
               style={styles.modalBtn}
@@ -255,7 +287,7 @@ export default function RequestLeave() {
                 setSuccessModal(false);
                 router.back();
               }}
-              data-testid="success-modal-ok-btn"
+              testID="success-modal-ok-btn"
             >
               <Text style={styles.modalBtnText}>OK</Text>
             </TouchableOpacity>
@@ -337,6 +369,12 @@ const styles = StyleSheet.create({
   leaveTypeDesc: {
     fontSize: 11,
     color: Colors.textSecondary,
+  },
+  leaveTypeDoc: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#B45309',
+    marginTop: 4,
   },
   selectedIndicator: {
     position: 'absolute',

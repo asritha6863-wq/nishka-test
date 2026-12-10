@@ -767,6 +767,9 @@ async def get_my_modules(employee_id: str):
     # pt.400 — Compare Branches allow-list / procurement team access / IT-asset caps / WhatsApp allow-list / scheme follow-up
     # for management are applied through helpers.rbac_rules (same layer the Permission Center shows) — see above.
 
+    if "view" not in (effective_rbac.get("my_duty") or []):   # pt.634 — 'Swap duty' alone does not open My Duty
+        modules["my_duty"] = modules["my-duty"] = False
+
     # Dependency enforcement: Form Scores tile requires Forms access
     if modules.get("forms") is False:
         modules["form-scores"] = modules["form_scores"] = False

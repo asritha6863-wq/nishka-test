@@ -230,6 +230,11 @@ export default function TeamAttendance() {
                   </View>
                   
                   <Text style={styles.leaveReason} numberOfLines={1}>{leave.reason}</Text>
+                  {!!leave.document && (leave.document.missing || leave.document.count > 0) && (
+                    <Text style={{ fontSize: 12, fontWeight: '700', marginTop: 4, color: leave.document.missing ? '#B91C1C' : '#047857' }} testID={`leave-doc-flag-${leave.leave_id}`}>
+                      {leave.document.missing ? `${leave.document.label} missing — cannot be approved yet` : `${leave.document.label} attached (${leave.document.count})`}
+                    </Text>
+                  )}
                   
                   <View style={styles.leaveActions}>
                     <Text style={styles.tapToReview}>Tap to review →</Text>

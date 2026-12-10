@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react';
+import { blockedNames } from '../../components/duty/blocked';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, Switch } from 'react-native';
 import { showAlert, confirmDialog } from '../../utils/dialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -11,7 +12,7 @@ import { BackButton } from '../../components/BackButton';
 import { SwapList, Swap } from '../../components/duty/SwapList';
 
 // pt.418 — Duty Roster module in the app: store managers plan, Store Directors approve, swaps get decided — same APIs as the portal
-type Me = { employee_id: string; can_plan: boolean; view_all: boolean; is_owner: boolean; is_hr: boolean; maker_stores: string[]; approver_stores: string[]; stores: string[]; can_hr_approve: boolean; pending: { rosters: number; changes: number; swaps: number } };
+type Me = { employee_id: string; can_plan: boolean; view_all: boolean; is_owner: boolean; is_hr: boolean; maker_stores: string[]; approver_stores: string[]; stores: string[]; can_hr_approve: boolean; pending: { rosters: number; changes: number; swaps: number }; off_blocked_days?: string[] };
 type RosterSum = { roster_id: string; branch: string; date_from: string; date_to: string; status: string; version?: number; staff_count: number; created_by_name?: string; rejected_reason?: string; change_count?: number; edit_count?: number; revision_status?: string | null; revision_by?: string | null };
 
 const STATUS: Record<string, [string, string, string]> = { draft: ['#F1F5F9', '#475569', 'Draft'], pending_director: ['#FEF3C7', '#92400E', 'Awaiting Store Director'], published: ['#DCFCE7', '#047857', 'Published'], rejected: ['#FEE2E2', '#B91C1C', 'Rejected'] };
@@ -263,7 +264,7 @@ export default function DutyRosterHome() {
             </View>
             <View style={styles.switchRow}><Text style={styles.switchText}>{copyFrom ? `Start from that roster's pattern` : `Start from the last roster's pattern`}</Text><Switch value={copyLast} onValueChange={setCopyLast} testID="dr-new-copy" /></View>
             <TouchableOpacity onPress={create} disabled={creating} style={[styles.newBtn, { marginTop: 14 }, creating && { opacity: 0.6 }]} testID="dr-new-create"><Text style={styles.newText}>{creating ? 'Creating…' : copyFrom ? 'Create & open' : 'Create draft'}</Text></TouchableOpacity>
-            <Text style={styles.hint}>Approved leave is filled in as LEAVE automatically. Weekly off is not allowed on Friday, Saturday or Sunday.</Text>
+            <Text style={styles.hint}>Approved leave is filled in as LEAVE automatically. {blockedNames(me?.off_blocked_days) ? `Weekly off is not allowed on ${blockedNames(me?.off_blocked_days)}.` : ''}</Text>
           </View>
         </View>
       </Modal>

@@ -30,7 +30,7 @@ export function CodePicker({ visible, title, subtitle, current, shifts, blockedO
           <View style={styles.head}><View style={{ flex: 1 }}><Text style={styles.title}>{title}</Text>{!!subtitle && <Text style={styles.sub}>{subtitle}</Text>}</View><TouchableOpacity onPress={onClose} testID="code-picker-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity></View>
           <ScrollView style={{ maxHeight: 420 }}>
             {shifts.map((s, i) => (s as any).legacy && current !== s.shift_id ? null : <Row key={s.shift_id} code={s.shift_id} label={shortName(s)} sub={slotText(s)} bg={SHIFT_COLORS[i % SHIFT_COLORS.length]} fg="#1E293B" />)}
-            <Row code="OFF" label="Weekly off" sub={blockedOff ? 'Not allowed on Friday / Saturday / Sunday' : undefined} bg="#FEE2E2" fg="#B91C1C" disabled={blockedOff} />
+            <Row code="OFF" label="Weekly off" sub={blockedOff ? 'Not allowed on this day (weekly-off lock)' : undefined} bg="#FEE2E2" fg="#B91C1C" disabled={blockedOff} />
             <Row code="LEAVE" label="Leave" sub="Approved leave shows here automatically" bg="#FEF3C7" fg="#92400E" />
             <Row code="" label="Clear" sub="No duty planned" bg="#F8FAFC" fg="#64748B" />
           </ScrollView>

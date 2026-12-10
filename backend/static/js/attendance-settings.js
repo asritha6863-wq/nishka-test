@@ -263,6 +263,8 @@ async function renderLeaveAccrualRules(c) {
   // Info box
   html += '<div class="card" style="background:#FFF8E1;border-color:#FFE082"><p style="margin:0;font-size:13px;color:#F57F17"><strong>How it works:</strong> Leave is credited at the start of each month. If an employee works fewer than the minimum required days, accrual is calculated proportionally. Working 2+ direct shifts/month earns 1 extra leave day.</p></div>';
 
+  html += '<div id="leave-doc-rules"></div>';
+
   // Form
   html += '<div class="card" id="lar-form-card" style="display:none">';
   html += '<h3 id="lar-form-title">Add Leave Accrual Rule</h3>';
@@ -298,6 +300,40 @@ async function renderLeaveAccrualRules(c) {
   }
   html += '</div>';
   c.innerHTML = html;
+  renderLeaveDocRules();
+}
+
+// pt.634 — which leave needs a document (medical certificate / ticket), and when: before sending · before approval · not needed
+async function renderLeaveDocRules() {
+  var box = document.getElementById('leave-doc-rules');
+  if (!box) return;
+  var d;
+  try { var res = await fetch(API + '/leave/document-rules'); d = await res.json(); if (!res.ok) throw new Error(d.detail || 'Could not load'); }
+  catch (e) { box.innerHTML = ''; return; }
+  var h = '<div class="card" data-testid="leave-doc-rules"><h3 style="margin-top:0">Documents needed for leave</h3>';
+  h += '<p style="margin:0 0 10px;font-size:13px;color:#64748b">Photo or PDF attached in the app (Attendance → Request Leave). A request that needs a document and has none can never be approved — also from the e-mail and WhatsApp approve buttons.</p>';
+  h += '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="color:#64748b;text-align:left"><th style="padding:6px">Leave</th><th style="padding:6px">Document</th><th style="padding:6px">When it must be there</th></tr></thead><tbody>';
+  d.rules.forEach(function (r) {
+    h += '<tr style="border-top:1px solid #F1F5F9" data-testid="leave-doc-row-' + r.leave_type + '"><td style="padding:6px;font-weight:700">' + r.name + '</td><td style="padding:6px">' + r.label + '</td><td style="padding:6px"><select class="leave-doc-need" data-type="' + r.leave_type + '" data-testid="leave-doc-need-' + r.leave_type + '"' + (d.can_edit ? '' : ' disabled') + ' style="padding:6px;border:1px solid #ddd;border-radius:8px;font-size:13px">';
+    d.choices.forEach(function (c) { h += '<option value="' + c.key + '"' + (c.key === r.need ? ' selected' : '') + '>' + c.label + '</option>'; });
+    h += '</select></td></tr>';
+  });
+  h += '</tbody></table>';
+  if (d.can_edit) h += '<div style="margin-top:10px;display:flex;gap:10px;align-items:center"><button class="btn btn-primary" data-testid="leave-doc-save" onclick="saveLeaveDocRules()">Save</button><span id="leave-doc-msg" data-testid="leave-doc-msg" style="font-size:13px;color:#047857"></span></div>';
+  box.innerHTML = h + '</div>';
+}
+async function saveLeaveDocRules() {
+  var rules = {}, msg = document.getElementById('leave-doc-msg');
+  document.querySelectorAll('.leave-doc-need').forEach(function (s) { rules[s.getAttribute('data-type')] = s.value; });
+  if (msg) { msg.style.color = '#64748b'; msg.textContent = 'Saving…'; }
+  try {
+    var res = await fetch(API + '/leave/document-rules', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: rules }) });
+    var d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Could not save');
+    await renderLeaveDocRules();
+    msg = document.getElementById('leave-doc-msg');
+    if (msg) { msg.style.color = '#047857'; msg.textContent = 'Saved — it applies to the next leave request.'; }
+  } catch (e) { if (msg) { msg.style.color = '#B91C1C'; msg.textContent = e.message; } }
 }
 
 function showLARForm(editData) {

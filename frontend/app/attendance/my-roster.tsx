@@ -26,7 +26,8 @@ export default function MyDuty() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [start, setStart] = useState<Date>(mondayOf(new Date()));
-  const [data, setData] = useState<{ days: Day[]; has_roster: boolean; branch?: string } | null>(null);
+  const [data, setData] = useState<{ days: Day[]; has_roster: boolean; branch?: string; can_swap?: boolean } | null>(null);
+  const [denied, setDenied] = useState('');   // pt.634 — My Duty switched off in the Permission Center
   const [swaps, setSwaps] = useState<Swap[]>([]);
   const [swapDay, setSwapDay] = useState<Day | null>(null);
   const [covers, setCovers] = useState<Cover[]>([]);
@@ -44,8 +45,8 @@ export default function MyDuty() {
     if (!user?.employee_id) return;
     try {
       const r = await api.get('/duty-roster/my-duty', { params: { employee_id: user.employee_id, date_from: iso(start), days: 14 } });
-      setData(r.data);
-    } catch { setData(null); } finally { setLoading(false); }
+      setData(r.data); setDenied('');
+    } catch (e: any) { setData(null); setDenied(e?.response?.status === 403 ? (e?.response?.data?.detail || 'My Duty is switched off for you.') : ''); } finally { setLoading(false); }
     loadSwaps();
   }, [user?.employee_id, start, loadSwaps]);
   useEffect(() => { load(); }, [load]);
@@ -85,7 +86,13 @@ export default function MyDuty() {
           {!!user?.employee_id && <CoverList covers={covers} employeeId={user.employee_id} onChanged={load} title="Can you cover a shift?" />}
           {!!user?.employee_id && <FairnessCard employeeId={user.employee_id} />}
           {!!user?.employee_id && <OwedOffsCard employeeId={user.employee_id} />}
-          {!data || !data.has_roster ? (
+          {denied ? (
+            <View style={styles.empty} testID="duty-denied">
+              <Ionicons name="lock-closed-outline" size={48} color="#CBD5E1" />
+              <Text style={styles.emptyTitle}>My Duty is switched off</Text>
+              <Text style={styles.emptySub}>{denied}</Text>
+            </View>
+          ) : !data || !data.has_roster ? (
             <View style={styles.empty} testID="no-roster">
               <Ionicons name="calendar-outline" size={48} color="#CBD5E1" />
               <Text style={styles.emptyTitle}>No duty roster published</Text>
@@ -94,6 +101,13 @@ export default function MyDuty() {
           ) : (
             <>
             <SwapList swaps={swaps} employeeId={user?.employee_id || ''} onChanged={load} />
+            {/* pt.634 — how to swap a duty (or that swapping is switched off for this person) */}
+            <View style={[styles.swapHint, data.can_swap === false && { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }]} testID={data.can_swap === false ? 'duty-swap-off' : 'duty-swap-hint'}>
+              <Ionicons name="swap-horizontal" size={16} color={data.can_swap === false ? '#64748B' : Colors.primary} />
+              <Text style={[styles.swapHintText, data.can_swap === false && { color: '#64748B' }]}>{data.can_swap === false
+                ? 'Duty swaps are switched off for you. Ask HR if you need one.'
+                : 'Need another day? Tap Swap next to a duty and pick a colleague of your store. When they accept, your store manager approves it and both rosters change.'}</Text>
+            </View>
             {weeks.map((w, wi) => (
               <View key={wi} style={styles.weekCard} testID={`duty-week-${wi}`}>
                 <Text style={styles.weekTitle}>{wi === 0 ? 'This week' : 'Next week'} · {dateNum(w[0].date)} – {dateNum(w[w.length - 1].date)}</Text>
@@ -111,7 +125,7 @@ export default function MyDuty() {
                         )}
                       </View>
                       {d.change_pending && <View style={styles.pendingPill} testID={`duty-pending-${d.date}`}><Text style={styles.pendingText}>change pending</Text></View>}
-                      {!!d.code && d.code !== 'LEAVE' && d.date >= todayIso && !d.change_pending && (
+                      {data.can_swap !== false && !!d.code && d.code !== 'LEAVE' && d.date >= todayIso && !d.change_pending && (
                         <TouchableOpacity onPress={() => setSwapDay(d)} style={styles.swapBtn} testID={`duty-swap-${d.date}`}>
                           <Ionicons name="swap-horizontal" size={14} color={Colors.primary} /><Text style={styles.swapText}>Swap</Text>
                         </TouchableOpacity>
@@ -161,4 +175,6 @@ const styles = StyleSheet.create({
   pendingText: { fontSize: 10, fontWeight: '700', color: '#92400E' },
   swapBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, borderWidth: 1, borderColor: '#DDD6FE', backgroundColor: '#F5F3FF', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
   swapText: { fontSize: 11, fontWeight: '800', color: Colors.primary },
+  swapHint: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#DDD6FE', borderRadius: 12, padding: 10, marginBottom: 12 },
+  swapHintText: { flex: 1, fontSize: 12.5, color: '#4338CA', lineHeight: 18 },
 });

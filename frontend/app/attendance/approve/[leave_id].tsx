@@ -17,6 +17,7 @@ import { api, leaveAPI } from '../../../services/api';
 import Colors from '../../../constants/Colors';
 
 import { BackButton } from '../../../components/BackButton';
+import { LeaveDocs } from '../../../components/leave/LeaveDocs';
 
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
@@ -253,6 +254,22 @@ export default function ApproveLeave() {
           )}
         </View>
 
+        {/* pt.634 — medical certificate / ticket: no document, no approval */}
+        {((leave?.attachments || []).length > 0 || leave?.document?.need !== 'none') && !!leave?.document && (
+          <View style={styles.detailsCard} testID="leave-documents-card">
+            <Text style={styles.reasonLabel} testID="leave-documents-title">{leave.document.label}</Text>
+            <LeaveDocs
+              tid="approve-docs"
+              files={leave.attachments || []}
+              doc={leave.document}
+              leaveId={leave.leave_id}
+              who={(leave.employee_name || '').split(' ')[0] || 'the employee'}
+              canAdd={!!leave.can_upload}
+              onAdded={loadLeaveDetails}
+            />
+          </View>
+        )}
+
         {/* Error Message */}
         {error && (
           <View style={styles.errorBanner}>
@@ -267,17 +284,17 @@ export default function ApproveLeave() {
             style={[styles.actionBtn, styles.rejectBtn]}
             onPress={() => setShowRejectModal(true)}
             disabled={processing}
-            data-testid="reject-btn"
+            testID="reject-btn"
           >
             <Ionicons name="close" size={20} color="#DC2626" />
             <Text style={styles.rejectBtnText}>Reject</Text>
           </TouchableOpacity>
           
           <TouchableOpacity
-            style={[styles.actionBtn, styles.approveBtn, processing && styles.actionBtnDisabled]}
+            style={[styles.actionBtn, styles.approveBtn, (processing || !!leave?.document?.missing) && styles.actionBtnDisabled]}
             onPress={handleApprove}
-            disabled={processing}
-            data-testid="approve-btn"
+            disabled={processing || !!leave?.document?.missing}
+            testID="approve-btn"
           >
             {processing ? (
               <ActivityIndicator size="small" color="#FFF" />

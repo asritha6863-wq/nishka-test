@@ -704,6 +704,7 @@ export const leaveAPI = {
     end_date: string;
     reason: string;
     contact_number?: string;
+    attachment_ids?: string[];
   }) => api.post('/leave/request', data),
   getMyRequests: (employee_id: string, status?: string, year?: number) => {
     const params = new URLSearchParams();

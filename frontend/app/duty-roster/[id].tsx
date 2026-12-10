@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { DEFAULT_BLOCKED, blockedNames, dayName } from '../../components/duty/blocked';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Modal } from 'react-native';
 import { confirmDialog, showAlert } from '../../utils/dialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,7 +18,7 @@ import { CoverList, Cover } from '../../components/duty/CoverList';
 
 // pt.418 — the planner: one day at a time, tap a staff member to set the duty; save / submit / approve / request changes
 type Staff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null };
-type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[]; min_headcount?: number; comp_offs?: { employee_id: string; date: string; owed_dates?: string[] }[];
+type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[]; min_headcount?: number; off_blocked_days?: string[]; comp_offs?: { employee_id: string; date: string; owed_dates?: string[] }[];
   validation: { errors: { msg: string }[]; warnings: { msg: string }[]; leave_days?: Record<string, string[]> }; changes: any[]; can: Record<string, any> & { edit_days?: string[] }; rejected_reason?: string; notes?: string; today?: string; reason_types?: ReasonType[];
   // pt.444 — published week edited by the manager → re-sent to the store head only; edit_count = how many edits were approved
   entries_live?: Record<string, Record<string, string>>; edit_count?: number; revision?: { status: 'editing' | 'pending_director'; by_name?: string; submitted_by_name?: string; submitted_at?: string; rejected_reason?: string; diff?: { employee_id: string; date: string; from_code?: string | null; to_code?: string | null }[] } | null };
@@ -68,7 +69,8 @@ export default function RosterPlanner() {
 
   const shiftIdx = useMemo(() => Object.fromEntries((r?.shifts || []).map((s) => [s.shift_id, s])), [r]);
   const coverage = useMemo(() => computeCoverage(r?.days || [], entries, (r?.staff || []).map((s) => s.employee_id), r?.min_headcount || 0), [r, entries]);
-  const blockedOff = (iso: string) => ['Fri', 'Sat', 'Sun'].includes(dow(iso));
+  const blockedDays = r?.off_blocked_days ?? DEFAULT_BLOCKED;   // pt.634 — Duty Roster → Settings (Saturday + Sunday unless HR changed it)
+  const blockedOff = (iso: string) => blockedDays.includes(dowKey(iso));
   const offCount = (sid: string) => Object.values(entries[sid] || {}).filter((c) => c === 'OFF').length;
   const blanks = useMemo(() => (r ? r.staff.reduce((n, s) => n + r.days.filter((d) => !(entries[s.employee_id] || {})[d]).length, 0) : 0), [r, entries]);
   const unsetWo = r ? r.staff.filter((s) => !s.weekly_off).length : 0;
@@ -82,7 +84,7 @@ export default function RosterPlanner() {
     try {
       const d = (await api.post(`/duty-roster/rosters/${id}/suggest`, { employee_id: eid })).data;
       setEntries(d.entries || {}); setSuggested(new Set((d.cells || []).map((c: any) => `${c.employee_id}|${c.date}`))); setDirty(true);
-      showAlert('Suggested', `${d.filled} duties filled${d.offs_suggested ? ` incl. ${d.offs_suggested} weekly off${d.offs_suggested === 1 ? '' : 's'} (never Fri / Sat / Sun)` : ''} (fairness over ${d.weeks_considered} earlier week${d.weeks_considered === 1 ? '' : 's'}).${(d.steered || []).length ? ` ${(d.steered as any[]).map((x) => x.name.split(' ')[0]).join(', ')} ${(d.steered as any[]).length === 1 ? 'is' : 'are'} carrying too many evenings, so no evening shift was suggested for ${(d.steered as any[]).length === 1 ? 'them' : 'them'}.` : ''} Review the dashed cells, then Save draft.`);
+      showAlert('Suggested', `${d.filled} duties filled${d.offs_suggested ? ` incl. ${d.offs_suggested} weekly off${d.offs_suggested === 1 ? '' : 's'}${blockedDays.length ? ` (never on ${blockedNames(blockedDays)})` : ''}` : ''} (fairness over ${d.weeks_considered} earlier week${d.weeks_considered === 1 ? '' : 's'}).${(d.steered || []).length ? ` ${(d.steered as any[]).map((x) => x.name.split(' ')[0]).join(', ')} ${(d.steered as any[]).length === 1 ? 'is' : 'are'} carrying too many evenings, so no evening shift was suggested for ${(d.steered as any[]).length === 1 ? 'them' : 'them'}.` : ''} Review the dashed cells, then Save draft.`);
     } catch (e: any) { const d = e?.response?.data?.detail; showAlert('Not suggested', typeof d === 'string' ? d : 'Please try again'); }
     finally { setBusy(''); }
   };
@@ -186,7 +188,7 @@ export default function RosterPlanner() {
         })}
       </ScrollView>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
-        {blockedOff(day) && <Text style={styles.blockedNote} testID="dr-plan-blocked">No weekly off on {dow(day) === 'Fri' ? 'Fridays' : dow(day) === 'Sat' ? 'Saturdays' : 'Sundays'}.</Text>}
+        {blockedOff(day) && <Text style={styles.blockedNote} testID="dr-plan-blocked">No weekly off on {dayName(dowKey(day))}s.</Text>}
         <CoverageBar days={r.days} coverage={coverage} shifts={r.shifts} staffCount={r.staff.length} selected={day} onSelect={setDay} />
         {(r.can.plan || r.can.approve || r.status === 'published') && <DutyMixTable days={r.days} coverage={coverage} shifts={r.shifts} staffCount={r.staff.length} />}
         <HourLine day={day} entries={entries} staffIds={r.staff.map((s) => s.employee_id)} shifts={r.shifts} />

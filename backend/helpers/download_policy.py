@@ -16,7 +16,7 @@ _PO_DOCS = re.compile(r"^/api/procurement/(purchase-orders/[^/]+/(pdf|print-prev
 _TRIP_PACK = re.compile(r"^/api/travel/requests/([^/]+)/trip-pack\.pdf$")
 # pt.629 — the person's own certificate · pt.630 — anybody's, for whoever opens the attendance report (the endpoint checks that itself)
 _CERTIFICATE = re.compile(r"^/api/tickets/[^/]+/training/(certificate|certificates/[^/]+)\.pdf$")
-_UPLOADED = re.compile(r"^/api/(assets/files/|branch-docs/[^/]+/[^/]+/file$|crm/attachments/|duty-roster/sick-notes/[^/]+/file$|"
+_UPLOADED = re.compile(r"^/api/(assets/files/|branch-docs/[^/]+/[^/]+/file$|crm/attachments/|duty-roster/sick-notes/[^/]+/file$|leave/files/[^/]+$|"
                        r"procurement/files/|tickets/[^/]+/attachments/|travel/files/|portal-assets/|users/[^/]+/signature$)")
 
 # pt.615 / pt.616 — personal switch in the Permission Center: the attendance Excel files

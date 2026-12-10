@@ -41,7 +41,8 @@ def _note_days(n: dict) -> List[str]:
     return [(a + timedelta(days=i)).isoformat() for i in range(min((b - a).days + 1, 31))]
 
 
-async def request_sick_note(eid: str, branch: str, day: str, source: str, date_to: Optional[str] = None, leave_id: Optional[str] = None) -> Optional[dict]:
+async def request_sick_note(eid: str, branch: str, day: str, source: str, date_to: Optional[str] = None, leave_id: Optional[str] = None, file: Optional[dict] = None) -> Optional[dict]:
+    """`file` (pt.634) = the medical certificate attached to the leave request: the note is there from the start, nobody is asked."""
     q: dict = {"leave_id": leave_id} if leave_id else {"employee_id": eid, "date": day}
     if await db[SICK].find_one({**q, "status": {"$ne": "cancelled"}}, {"_id": 1}):
         return None
@@ -50,6 +51,11 @@ async def request_sick_note(eid: str, branch: str, day: str, source: str, date_t
     doc = {"note_id": f"SN-{uuid.uuid4().hex[:8].upper()}", "employee_id": eid, "name": u.get("name"), "branch": normalize_branch(branch or u.get("branch_id") or ""),
            "date": day, "date_to": date_to or day, "leave_id": leave_id, "source": source, "status": "awaiting", "requested_at": now.isoformat(),
            "due_at": (now + timedelta(hours=SICK_DUE_HOURS)).isoformat(), "file": None, "unpaid_marked": False, "pay_restored": False}
+    if file:
+        doc.update({"status": "uploaded", "file": file, "uploaded_at": now.isoformat(), "late": False})
+        await db[SICK].insert_one(dict(doc))
+        await _set_pay(doc, "SL", "Medical certificate attached to the leave request")
+        return doc
     await db[SICK].insert_one(dict(doc))
     days = R._nice(day) + (f" – {R._nice(date_to)}" if date_to and date_to != day else "")
     await R._notify(eid, "Sick note needed", f"Get well soon. Please upload a photo of your sick note for {days} in the app → My Duty within {SICK_DUE_HOURS} hours, otherwise the day is unpaid.", "duty_sick_note")
@@ -152,18 +158,39 @@ async def upload_sick_note(note_id: str, employee_id: str = Query(...), file: Up
     stored = await run_in_threadpool(object_storage.put_object, path, data, ctype)
     if not stored:
         raise HTTPException(503, "File storage is unavailable right now — please try again shortly")
-    late = n["status"] == "overdue"
     meta = {"path": stored.get("path") or path, "content_type": ctype, "name": name[:120], "size": len(data), "at": R._now(), "by": employee_id}
-    await db[SICK].update_one({"note_id": note_id}, {"$set": {"status": "uploaded", "file": meta, "uploaded_at": R._now(), "late": late}})
+    late = await _mark_uploaded(n, meta, employee_id)
+    try:   # pt.634 — the note of a sick-leave request is that request's medical certificate too
+        from routes.leave_documents import add_from_sick_note
+        await add_from_sick_note(n, meta, employee_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[sick-note] leave document link failed: %s", e)
+    return {"status": "uploaded", "late": late}
+
+
+async def _mark_uploaded(n: dict, meta: dict, by: str) -> bool:
+    """The note is there: paid sick day again (unless it came after the 48 h), the store manager (late: HR too) is told. → late"""
+    late = n["status"] == "overdue"
+    await db[SICK].update_one({"note_id": n["note_id"]}, {"$set": {"status": "uploaded", "file": meta, "uploaded_at": R._now(), "late": late}})
     if not late:
         await _set_pay(n, "SL", "Sick note uploaded")
     s = await R.get_settings()
     hr = set(s.get("hr_approvers") or R.DEFAULT_HR)
     tell = (set(await R._store_makers(n["branch"], s)) | hr) if late else set(await R._store_makers(n["branch"], s))
-    for m in sorted(tell - {employee_id}):
+    for m in sorted(tell - {by}):
         await R._notify(m, "Sick note uploaded", f"{n.get('name')} ({n['branch']}) uploaded the sick note for {R._nice(n['date'])}"
                         + (" — after the 48 h deadline. The day is still unpaid: HR can restore it in the app → Duty Roster → Approvals." if late else "."), "duty_sick_note", wa=False)
-    return {"status": "uploaded", "late": late}
+    return late
+
+
+async def uploaded_with_leave(leave_id: str, meta: dict, by: str) -> bool:
+    """pt.634 — the medical certificate was added to the sick-leave request: its open sick-note request is answered."""
+    n = await db[SICK].find_one({"leave_id": leave_id, "status": {"$in": ["awaiting", "overdue"]}}, {"_id": 0})
+    if not n:
+        return False
+    R._TEST_SCOPE.set(bool((await R._user(n["employee_id"])).get("is_test_account")))   # a QA account's note never reaches real managers
+    await _mark_uploaded(n, meta, by)
+    return True
 
 
 @router.get("/sick-notes/{note_id}/file")

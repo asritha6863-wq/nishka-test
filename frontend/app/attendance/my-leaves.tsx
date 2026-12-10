@@ -17,6 +17,7 @@ import { leaveAPI } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
+import { LeaveDocs } from '../../components/leave/LeaveDocs';
 
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
@@ -209,6 +210,22 @@ export default function MyLeaves() {
                   </View>
                   
                   <Text style={styles.leaveReason} numberOfLines={2}>{leave.reason}</Text>
+
+                  {/* pt.634 — medical certificate / ticket: see it, add it while the request is open */}
+                  {((leave.attachments || []).length > 0 || (leave.status === 'pending' && leave.document?.need !== 'none')) && (
+                    <View style={{ marginBottom: 10 }}>
+                      <LeaveDocs
+                        tid={`leave-docs-${leave.leave_id}`}
+                        files={leave.attachments || []}
+                        doc={leave.status === 'pending' ? leave.document : null}
+                        leaveId={leave.leave_id}
+                        canAdd={!!leave.can_upload && (leave.status === 'pending' || leave.document?.need !== 'none')}
+                        canRemove={leave.status === 'pending'}
+                        onAdded={loadData}
+                        onRemoved={loadData}
+                      />
+                    </View>
+                  )}
                   
                   {leave.rejection_reason && (
                     <View style={styles.rejectionNote}>

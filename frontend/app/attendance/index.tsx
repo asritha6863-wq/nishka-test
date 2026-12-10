@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
+import { useModulesStore } from '../../store/modulesStore';
 import { attendanceAPI, leaveAPI } from '../../services/api';
 import { PinStoreCard } from '../../components/attendance/PinStoreCard';
 import { usePunch, getGPS } from '../../components/attendance/usePunch';
@@ -49,6 +50,8 @@ const geoText = (t: any) => {
 export default function AttendanceHub() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
+  const myDutyOn = useModulesStore((s) => s.modules).my_duty !== false;   // pt.634 — Permission Center → My Duty
+  useEffect(() => { if (user?.employee_id) useModulesStore.getState().load(user.employee_id); }, [user?.employee_id]);   // opened by a link: Home has not loaded the ticks yet
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [todayStatus, setTodayStatus] = useState<any>(null);
@@ -485,6 +488,7 @@ export default function AttendanceHub() {
               <Text style={styles.quickActionTitle}>My Month</Text>
             </TouchableOpacity>
 
+            {myDutyOn && (
             <TouchableOpacity
               style={styles.quickActionCard}
               onPress={() => router.push('/attendance/my-roster' as any)}
@@ -495,6 +499,7 @@ export default function AttendanceHub() {
               </View>
               <Text style={styles.quickActionTitle}>My Duty</Text>
             </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={styles.quickActionCard}

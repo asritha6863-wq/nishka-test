@@ -138,6 +138,8 @@ app.include_router(shifts.router)
 from routes import duty_roster as _duty_roster  # noqa: E402  pt.414
 from routes import duty_roster_ops as _duty_roster_ops  # noqa: E402  pt.485 — nudge + Monday digest (literal paths, before the main router)
 app.include_router(_duty_roster_ops.router)
+from routes import leave_documents as _leave_documents  # noqa: E402  pt.634 — medical certificate / ticket on leave requests
+app.include_router(_leave_documents.router)
 from routes import duty_roster_cover as _duty_roster_cover  # noqa: E402  pt.535 — emergency cover + sick notes
 app.include_router(_duty_roster_cover.router)
 app.include_router(_duty_roster.router)
@@ -775,6 +777,12 @@ async def _deferred_boot():
         except Exception as _e:  # noqa: BLE001
             logger.warning("[procurement] VAT backfill skipped: %s", _e)
         try:
+            from routes.duty_roster import open_friday_634   # pt.634 — weekly off locked on Saturday + Sunday only (once)
+            if await open_friday_634():
+                logger.info("[duty-roster] weekly off is now allowed on Fridays (locked: Saturday, Sunday)")
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("[duty-roster] Friday weekly-off change skipped: %s", _e)
+        try:
             from routes.ticket_delete import remove_test_ticket_585, fill_ticket_gaps_586   # pt.585 / pt.586 — owner requests
             if await remove_test_ticket_585():
                 logger.info("[tickets] test ticket TKT-2026-00018 removed (backup in tickets_deleted, number freed)")
@@ -926,6 +934,8 @@ async def _deferred_boot():
         try:   # pt.628 — once: people locked to "ticked only" keep Team Chat, their trainings and the helpdesk boards they had
             from helpers.module_gate import keep_for_locked
             logger.info("[module-gate] locked overrides: %s", await keep_for_locked())
+            from helpers.module_gate import keep_my_duty_for_locked   # pt.634 — My Duty is for every employee
+            logger.info("[module-gate] My Duty for locked overrides: %s", await keep_my_duty_for_locked())
         except Exception as _mg:  # noqa: BLE001
             logger.warning("[module-gate] keep_for_locked failed: %s", _mg)
         if SAFETY_MODE_ENABLED:

@@ -11,7 +11,7 @@ from typing import Dict, Optional, Tuple
 
 from database import db
 
-SERVER_APP_BUILD = "2026.10.22.1"
+SERVER_APP_BUILD = "2026.12.10.1"
 POLICY_KEY = "app_update_policy"
 LEGACY_BUILD = "legacy"  # app builds from before the X-App-Build header existed
 
