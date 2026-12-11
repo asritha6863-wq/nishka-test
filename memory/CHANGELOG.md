@@ -4,7 +4,7 @@
 - Open tickets never move when a line is changed. Payment-mode corrections keep their fixed owner (the ITH017 line's person can be that owner).
 - Ticket Routing page lists, per category, the issue types that have their own person.
 - Saving categories and routing levels now needs HR / an admin / the holder of that portal page (was open to any signed-in person). Saving a category no longer drops a line's own flags.
-- Tests: t638_issue_type_persons (30)
+- Tests: t638_issue_type_persons (30) · testing agent's _t638_independent (22, iteration_668: no defects) · ticket regressions t624 (35) · t625 (54) · t626 (52) · t627 (41) · _t627_independent (28) · t628 (76) · t629 (28) all pass. The backup move was run on QA tickets only; the hourly job does not run in the preview (schedulers off), so its first real run is on the live server.
 
 
 ## pt.637 — 2026-12-11
