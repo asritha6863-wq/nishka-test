@@ -1,3 +1,13 @@
+## pt.640 — 2026-12-11
+- **Chatbot understands Malayalam and English** on WhatsApp (Malayalam letters or Malayalam typed in English letters). Standard: the answer is always English, text only.
+- **Chatbot settings in the portal** (Nishka AI Assistant → WhatsApp replies, Super Admin): 'Language of the answer' — Always English / Same language as the question / English + Malayalam; 'Voice reply' — Text only / Text + WhatsApp voice note / Text + a Listen link (kept 7 days, plays without signing in). A refused voice note falls back to the Listen link.
+- **Malayalam voice messages**: read as Malayalam (re-read when written in Tamil / Telugu / Kannada letters); silent recordings get a 'record again' reply instead of a made-up question.
+- **Messaging Provider**: 'Voice note' test button; the reply tester plays the spoken answer.
+- **Roles & Permissions**: the old names 'Roles & Permissions', 'Module Permissions', 'User Permission Control' are gone from Portal Access; the one page is 'Permission Center' (old links still open it).
+- **Workload alert**, every morning 10:00 UAE: when one person holds at least twice as many open tickets as each of the others (and at least 3 more), the department's Level 2 and Level 3 and HR get one app note + WhatsApp + e-mail; again each morning while it stays uneven. Level 2, Level 3 and HR all get it — there is no switch to pick only one group.
+- Tests: t640_malayalam_voice_reply_roles_alert (62) · testing agent's _t640_independent (46, backend only, iteration_670: no defects) · regression t639 (64). Not verified in the preview: a real voice note delivered by the provider, the scheduler's own 10:00 run, Malayalam speech from real people (see PRD pt.640).
+
+
 ## pt.639 — 2026-12-11
 - **Several people in Level 1**: Ticket Routing → under 'Level 1 - First Assignee' up to four more people; with two or more, new tickets are shared — per department either 'Whoever has the fewest open tickets' (default) or 'Strict turns, one after another'. One person in Level 1 works exactly as before. People on approved leave are skipped. Issue types with their own person are not shared.
 - **'Spread the load'** (Ticket Routing, per department): tickets nobody has started move from the busiest Level 1 person to the lightest, after a preview and a confirmation; started tickets, tickets sent to a named person and fixed-owner tickets never move. One note per person.
