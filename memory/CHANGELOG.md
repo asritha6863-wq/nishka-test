@@ -7,7 +7,7 @@
 - **Away cover**: a person on approved leave gets no new ticket — it goes to the line's backup, else Level 1; the ticket and the receiver's alert say whose it would have been.
 - **WhatsApp voice messages**: a voice message to the chatbot is turned into text and answered like a typed question; the reply starts with what was heard. Unreadable recordings get a 'send again or type it' reply.
 - **Tasks**: the Home card 'Task Management' opens the Tasks screen again (it did nothing / went blank for everyone since the Expo Router 58 upgrade).
-- Tests: t639_level1_share_workload_voice (64) · regressions t638 (30) · _t638_independent (22) · _t627_independent all pass. Not verified on the live number: the provider's real inbound audio callback (see PRD pt.639).
+- Tests: t639_level1_share_workload_voice (64) · testing agent's _t639_independent (13, iteration_669: no defects) · regressions t638 (30) · _t638_independent (22) · _t627_independent all pass. Not verified on the live number: the provider's real inbound audio callback (see PRD pt.639).
 
 
 ## pt.638 — 2026-12-11
