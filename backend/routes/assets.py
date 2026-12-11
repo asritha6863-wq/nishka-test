@@ -1399,7 +1399,8 @@ async def report_damage(asset_id: str, request: Request, file: Optional[UploadFi
     t = res["ticket"]
     ts = _now()
     routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
-    l1, l2 = routing.get("level_1") or {}, routing.get("level_2") or {}
+    from routes.ticket_type_route import level_1_person   # pt.639 — several Level 1 people share the new tickets
+    l1, l2 = await level_1_person(routing, t), routing.get("level_2") or {}
     if t.get("status") == "pending_approval":
         # damage to company equipment goes straight to IT — no store / HOD approval round-trip
         upd = {"status": "assigned" if l1.get("employee_id") else "open", "pending_approval_by": None, "pending_approval_by_name": None, "approved_at": datetime.now(timezone.utc), "approved_by": "system", "updated_at": datetime.now(timezone.utc)}

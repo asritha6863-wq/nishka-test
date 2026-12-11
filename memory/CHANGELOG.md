@@ -1,3 +1,15 @@
+## pt.639 — 2026-12-11
+- **Several people in Level 1**: Ticket Routing → under 'Level 1 - First Assignee' up to four more people; with two or more, new tickets are shared — per department either 'Whoever has the fewest open tickets' (default) or 'Strict turns, one after another'. One person in Level 1 works exactly as before. People on approved leave are skipped. Issue types with their own person are not shared.
+- **'Spread the load'** (Ticket Routing, per department): tickets nobody has started move from the busiest Level 1 person to the lightest, after a preview and a confirmation; started tickets, tickets sent to a named person and fixed-owner tickets never move. One note per person.
+- **Workload**: open tickets per person and issue type — portal (Ticket Routing) and phone app (Helpdesk → Workload). HR / admins see every department; a department's Level 1, 2 and 3 see their own.
+- **Backup after (h)** per issue type line (empty = its SLA hours); changing it touches new tickets only.
+- **Several lines at once**: tick lines in Ticket Categories → Edit and fill 'Goes to' / 'Backup' / 'Backup after' in one go (or empty them).
+- **Away cover**: a person on approved leave gets no new ticket — it goes to the line's backup, else Level 1; the ticket and the receiver's alert say whose it would have been.
+- **WhatsApp voice messages**: a voice message to the chatbot is turned into text and answered like a typed question; the reply starts with what was heard. Unreadable recordings get a 'send again or type it' reply.
+- **Tasks**: the Home card 'Task Management' opens the Tasks screen again (it did nothing / went blank for everyone since the Expo Router 58 upgrade).
+- Tests: t639_level1_share_workload_voice (64) · regressions t638 (30) · _t638_independent (22) · _t627_independent all pass. Not verified on the live number: the provider's real inbound audio callback (see PRD pt.639).
+
+
 ## pt.638 — 2026-12-11
 - **A person per issue type**: portal → Ticket Categories → Edit — every issue type line has 'Goes to' (gets new tickets of that line instead of the category's Level 1; empty = Level 1) and 'Backup'. All departments.
 - **Backup first, then Level 2 / 3**: nothing done by the first person within the line's SLA hours → the ticket moves to the backup (WhatsApp + app + e-mail; first person and requester told in the app); Level 2 / 3 count their days from then. Shown in 'What happens next' on the ticket.

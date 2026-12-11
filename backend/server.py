@@ -438,6 +438,8 @@ from routes import wa_links  # pt.547 — short uniform WhatsApp links (/l/<code
 app.include_router(wa_links.router)
 from routes import ticket_approval_speed  # pt.508 — Helpdesk approval speed (manager / director steps, slowest first)
 app.include_router(ticket_approval_speed.router)
+from routes import ticket_workload  # pt.639 — open tickets per person and issue type · 'Spread the load' between the Level 1 people
+app.include_router(ticket_workload.router)
 from routes import ticket_mistakes  # pt.516 — Helpdesk "who made the most mistakes" report
 app.include_router(ticket_mistakes.router)
 from routes import push_web  # pt.425 — browser / phone push subscriptions + storage health

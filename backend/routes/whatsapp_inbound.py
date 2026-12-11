@@ -6,6 +6,10 @@ Inbound text arrives on the existing provider webhook (/api/whatsapp/engati/deli
 shapes BSPs use ({from|sender|mobile, text|body|message, id}). The sender must be an active employee whose mobile
 is on file and who may use the assistant (access level). One WhatsApp conversation per person per day
 (`ai_chat_sessions.channel = "whatsapp"`), attached to that day's briefing so "what should I focus on?" works.
+
+pt.639 — a WhatsApp VOICE message is a question too: the recording is fetched (a link in the callback, or the provider's media ID),
+turned into text (the same speech-to-text as the app's microphone) and answered like a typed question; the answer starts with
+what was heard. A recording that cannot be fetched or understood gets a short 'please type it' reply and is kept in the log.
 """
 import logging
 import re
@@ -31,6 +35,14 @@ _TEXT_KEYS = ("text", "body", "message", "msg", "content", "caption")
 _FROM_KEYS = ("from", "sender", "mobile", "msisdn", "wa_id", "waId", "phone", "phoneNumber", "phone_number", "source", "customer")
 _ID_KEYS = ("id", "messageId", "message_id", "wamid", "msgId", "msg_id")
 _NAME_KEYS = ("name", "profileName", "profile_name", "senderName")
+_AUDIO_KEYS = ("audio", "voice", "ptt")
+_MEDIA_KEYS = ("media", "attachment", "file", "document")
+_URL_KEYS = ("url", "link", "media_url", "mediaUrl", "file_url", "fileUrl", "download_url", "downloadUrl", "payload_url", "href")
+_MID_KEYS = ("id", "media_id", "mediaId")
+_MIME_KEYS = ("mime_type", "mimeType", "mimetype", "content_type", "contentType")
+VOICE_MAX_BYTES = 16 * 1024 * 1024
+VOICE_NOT_OPENED = "🎤 I got your voice message but could not open it. Please send it again, or type your question."
+VOICE_NOT_HEARD = "🎤 I could not make out what you said in that voice message. Please record it again (a short one, close to the phone), or type your question."
 
 
 def _digits(x: Any) -> str:
@@ -47,6 +59,28 @@ def _text_of(m: Dict[str, Any]) -> str:
     return ""
 
 
+def _audio_of(m: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """The voice / audio part of an inbound message → {url, id, mime} (a link, the provider's media ID, or both); None when there is none."""
+    typ = str(m.get("type") or m.get("message_type") or m.get("messageType") or "").lower()
+    nodes = [(k, m[k]) for k in _AUDIO_KEYS + _MEDIA_KEYS if isinstance(m.get(k), dict)]
+    for k in ("attachments", "media"):
+        nodes += [(k, a) for a in (m.get(k) if isinstance(m.get(k), list) else []) if isinstance(a, dict)]
+    for key, node in nodes:
+        mime = next((str(node[k]) for k in _MIME_KEYS if node.get(k)), "")
+        if key not in _AUDIO_KEYS and typ not in _AUDIO_KEYS and str(node.get("type") or "").lower() not in _AUDIO_KEYS and "audio" not in mime.lower():
+            continue
+        url = next((str(node[k]) for k in _URL_KEYS if str(node.get(k) or "").lower().startswith(("http://", "https://"))), "")
+        mid = next((str(node[k]) for k in _MID_KEYS if node.get(k)), "")
+        if url or mid:
+            return {"url": url, "id": mid, "mime": mime}
+    if typ in _AUDIO_KEYS:   # flat: {type: "audio", media_url: …} / {type: "audio", media_id: …}
+        url = next((str(m[k]) for k in _URL_KEYS if str(m.get(k) or "").lower().startswith(("http://", "https://"))), "")
+        mid = next((str(m[k]) for k in ("media_id", "mediaId") if m.get(k)), "")
+        if url or mid:
+            return {"url": url, "id": mid, "mime": next((str(m[k]) for k in _MIME_KEYS if m.get(k)), "")}
+    return None
+
+
 def _from_of(m: Dict[str, Any], parent: Optional[Dict[str, Any]] = None) -> str:
     for src in (m, parent or {}):
         for k in _FROM_KEYS:
@@ -59,12 +93,17 @@ def _from_of(m: Dict[str, Any], parent: Optional[Dict[str, Any]] = None) -> str:
 
 
 def extract_inbound_messages(body: Any) -> List[Dict[str, Any]]:
-    """→ [{from, text, id, name}] for every inbound TEXT message in a provider callback (statuses are ignored)."""
+    """→ [{from, text, id, name[, audio]}] for every inbound TEXT or VOICE message in a provider callback (statuses are ignored)."""
     out: List[Dict[str, Any]] = []
     if not isinstance(body, dict):
         return out
 
     def _add(m: Dict[str, Any], parent: Optional[Dict[str, Any]] = None, contacts: Optional[List[Dict[str, Any]]] = None):
+        audio = _audio_of(m)
+        if audio and _from_of(m, parent):   # pt.639 — a voice message: answered like a typed question once it is turned into text
+            out.append({"from": _from_of(m, parent), "text": "", "audio": audio, "id": next((str(m[k]) for k in _ID_KEYS if m.get(k) and not isinstance(m[k], dict)), ""),
+                        "name": next((str(m[k]) for k in _NAME_KEYS if m.get(k)), "")[:80]})
+            return
         if str(m.get("type") or "text").lower() not in ("text", "chat", "message", "button", "interactive"):
             return
         if m.get("status") and not _text_of(m):
@@ -105,9 +144,119 @@ def extract_inbound_messages(body: Any) -> List[Dict[str, Any]]:
                     _add(m, body)
     if out:
         return out
-    if _text_of(body) and _from_of(body) and not body.get("status"):   # flat single message
+    if (_text_of(body) and not body.get("status") or _audio_of(body)) and _from_of(body):   # flat single message
         _add(body)
     return out
+
+
+# ── pt.639 — a voice message → text ──────────────────────────────────
+async def _public(url: str) -> bool:
+    """Only an https link to a public host is fetched — a callback must never make the server read its own network."""
+    import asyncio
+    import ipaddress
+    from urllib.parse import urlparse
+    p = urlparse(url)
+    if p.scheme != "https" or not p.hostname:
+        return False
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(p.hostname, p.port or 443)
+    except OSError:
+        return False
+    return bool(infos) and all(ipaddress.ip_address(i[4][0]).is_global for i in infos)
+
+
+async def _get_bytes(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[tuple]:
+    import httpx
+    async with httpx.AsyncClient(timeout=40, follow_redirects=False) as c:
+        for _ in range(4):   # redirects are followed by hand so every hop is checked
+            if not await _public(url):
+                return None
+            async with c.stream("GET", url, headers=headers or {}) as r:
+                if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+                    url, headers = str(r.url.join(r.headers["location"])), None   # our sign-in is not carried to another address
+                    continue
+                if r.status_code != 200:
+                    return None
+                data = b""
+                async for chunk in r.aiter_bytes():
+                    data += chunk
+                    if len(data) > VOICE_MAX_BYTES:
+                        return None
+                return data, (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+    return None
+
+
+async def fetch_voice(audio: Dict[str, Any], provider: str = "") -> Optional[tuple]:
+    """The recording as (bytes, mime) — from the link in the callback, else from the provider by its media ID; None when it cannot be fetched."""
+    if audio.get("data"):
+        return audio["data"], str(audio.get("mime") or "")
+    try:
+        from routes.whatsapp_nexus import _base, auth_headers, get_nexus_config
+        cfg = await get_nexus_config()
+        base = _base(cfg) if cfg else ""
+        url = str(audio.get("url") or "")
+        if url:
+            own = bool(base) and url.split("/")[2:3] == base.split("/")[2:3]   # a link on the provider's own host needs our sign-in
+            got = await _get_bytes(url, await auth_headers(cfg) if own else None)
+            if got and "json" not in got[1]:
+                return got[0], got[1] or str(audio.get("mime") or "")
+        if audio.get("id") and base:
+            for path in (f"/v1/whatsapp/media/{audio['id']}", f"/v1/media/{audio['id']}"):
+                got = await _get_bytes(base + path, await auth_headers(cfg))
+                if got and "json" in got[1]:   # the provider answers with a link to the file
+                    import json as _json
+                    link = next((str(v) for v in (_json.loads(got[0].decode("utf-8", "replace")) or {}).values() if str(v).lower().startswith("http")), "")
+                    got = await _get_bytes(link, await auth_headers(cfg)) if link else None
+                if got and got[0] and "json" not in got[1]:
+                    return got[0], got[1] or str(audio.get("mime") or "")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-inbound] voice message could not be fetched: %s", e)
+    return None
+
+
+def _as_wav(raw: bytes) -> bytes:
+    """Any recording WhatsApp sends (a voice note is Ogg / Opus; also AAC, AMR, MP3, M4A) → 16 kHz mono WAV, which the speech-to-text accepts."""
+    import io
+    import wave
+
+    import av
+    with av.open(io.BytesIO(raw)) as src:
+        stream = next(s for s in src.streams if s.type == "audio")
+        res, pcm = av.AudioResampler(format="s16", layout="mono", rate=16000), bytearray()
+        for frame in src.decode(stream):
+            for f in res.resample(frame):
+                pcm += bytes(f.planes[0])[: f.samples * 2]
+        for f in res.resample(None):
+            pcm += bytes(f.planes[0])[: f.samples * 2]
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(bytes(pcm))
+    return out.getvalue()
+
+
+async def hear(audio: Dict[str, Any], provider: str = "") -> Dict[str, Any]:
+    """→ {text} when the voice message was understood, else {problem: 'not_opened' | 'not_heard', detail}."""
+    import asyncio
+
+    from routes.ai_voice import MAX_BYTES, MIN_BYTES, transcribe_bytes
+    got = await fetch_voice(audio, provider)
+    if not got:
+        return {"problem": "not_opened", "detail": "no link / media id that could be fetched: " + ", ".join(k for k in ("url", "id") if audio.get(k))}
+    data = got[0]
+    if len(data) < MIN_BYTES:
+        return {"problem": "not_heard", "detail": f"too short ({len(data)} bytes)"}
+    try:
+        wav = await asyncio.to_thread(_as_wav, data)
+        if len(wav) > MAX_BYTES:
+            return {"problem": "not_heard", "detail": f"too long ({len(wav) // 32000 // 60} minutes)"}
+        text = await transcribe_bytes(wav, ".wav")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-inbound] voice message could not be turned into text: %s", e)
+        return {"problem": "not_heard", "detail": str(e)[:200]}
+    return {"text": text[:2000]} if text else {"problem": "not_heard", "detail": "no speech"}
 
 
 # ── sender → employee ────────────────────────────────────────────────
@@ -192,13 +341,15 @@ async def _whatsapp_session(u: Dict[str, Any], today: str) -> Dict[str, Any]:
     return s
 
 
-async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provider: str = "webhook", name: str = "", send: bool = True) -> Dict[str, Any]:
-    """Resolve the sender → ask Claude → reply. Always returns what happened (also written to whatsapp_inbound_log)."""
+async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provider: str = "webhook", name: str = "", send: bool = True,
+                              voice: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Resolve the sender → ask Claude → reply. Always returns what happened (also written to whatsapp_inbound_log).
+    pt.639 — `voice`: the message is a recording; it is turned into text first (only for a known sender who may use the assistant)."""
     now = datetime.now(timezone.utc).isoformat()
     today = uae_now().date().isoformat()
     digits = _digits(phone)
     rec: Dict[str, Any] = {"phone_masked": (digits[:5] + "…" + digits[-3:]) if len(digits) > 8 else digits, "phone_tail": digits[-4:], "text": text[:500], "msg_id": msg_id,
-                           "provider": provider, "name": name, "created_at": now, "date": today}
+                           "provider": provider, "name": name, "created_at": now, "date": today, **({"voice": True} if voice else {})}
     if msg_id and await db[LOG].find_one({"msg_id": msg_id, "provider": provider}, {"_id": 1}):
         return {"ok": True, "duplicate": True}
     u = await find_employee_by_phone(digits)
@@ -220,10 +371,23 @@ async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provid
         rec["sent"] = bool(res.get("success"))
         await db[LOG].insert_one(dict(rec))
         return {"ok": True, "outcome": outcome, "reply": reply, "send": res}
+    heard = ""
+    if voice:   # pt.639 — the recording becomes the question; every reply then starts with what was heard
+        got = await hear(voice, provider)
+        if not got.get("text"):
+            reply = VOICE_NOT_OPENED if got.get("problem") == "not_opened" else VOICE_NOT_HEARD
+            rec.update(outcome="voice_" + str(got.get("problem")), reply=reply, voice_detail=got.get("detail"))
+            res = await _send_reply(digits, reply, u["employee_id"]) if send else {"skipped": True}
+            rec["sent"] = bool(res.get("success"))
+            await db[LOG].insert_one(dict(rec))
+            return {"ok": True, "outcome": rec["outcome"], "employee_id": u["employee_id"], "reply": reply, "detail": got.get("detail"), "send": res}
+        text = got["text"]
+        rec["text"] = text[:500]
+        heard = f"🎤 I heard: “{text if len(text) <= 300 else text[:299].rstrip() + '…'}”\n\n"
     clean = text.strip()
     from helpers import wa_remind  # pt.531 — "remind" → nudge whoever holds the listed tickets / requests (no Claude call)
     if wa_remind.is_remind(clean):
-        reply = await wa_remind.handle(u, clean, bool(gate.get("management")) and gate.get("intents") is None)
+        reply = heard + await wa_remind.handle(u, clean, bool(gate.get("management")) and gate.get("intents") is None)
         rec.update(outcome="remind", reply=reply[:1500])
         res = await _send_reply(digits, reply, u["employee_id"]) if send else {"skipped": True}
         rec["sent"] = bool(res.get("success"))
@@ -249,7 +413,7 @@ async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provid
     except Exception as e:  # noqa: BLE001
         logger.exception("[wa-inbound] answer failed: %s", e)
         ans = {"answer": "Sorry — the assistant is busy, please ask again in a moment.", "intent": "error", "error": str(e)[:200]}
-    reply = _for_whatsapp(ans.get("answer") or "")
+    reply = heard + _for_whatsapp(ans.get("answer") or "")
     try:
         await wa_remind.remember(u["employee_id"], ans.get("data") or {})
     except Exception as e:  # noqa: BLE001
@@ -258,15 +422,16 @@ async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provid
     rec.update(outcome="answered" if not ans.get("error") else "answer_error", reply=reply[:1500], intent=ans.get("intent"), session_id=s["session_id"],
                sent=bool(res.get("success")), suppressed=bool(res.get("suppressed")), send_error=res.get("error") or res.get("reason"))
     await db[LOG].insert_one(dict(rec))
-    return {"ok": True, "outcome": rec["outcome"], "employee_id": u["employee_id"], "intent": ans.get("intent"), "reply": reply, "session_id": s["session_id"], "send": res}
+    return {"ok": True, "outcome": rec["outcome"], "employee_id": u["employee_id"], "intent": ans.get("intent"), "reply": reply, "session_id": s["session_id"], "send": res,
+            **({"heard": text} if voice else {})}
 
 
 async def process_webhook_inbound(body: Any, provider: str) -> int:
-    """Called by the delivery webhook (after statuses) — one background task per inbound text."""
+    """Called by the delivery webhook (after statuses) — one background task per inbound text or voice message."""
     msgs = extract_inbound_messages(body)
     import asyncio
     for m in msgs:
-        asyncio.create_task(handle_inbound_text(m["from"], m["text"], msg_id=m.get("id") or "", provider=provider, name=m.get("name") or ""))
+        asyncio.create_task(handle_inbound_text(m["from"], m["text"], msg_id=m.get("id") or "", provider=provider, name=m.get("name") or "", voice=m.get("audio")))
     return len(msgs)
 
 
@@ -288,12 +453,16 @@ async def inbound_log(request: Request, limit: int = Query(20, ge=1, le=200)):
 
 class Simulate(BaseModel):
     phone: str
-    text: str
+    text: str = ""
     send: bool = False
+    audio_url: Optional[str] = None   # pt.639 — try a voice message: a link to a recording (ogg / mp3 / m4a / wav)
 
 
 @router.post("/simulate")
 async def simulate(body: Simulate, request: Request):
     """SuperAdmin tester: run an inbound WhatsApp question as if it arrived from `phone`; send=false returns the reply only."""
     await _superadmin(request)
-    return await handle_inbound_text(body.phone, body.text, msg_id="", provider="simulate", send=body.send)
+    voice = {"url": body.audio_url.strip()} if (body.audio_url or "").strip().lower().startswith(("http://", "https://")) else None
+    if not voice and not body.text.strip():
+        raise HTTPException(status_code=400, detail="Type the question, or give the link of a recording")
+    return await handle_inbound_text(body.phone, body.text, msg_id="", provider="simulate", send=body.send, voice=voice)

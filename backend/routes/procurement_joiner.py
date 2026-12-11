@@ -308,7 +308,8 @@ async def auto_raise_for_new_employee(user: dict, actor: dict, raise_kit: bool =
         res = await create_ticket(TicketCreate(title=title[:160], description=desc, category="it_hardware", type_code="ITH014", store_id=store_id, for_employee={"employee_id": eid}), created_by=hr_id)
         t = res["ticket"]
         routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
-        l1 = routing.get("level_1") or {}
+        from routes.ticket_type_route import level_1_person   # pt.639 — several Level 1 people share the new tickets
+        l1 = await level_1_person(routing, t)
         now = datetime.now()
         upd = {"tags": ["setup", "software", "joiner"], "setup_checklist": await build_checklist("software", {"new_joiner": joiner or {}}, {"employee_id": eid, "designation": desig, "role": role}),
                "joiner": {"employee_id": eid, "name": name, "designation": desig, "profile": profile.get("name")}}

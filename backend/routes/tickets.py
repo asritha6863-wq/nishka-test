@@ -455,6 +455,7 @@ class TicketTypeItem(BaseModel):
     sla_hours: int = 24
     handler_id: Optional[str] = None   # pt.638 — 'Goes to' / 'Backup' of the line: None = leave as it is, '' = nobody
     backup_id: Optional[str] = None
+    backup_hours: Optional[float] = None   # pt.639 — the backup gets it after this many hours: None = leave as it is, 0 = the line's SLA hours
 
 class TicketCategoryCreate(BaseModel):
     category_id: str
@@ -590,6 +591,8 @@ class TicketRoutingConfig(BaseModel):
     level_2: Optional[EscalationLevel] = None
     level_3: Optional[EscalationLevel] = None
     emergency: Optional[EmergencyDays] = None
+    level_1_more: Optional[List[str]] = None   # pt.639 — more Level 1 people (employee IDs) who share the new tickets; None = leave as it is
+    share_by: Optional[str] = None             # 'fewest' (fewest open tickets) | 'turns' (one after another); None = leave as it is
 
 @router.get("/ticket-routing-settings")
 async def get_ticket_routing_settings():
@@ -624,6 +627,27 @@ async def update_ticket_routing(category: str, config: TicketRoutingConfig, requ
             doc[level_key] = None
     em = config.emergency or EmergencyDays()
     doc["emergency"] = {"level_2_days": max(1, min(int(em.level_2_days or 1), 30)), "level_3_days": max(1, min(int(em.level_3_days or 2), 60))}
+    from routes.ticket_type_route import MORE_MAX, SHARE, _active   # pt.639 — several Level 1 people share the new tickets
+    if config.level_1_more is not None:
+        ids = list(dict.fromkeys(str(x).strip() for x in config.level_1_more if str(x or "").strip()))
+        first_id = (doc.get("level_1") or {}).get("employee_id")
+        if ids and not first_id:
+            raise HTTPException(status_code=400, detail="Pick the first Level 1 person before adding more")
+        if first_id in ids:
+            raise HTTPException(status_code=400, detail="The same person is entered twice in Level 1")
+        if len(ids) > MORE_MAX:
+            raise HTTPException(status_code=400, detail=f"At most {MORE_MAX + 1} people can share Level 1")
+        more = []
+        for eid in ids:
+            u = await _active(eid)
+            if not u:
+                raise HTTPException(status_code=400, detail=f"Level 1: employee {eid} is not on the active staff list")
+            more.append({"employee_id": u["employee_id"], "employee_name": u.get("name") or u["employee_id"]})
+        doc["level_1_more"] = more
+    if config.share_by is not None:
+        if config.share_by not in SHARE:
+            raise HTTPException(status_code=400, detail="Share the tickets by 'fewest' (fewest open tickets) or 'turns' (one after another)")
+        doc["share_by"] = config.share_by
     
     await db.ticket_routing_settings.update_one(
         {"category": category}, {"$set": doc}, upsert=True
@@ -818,6 +842,7 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
     assigned_to = None
     assigned_to_name = None
     type_route = None   # pt.638 — the issue type's own person / backup, kept on the ticket
+    why_first = None    # pt.639 — why this person (shared between the Level 1 people / covering for someone on leave)
     initial_status = "pending_approval"
     pending_approval_by = None
     pending_approval_by_name = None
@@ -961,13 +986,14 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
     else:
         # No approval needed — assign directly to the issue type's own person (pt.638), else routing Level 1
         from routes.ticket_type_route import first_person
-        first = await first_person(type_info, routing, emergency)
+        first = await first_person(type_info, routing, emergency, commit=not plan_only)
         if first["employee_id"]:
             assigned_to, assigned_to_name, type_route, initial_status = first["employee_id"], first["name"], first["route"], "assigned"
+            why_first = first.get("note")
         else:
             initial_status = "open"
         if pm_details and (pm_details.get("owner") or {}).get("employee_id"):  # pt.506 — director's own payment correction → fixed owner
-            assigned_to, assigned_to_name, initial_status, type_route = pm_details["owner"]["employee_id"], pm_details["owner"].get("name") or "", "assigned", None
+            assigned_to, assigned_to_name, initial_status, type_route, why_first = pm_details["owner"]["employee_id"], pm_details["owner"].get("name") or "", "assigned", None, None
             pm_details["approved_at"], pm_details["approved_by"] = now.isoformat(), created_by
     
     from routes.ticket_delete import can_delete as _full_access, generate_test_number
@@ -1025,7 +1051,7 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
         
         # Escalation tracking
         "escalation_level": 1 if assigned_to else 0,
-        "escalation_history": [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat()}] if assigned_to else [],
+        "escalation_history": [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat(), **({"reason": why_first} if why_first else {})}] if assigned_to else [],
         
         # SLA
         "sla_response_due": now + timedelta(hours=TICKET_PRIORITIES[priority]["response_hours"]),
@@ -1094,7 +1120,7 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
         "new_value": "pending_approval",
         "performed_by": created_by,
         "performed_by_name": creator.get("name", created_by),
-        "details": f"Ticket created: {ticket.title}",
+        "details": f"Ticket created: {ticket.title}" + (f" · Assigned to {assigned_to_name}: {why_first}" if why_first and assigned_to else ""),
         "created_at": now
     })
     
@@ -1835,13 +1861,13 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
     new_status = "approved"
     
     from routes.ticket_type_route import first_person, type_line   # pt.638 — the issue type's own person, else Level 1
-    first = await first_person(await type_line(ticket.get("category"), ticket.get("type_code")), routing, bool(ticket.get("emergency")))
+    owner = (ticket.get("payment_correction") or {}).get("owner") or {} if pm else {}
+    first = await first_person(await type_line(ticket.get("category"), ticket.get("type_code")), routing, bool(ticket.get("emergency")), commit=not owner.get("employee_id"))
+    why_first = first.get("note")
     if first["employee_id"]:
         assigned_to, assigned_to_name, type_route, new_status = first["employee_id"], first["name"], first["route"], "assigned"
-    if pm:  # the fixed owner takes it
-        owner = (ticket.get("payment_correction") or {}).get("owner") or {}
-        if owner.get("employee_id"):
-            assigned_to, assigned_to_name, new_status, type_route = owner["employee_id"], owner.get("name") or "", "assigned", None
+    if owner.get("employee_id"):  # the fixed owner takes it
+        assigned_to, assigned_to_name, new_status, type_route, why_first = owner["employee_id"], owner.get("name") or "", "assigned", None, None
     
     update_fields = {
         "status": new_status,
@@ -1861,7 +1887,7 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
         update_fields["assigned_at"] = now
         update_fields["type_route"] = type_route
         update_fields["escalation_level"] = 1
-        update_fields["escalation_history"] = [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat()}]
+        update_fields["escalation_history"] = [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat(), **({"reason": why_first} if why_first else {})}]
     if pm:
         update_fields["payment_correction.approved_at"] = now.isoformat()
         update_fields["payment_correction.approved_by"] = approved_by
@@ -1903,7 +1929,7 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
         "new_value": new_status,
         "performed_by": approved_by,
         "performed_by_name": approver.get("name", approved_by) if approver else approved_by,
-        "details": f"Ticket approved by {approver.get('name', approved_by) if approver else approved_by}" + (f" on behalf of {update_fields['approved_on_behalf_of']['name']}" if update_fields.get("approved_on_behalf_of") else "") + (f" and assigned to {assigned_to_name}" if assigned_to else ""),
+        "details": f"Ticket approved by {approver.get('name', approved_by) if approver else approved_by}" + (f" on behalf of {update_fields['approved_on_behalf_of']['name']}" if update_fields.get("approved_on_behalf_of") else "") + (f" and assigned to {assigned_to_name}" if assigned_to else "") + (f" ({why_first})" if why_first and assigned_to else ""),
         "created_at": now
     })
     if step:

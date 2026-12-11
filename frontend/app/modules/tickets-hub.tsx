@@ -89,7 +89,7 @@ export default function TicketsHubPage() {
   const [tabCounts, setTabCounts] = useState<Record<string, number>>({});
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
   // pt.628 — which helpdesk boards the Permission Center gives this person (escalation board · approval speed)
-  const [boards, setBoards] = useState<{ escalation_board?: boolean; approval_speed?: boolean }>({});
+  const [boards, setBoards] = useState<{ escalation_board?: boolean; approval_speed?: boolean; workload?: boolean }>({});
   useEffect(() => { api.get('/helpdesk/boards-access').then((r) => setBoards(r.data || {})).catch(() => setBoards({})); }, []);
   
   const [activePriorityFilter, setActivePriorityFilter] = useState<string | null>(null);
@@ -352,6 +352,17 @@ export default function TicketsHubPage() {
             <View style={{ flex: 1 }}>
               <Text style={styles.speedTitle}>Approval speed</Text>
               <Text style={styles.speedSub}>How long store tickets wait at the manager and director — slowest first</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        )}
+        {/* pt.639 — Workload: open tickets per person and issue type (HR / admins; a department's Level 1, 2 and 3 for their own) */}
+        {!!boards.workload && (
+          <TouchableOpacity style={styles.speedEntry} onPress={() => router.push('/tickets/workload' as any)} testID="workload-entry">
+            <Ionicons name="people-outline" size={22} color="#0F766E" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.speedTitle}>Workload</Text>
+              <Text style={styles.speedSub}>Open tickets each person holds, by issue type</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
           </TouchableOpacity>

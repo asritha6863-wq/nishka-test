@@ -36,7 +36,7 @@ STT_PROMPT = ("Nishka Jewellery, Nishka One. Stores: Karama, Musaffah, Hamdan, B
               "Terms: GP, gross profit, turnover, walk-ins, scheme customers, overdue, Direct, incentive slab, AED, SOP.")
 MIN_BYTES = 2048
 MAX_BYTES = 25 * 1024 * 1024
-ALLOWED_EXT = {".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".wav", ".webm"}
+ALLOWED_EXT = {".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".wav", ".webm", ".ogg", ".flac"}
 AUDIO_PREFIX = "/api/ai/voice/audio/"
 
 
@@ -45,7 +45,7 @@ def _ext(name: str, content_type: str) -> str:
     if ext in ALLOWED_EXT:
         return ext
     ct = (content_type or "").lower()
-    for k, v in (("webm", ".webm"), ("mp4", ".m4a"), ("m4a", ".m4a"), ("aac", ".m4a"), ("wav", ".wav"), ("mpeg", ".mp3"), ("mp3", ".mp3")):
+    for k, v in (("ogg", ".ogg"), ("opus", ".ogg"), ("webm", ".webm"), ("mp4", ".m4a"), ("m4a", ".m4a"), ("aac", ".m4a"), ("wav", ".wav"), ("mpeg", ".mp3"), ("mp3", ".mp3")):
         if k in ct:
             return v
     return ".m4a"
@@ -61,11 +61,21 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
         return {"text": "", "reason": "too_short", "model": STT_MODEL}
     if len(raw) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="Recording too long (25 MB limit)")
+    try:
+        text = await transcribe_bytes(raw, _ext(audio.filename or "", audio.content_type or ""), language)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ai-voice] transcribe failed: %s", e)
+        raise HTTPException(status_code=502, detail="Could not understand the recording — please try again")
+    return {"text": text, "reason": None if text else "no_speech", "model": STT_MODEL}
+
+
+async def transcribe_bytes(raw: bytes, ext: str, language: Optional[str] = None) -> str:
+    """A recording → what was said (the app's microphone and, pt.639, a WhatsApp voice message). Raises when the audio cannot be read."""
     from emergentintegrations.llm.openai import OpenAISpeechToText
     stt = OpenAISpeechToText(api_key=llm_key())
     path = None
     try:
-        with tempfile.NamedTemporaryFile(suffix=_ext(audio.filename or "", audio.content_type or ""), delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
             tmp.write(raw)
             path = tmp.name
         with open(path, "rb") as fh:
@@ -73,17 +83,13 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
             if language and re.fullmatch(r"[a-z]{2}", language.lower()):
                 kwargs["language"] = language.lower()
             resp = await stt.transcribe(**kwargs)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("[ai-voice] transcribe failed: %s", e)
-        raise HTTPException(status_code=502, detail="Could not understand the recording — please try again")
     finally:
         if path:
             try:
                 os.unlink(path)
             except OSError:
                 pass
-    text = (getattr(resp, "text", None) or (resp.get("text") if isinstance(resp, dict) else "") or "").strip()
-    return {"text": text, "reason": None if text else "no_speech", "model": STT_MODEL}
+    return (getattr(resp, "text", None) or (resp.get("text") if isinstance(resp, dict) else "") or "").strip()
 
 
 # ── text to speech ───────────────────────────────────────────────────

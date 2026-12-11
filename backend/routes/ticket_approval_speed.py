@@ -70,7 +70,8 @@ async def boards_access(request: Request):
     eid = str((current_actor(request) or {}).get("employee_id") or "")
     if not eid:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
-    return {k: await module_on(eid, k) for k in ("escalation_board", "mistakes_report", "approval_speed")}
+    from routes.ticket_workload import can_view   # pt.639 — open tickets per person: HR / admins and each department's Level 1, 2 and 3
+    return {**{k: await module_on(eid, k) for k in ("escalation_board", "mistakes_report", "approval_speed")}, "workload": await can_view(request)}
 
 
 def _step_waits(t: dict, now: datetime) -> dict:

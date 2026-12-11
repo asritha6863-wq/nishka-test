@@ -33,7 +33,8 @@ async def _handler(t: dict, me: str) -> bool:
     if me in (str(t.get("pending_approval_by") or ""), str(t.get("assigned_to") or "")):
         return True
     r = await db.ticket_routing_settings.find_one({"category": t.get("category")}, {"_id": 0}) or {}
-    return me in {str((r.get(k) or {}).get("employee_id") or "") for k in ("level_1", "level_2", "level_3")}
+    from routes.ticket_type_route import level_1_ids   # pt.639 — every Level 1 person of the department, not only the first
+    return me in {str((r.get(k) or {}).get("employee_id") or "") for k in ("level_1", "level_2", "level_3")} | level_1_ids(r)
 
 
 async def edit_rights(t: dict, actor: dict) -> dict:

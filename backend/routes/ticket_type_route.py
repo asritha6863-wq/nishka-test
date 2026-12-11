@@ -1,7 +1,10 @@
 """pt.638 — a person per issue type. Portal → Ticket Categories → every issue type line has 'Goes to' (new tickets of that type go
 to this person instead of the category's Level 1) and 'Backup' (gets the ticket when the first person has done nothing on it within
 the line's SLA hours). Level 2 / Level 3 follow as before, counted from the moment the backup got the ticket. What applied when a
-ticket was assigned is kept on it (`type_route`), so changing a line never moves a ticket that is already open."""
+ticket was assigned is kept on it (`type_route`), so changing a line never moves a ticket that is already open.
+pt.639 — (1) a line's own 'move to the backup after' hours (`backup_hours`; empty = its SLA hours); (2) away cover: a person on approved
+leave today gets no new ticket — it goes straight to the line's backup, else to Level 1; (3) Level 1 can be several people who share the
+new tickets (`level_1_more` + `share_by`: 'fewest' = whoever holds the fewest open tickets of the department, 'turns' = one after another)."""
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -13,8 +16,11 @@ from database import db
 
 logger = logging.getLogger(__name__)
 CORE = ("code", "name", "priority", "sla_hours")
-RULE = ("issue type lines with their own person (Ticket Categories): new tickets go to 'Goes to' instead of Level 1 · nothing done on it within the line's SLA hours → "
-        "it moves to the line's backup (WhatsApp + app + e-mail) · Level 2 / 3 count from the moment the backup got it · payment-mode corrections keep their fixed owner")
+SHARE = {"fewest": "whoever has the fewest open tickets", "turns": "strict turns, one after another"}
+MORE_MAX = 4
+RULE = ("issue type lines with their own person (Ticket Categories): new tickets go to 'Goes to' instead of Level 1 · nothing done on it within the line's 'backup after' "
+        "hours (empty = its SLA hours) → it moves to the line's backup (WhatsApp + app + e-mail) · Level 2 / 3 count from the moment the backup got it · a person on approved "
+        "leave gets no new ticket (their backup, else Level 1) · several Level 1 people share the new tickets · payment-mode corrections keep their fixed owner")
 
 
 async def _active(eid) -> Optional[dict]:
@@ -24,14 +30,99 @@ async def _active(eid) -> Optional[dict]:
     return await db.users.find_one({"employee_id": eid, "is_active": {"$ne": False}, "status": {"$ne": "inactive"}}, {"_id": 0, "employee_id": 1, "name": 1})
 
 
+def level_1_people(routing: Optional[dict]) -> List[dict]:
+    """The Level 1 people of a department in the order they were entered → [{employee_id, name}] (the first one is `level_1`)."""
+    r, out, seen = routing or {}, [], set()
+    for p in [r.get("level_1") or {}, *(r.get("level_1_more") or [])]:
+        eid = str(p.get("employee_id") or "")
+        if eid and eid not in seen:
+            seen.add(eid)
+            out.append({"employee_id": eid, "name": p.get("employee_name") or eid})
+    return out
+
+
+def level_1_ids(routing: Optional[dict]) -> set:
+    return {p["employee_id"] for p in level_1_people(routing)}
+
+
+def dmy(iso: str) -> str:
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}"
+
+
+async def away_until(eid) -> Optional[str]:
+    """The last day (YYYY-MM-DD) of an approved leave that covers today (UAE) — None when the person is at work."""
+    from helpers.uae_date import uae_now
+    today = uae_now().date().isoformat()
+    lv = await db.leave_requests.find_one({"employee_id": str(eid), "status": "approved", "start_date": {"$lte": today}, "end_date": {"$gte": today}},
+                                          {"_id": 0, "end_date": 1}, sort=[("end_date", -1)])
+    return str(lv["end_date"])[:10] if lv else None
+
+
+async def open_load(category: str, ids: List[str]) -> dict:
+    """How many open tickets of the department each of these people holds now."""
+    from routes.ticket_escalation import OPEN_FOR_ESCALATION
+    load = {i: 0 for i in ids}
+    async for r in db.tickets.aggregate([{"$match": {"category": category, "status": {"$in": OPEN_FOR_ESCALATION}, "assigned_to": {"$in": list(ids)}}},
+                                         {"$group": {"_id": "$assigned_to", "n": {"$sum": 1}}}]):
+        load[r["_id"]] = r["n"]
+    return load
+
+
+async def level_1_pick(routing: Optional[dict], commit: bool = False) -> dict:
+    """Who of the department's Level 1 people gets the next ticket → {employee_id, name[, note]}; {} when no Level 1 is set.
+    One person: that person, as always. Several: people on approved leave are skipped (all on leave → the first person), then
+    `share_by` decides. `commit` — a ticket is really being assigned (moves the turn on)."""
+    routing = routing or {}
+    everyone = level_1_people(routing)
+    if len(everyone) < 2:
+        return dict(everyone[0]) if everyone else {}
+    people = [p for p in everyone if await _active(p["employee_id"])] or everyone[:1]
+    ids = [p["employee_id"] for p in people]
+    away = {i: await away_until(i) for i in ids}
+    if all(away.values()):
+        return {**people[0], "note": f"All {len(people)} Level 1 people are on leave — it stays with {people[0]['name']}"} if len(people) > 1 else dict(people[0])
+    if (routing.get("share_by") or "fewest") == "turns":
+        last = str(routing.get("turn_last") or "")
+        at = ids.index(last) + 1 if last in ids else 0
+        pick = next(p for p in people[at:] + people[:at] if not away[p["employee_id"]])
+        why = "next in turn"
+        if commit:
+            await db.ticket_routing_settings.update_one({"category": routing.get("category")}, {"$set": {"turn_last": pick["employee_id"]}})
+    else:
+        here = [p for p in people if not away[p["employee_id"]]]
+        load = await open_load(routing.get("category"), [p["employee_id"] for p in here])
+        pick = min(here, key=lambda p: (load[p["employee_id"]], ids.index(p["employee_id"])))
+        why = f"fewest open tickets ({load[pick['employee_id']]})"
+    out = [f"{p['name']} is on leave until {dmy(away[p['employee_id']])}" for p in people if away[p["employee_id"]]]
+    return {**pick, "note": f"Shared between {len(people)} Level 1 people — {why}" + (f" · {'; '.join(out)}" if out else "")} if len(people) > 1 else dict(pick)
+
+
+async def level_1_person(routing: Optional[dict], ticket: Optional[dict] = None) -> dict:
+    """For tickets other screens raise straight into a department (new-joiner / purchase set-up, asset damage): the Level 1 person who
+    gets this one, in the shape of `routing.level_1` → {employee_id, employee_name} ({} when no Level 1 is set).
+    A ticket that already reached somebody keeps that person (no second pick)."""
+    if ticket and ticket.get("assigned_to") and ticket.get("status") not in ("pending_approval", "open"):
+        return {"employee_id": ticket["assigned_to"], "employee_name": ticket.get("assigned_to_name") or ""}
+    p = await level_1_pick(routing, commit=True)
+    return {"employee_id": p["employee_id"], "employee_name": p.get("name") or ""} if p else {}
+
+
 async def with_people(incoming: List[dict], old: Optional[List[dict]]) -> List[dict]:
     """The issue type lines as they are saved: what a line already carries (its flags, its persons) stays unless the editor sends it.
-    `handler_id` / `backup_id`: None = leave as it is · '' = nobody · an employee ID = that person (must be on the active staff list)."""
+    `handler_id` / `backup_id`: None = leave as it is · '' = nobody · an employee ID = that person (must be on the active staff list).
+    `backup_hours`: None = leave as it is · 0 = the line's SLA hours · a number = the backup gets it after that many hours."""
     was = {t.get("code"): t for t in old or []}
     out = []
     for t in incoming:
         ids = {k: t.pop(f"{k}_id", None) for k in ("handler", "backup")}
+        hours = t.pop("backup_hours", None)
         line = {**{k: v for k, v in (was.get(t["code"]) or {}).items() if k not in CORE}, **t}
+        if hours is not None:
+            if not 0 <= float(hours) <= 720:
+                raise HTTPException(status_code=400, detail=f"{t['code']}: 'backup after' must be between 0 and 720 hours (empty = the line's SLA hours)")
+            line.pop("backup_hours", None)
+            if float(hours) > 0:
+                line["backup_hours"] = round(float(hours), 2)
         for k, eid in ids.items():
             if eid is None:
                 continue
@@ -59,24 +150,38 @@ async def own_person(category: str, code: str) -> str:
     return u["employee_id"] if u else ""
 
 
-async def first_person(line: Optional[dict], routing: Optional[dict], emergency: bool = False) -> dict:
-    """Who a ticket of this issue type goes to now → {employee_id, name, route}; `route` is kept on the ticket (`type_route`)
-    when the line has its own person or a backup, else None."""
+async def first_person(line: Optional[dict], routing: Optional[dict], emergency: bool = False, commit: bool = False) -> dict:
+    """Who a ticket of this issue type goes to now → {employee_id, name, route[, note]}; `route` is kept on the ticket (`type_route`)
+    when the line has its own person or a backup (or someone is being covered), else None. `note` — why it went there (shared / cover).
+    `commit` — the ticket is really being assigned (not only planned)."""
     from routes.ticket_escalation import EMERGENCY_HOURS
-    line, l1 = line or {}, (routing or {}).get("level_1") or {}
+    line = line or {}
     own = await _active((line.get("handler") or {}).get("employee_id"))
-    eid = own["employee_id"] if own else str(l1.get("employee_id") or "")
-    name = (own.get("name") or eid) if own else (l1.get("employee_name") or "")
+    bk = await _active((line.get("backup") or {}).get("employee_id"))
+    cover = None
+    if own:
+        until = await away_until(own["employee_id"])
+        if until:   # away cover — straight to the line's backup; no backup (or the backup is away too) → Level 1
+            cover = {"employee_id": own["employee_id"], "name": own.get("name") or own["employee_id"], "until": until}
+            own = bk if bk and bk["employee_id"] != own["employee_id"] and not await away_until(bk["employee_id"]) else None
+            bk = None
+    if own:
+        eid, name, note = own["employee_id"], own.get("name") or own["employee_id"], None
+    else:
+        l1 = await level_1_pick(routing, commit)
+        eid, name, note = l1.get("employee_id"), l1.get("name") or "", l1.get("note")
     if not eid:
         return {"employee_id": None, "name": None, "route": None}
-    bk = await _active((line.get("backup") or {}).get("employee_id"))
+    if cover:
+        note = " · ".join(x for x in [f"{cover['name']} is on leave until {dmy(cover['until'])} — this ticket came to {name} instead", note] if x)
     bk = bk if bk and bk["employee_id"] != eid else None
-    if not own and not bk:
-        return {"employee_id": eid, "name": name, "route": None}
-    hours = float(line.get("sla_hours") or 24)
-    return {"employee_id": eid, "name": name,
-            "route": {"type_code": line.get("code"), "handler_id": eid, "handler_name": name, "own": bool(own), "backup_id": bk["employee_id"] if bk else None,
-                      "backup_name": (bk.get("name") or bk["employee_id"]) if bk else None, "after_hours": min(hours, EMERGENCY_HOURS) if emergency else hours, "backup_at": None}}
+    out = {"employee_id": eid, "name": name, "route": None, **({"note": note} if note else {})}
+    if own or bk or cover:
+        hours = float(line.get("backup_hours") or line.get("sla_hours") or 24)
+        out["route"] = {"type_code": line.get("code"), "handler_id": eid, "handler_name": name, "own": bool(own), "backup_id": bk["employee_id"] if bk else None,
+                        "backup_name": (bk.get("name") or bk["employee_id"]) if bk else None, "after_hours": min(hours, EMERGENCY_HOURS) if emergency else hours, "backup_at": None,
+                        **({"cover_for": cover} if cover else {})}
+    return out
 
 
 def _ahead(t: dict) -> bool:
@@ -91,8 +196,8 @@ async def backup_due(t: dict) -> Optional[datetime]:
     from routes.ticket_escalation import clock_start
     from routes.ticket_handler_mail import acts
     start = clock_start(t)
-    if not _ahead(t) or not start or await acts(t) or not await _active(t["type_route"]["backup_id"]):
-        return None
+    if not _ahead(t) or not start or await acts(t) or not await _active(t["type_route"]["backup_id"]) or await away_until(t["type_route"]["backup_id"]):
+        return None   # also: a backup who is on leave today is not handed the ticket (Level 2 / 3 follow by their days)
     return start + timedelta(hours=float(t["type_route"].get("after_hours") or 24))
 
 

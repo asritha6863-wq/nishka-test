@@ -33,12 +33,13 @@ async function renderTicketCategoriesMgmt(c) {
       // Show types in a compact table
       if(typeCount > 0) {
         html += '<details style="margin-top:8px"><summary style="cursor:pointer;color:#C04365;font-size:13px">View Issue Types ('+typeCount+')</summary>';
-        html += '<table style="width:100%;margin-top:8px;font-size:12px;border-collapse:collapse"><tr style="background:#f9f9f9"><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Code</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Name</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Priority</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">SLA (hrs)</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Goes to</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Backup</th></tr>';
+        html += '<table style="width:100%;margin-top:8px;font-size:12px;border-collapse:collapse"><tr style="background:#f9f9f9"><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Code</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Name</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Priority</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">SLA (hrs)</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Goes to</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Backup</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Backup after</th></tr>';
         for(const t of cat.types) {
           const pColor = {critical:'#EF4444',high:'#F97316',medium:'#EAB308',low:'#3B82F6'}[t.priority]||'#666';
           html += '<tr><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.code+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.name+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0"><span style="color:'+pColor+';font-weight:600">'+t.priority+'</span></td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.sla_hours+'</td>'
             + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-handler-'+_attr(t.code)+'">'+(t.handler ? '<b>'+_attr(t.handler.name)+'</b>' : '<span style="color:#9CA3AF">Level 1</span>')+'</td>'
-            + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-backup-'+_attr(t.code)+'">'+(t.backup ? _attr(t.backup.name) : '<span style="color:#9CA3AF">—</span>')+'</td></tr>';
+            + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-backup-'+_attr(t.code)+'">'+(t.backup ? _attr(t.backup.name) : '<span style="color:#9CA3AF">—</span>')+'</td>'
+            + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-hours-'+_attr(t.code)+'">'+(t.backup ? (t.backup_hours || t.sla_hours)+' h'+(t.backup_hours ? '' : ' <span style="color:#9CA3AF">(SLA)</span>') : '<span style="color:#9CA3AF">—</span>')+'</td></tr>';
         }
         html += '</table></details>';
       }
@@ -77,7 +78,7 @@ function showAddCategoryForm() {
     '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="new-cat-desc" placeholder="Brief description" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
     '<div class="form-group"><label>Routes To (department)</label><input type="text" id="new-cat-routes" value="general" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
     '</div>'+
-    '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead() +
+    '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead('new-cat-types') +
     '<div id="new-cat-types"></div>'+
     '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'new-cat-types\')">+ Add Issue Type</button>'+
     '<div style="text-align:right;margin-top:16px">'+
@@ -87,7 +88,7 @@ function showAddCategoryForm() {
 }
 
 // pt.638 — a person per issue type: 'Goes to' gets new tickets of the line instead of the category's Level 1, 'Backup' gets the ticket when the first person has not started it in time
-const _TT_ROW = 'display:grid;grid-template-columns:84px minmax(150px,1fr) 100px 58px minmax(190px,1fr) minmax(190px,1fr) 36px;gap:8px;margin-bottom:6px;align-items:center';
+const _TT_ROW = 'display:grid;grid-template-columns:20px 78px minmax(140px,1fr) 96px 54px minmax(170px,1fr) minmax(170px,1fr) 74px 34px;gap:8px;margin-bottom:6px;align-items:center';
 let _ttUsers = null;
 async function _ttPeople() {
   if (_ttUsers) return _ttUsers;
@@ -98,13 +99,43 @@ async function _ttPeople() {
   dl.innerHTML = _ttUsers.map(u => '<option value="' + _attr(u.employee_id + ' - ' + (u.name || '')) + '"></option>').join('');
   return _ttUsers;
 }
-function _ttHead() {
+function _ttHead(box) {
   const th = (t) => '<span style="font-size:11px;font-weight:700;color:#6B7280">' + t + '</span>';
+  const pick = (cls, ph, tid) => '<input type="text" list="tt-people" class="' + cls + '" placeholder="' + ph + '" autocomplete="off" data-keep-case data-testid="' + tid + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:170px;flex:1">';
   return '<p style="font-size:12.5px;color:#334155;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:9px 12px;margin:0 0 10px;line-height:1.5" data-testid="tt-rule">'
     + '<b>Goes to</b> — the person who gets new tickets of that line (empty = the department\'s Level 1 in Ticket Routing). '
-    + '<b>Backup</b> — gets the ticket when the first person has done nothing on it within the line\'s SLA hours; Level 2 and Level 3 follow after the backup. '
-    + 'Tickets that are already open stay with whoever has them. Payment-mode corrections keep their fixed owner (no backup).</p>'
-    + '<div style="' + _TT_ROW + ';margin-bottom:4px" data-testid="tt-head">' + th('Code') + th('Issue') + th('Priority') + th('SLA (h)') + th('Goes to') + th('Backup') + '<span></span></div>';
+    + '<b>Backup</b> — gets the ticket when the first person has done nothing on it within <b>Backup after</b> hours (empty = the line\'s SLA hours); Level 2 and Level 3 follow after the backup. '
+    + 'While a person is on approved leave, their new tickets go straight to the backup (no backup, or the backup is away too → Level 1). '
+    + 'Tickets that are already open stay with whoever has them and keep the hours they were raised with. Payment-mode corrections keep their fixed owner (no backup).</p>'
+    // pt.639 — the same person / backup / hours on several lines in one go
+    + '<div id="' + box + '-bulk" data-testid="tt-bulk" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:9px 12px;margin:0 0 10px">'
+    + '<span style="font-size:12.5px;font-weight:700;color:#334155;flex-basis:100%">Several lines at once — tick the lines below, fill what should change, then Apply (an empty box changes nothing):</span>'
+    + pick('bulk-handler', 'Goes to…', 'tt-bulk-handler') + pick('bulk-backup', 'Backup…', 'tt-bulk-backup')
+    + '<input type="number" class="bulk-hours" min="0.5" step="0.5" placeholder="Backup after (h)" data-testid="tt-bulk-hours" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;width:130px">'
+    + '<button type="button" class="btn btn-primary" data-testid="tt-bulk-apply" onclick="_ttBulk(\'' + box + '\', false)" style="padding:6px 14px;font-size:12px">Apply to ticked lines</button>'
+    + '<button type="button" class="btn" data-testid="tt-bulk-clear" onclick="_ttBulk(\'' + box + '\', true)" style="padding:6px 14px;font-size:12px;background:#E5E7EB;color:#111">Empty the ticked lines</button>'
+    + '<span id="' + box + '-bulk-msg" data-testid="tt-bulk-msg" style="font-size:12px;color:#065F46;flex-basis:100%"></span></div>'
+    + '<div style="' + _TT_ROW + ';margin-bottom:4px" data-testid="tt-head"><input type="checkbox" title="Tick all lines" data-testid="tt-tick-all" onchange="document.querySelectorAll(\'#' + box + ' .type-tick\').forEach(x => x.checked = this.checked)">'
+    + th('Code') + th('Issue') + th('Priority') + th('SLA (h)') + th('Goes to') + th('Backup') + th('Backup after (h)') + '<span></span></div>';
+}
+// pt.639 — fills (or empties) 'Goes to' / 'Backup' / 'Backup after' on every ticked line; nothing is saved until Save
+function _ttBulk(box, empty) {
+  const bar = document.getElementById(box + '-bulk'), msg = document.getElementById(box + '-bulk-msg');
+  const rows = [...document.getElementById(box).children].filter(r => r.querySelector('.type-tick')?.checked);
+  const val = (cls) => (bar.querySelector(cls).value || '').trim();
+  msg.style.color = '#B91C1C';
+  if (!rows.length) { msg.textContent = 'Tick at least one line first.'; return; }
+  const h = val('.bulk-handler'), b = val('.bulk-backup'), hrs = val('.bulk-hours');
+  if (!empty && !h && !b && !hrs) { msg.textContent = 'Fill "Goes to", "Backup" or "Backup after" first.'; return; }
+  try { if (!empty) { _ttId(bar.querySelector('.bulk-handler'), '"Goes to" person', 'Several lines'); _ttId(bar.querySelector('.bulk-backup'), 'backup', 'Several lines'); } }
+  catch (e) { msg.textContent = e.message; return; }
+  rows.forEach(r => {
+    if (empty || h) r.querySelector('.type-handler').value = empty ? '' : h;
+    if (empty || b) r.querySelector('.type-backup').value = empty ? '' : b;
+    if (empty || hrs) r.querySelector('.type-bhours').value = empty ? '' : hrs;
+  });
+  msg.style.color = '#065F46';
+  msg.textContent = (empty ? 'Emptied ' : 'Filled ') + rows.length + ' line' + (rows.length === 1 ? '' : 's') + ' — press Save to keep it.';
 }
 function _ttPick(cls, person, code) {
   const v = person && person.employee_id ? person.employee_id + ' - ' + (person.name || '') : '';
@@ -116,11 +147,13 @@ function _ttRow(t) {
   const row = document.createElement('div');
   row.style.cssText = _TT_ROW;
   row.setAttribute('data-testid', 'tt-row-' + (t.code || 'new'));
-  row.innerHTML = '<input type="text" class="type-code" placeholder="Code" value="' + _attr(t.code) + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
+  row.innerHTML = '<input type="checkbox" class="type-tick" data-testid="tt-tick-' + _attr(t.code || 'new') + '">'+
+    '<input type="text" class="type-code" placeholder="Code" value="' + _attr(t.code) + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
     '<input type="text" class="type-name" placeholder="Issue name" value="' + _attr(t.name) + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
     '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical"' + sel('critical') + '>Critical</option><option value="high"' + sel('high') + '>High</option><option value="medium"' + sel('medium') + '>Medium</option><option value="low"' + sel('low') + '>Low</option></select>'+
     '<input type="number" class="type-sla" value="' + (t.sla_hours || 24) + '" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
     _ttPick('type-handler', t.handler, t.code) + _ttPick('type-backup', t.backup, t.code) +
+    '<input type="number" class="type-bhours" value="' + (t.backup_hours || '') + '" min="0.5" step="0.5" placeholder="SLA" title="Hours until the backup gets the ticket — empty = the SLA hours of this line" data-testid="tt-hours-' + _attr(t.code || 'new') + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
     '<button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 8px">X</button>';
   return row;
 }
@@ -148,7 +181,9 @@ function collectTypes(containerId) {
     if(!code || !name) continue;
     const handler_id = _ttId(row.querySelector('.type-handler'), '"Goes to" person', code), backup_id = _ttId(row.querySelector('.type-backup'), 'backup', code);
     if (backup_id && backup_id === handler_id) throw new Error(code + ': the backup must be a different person from "Goes to"');
-    types.push({code, name, priority, sla_hours: sla, handler_id, backup_id});
+    const bh = (row.querySelector('.type-bhours')?.value || '').trim();
+    if (bh && !(parseFloat(bh) > 0)) throw new Error(code + ': "Backup after" must be a number of hours (empty = the SLA hours)');
+    types.push({code, name, priority, sla_hours: sla, handler_id, backup_id, backup_hours: bh ? parseFloat(bh) : 0});
   }
   return types;
 }
@@ -191,7 +226,7 @@ async function editCategory(catId) {
       '<div class="form-group"><label>Routes To</label><input type="text" id="edit-cat-routes" value="'+_attr(cat.routes_to)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
       '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="edit-cat-desc" value="'+_attr(cat.description)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
       '</div>'+
-      '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead() +
+      '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead('edit-cat-types') +
       '<div id="edit-cat-types"></div>'+
       '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'edit-cat-types\')">+ Add Issue Type</button>'+
       '<div style="text-align:right;margin-top:16px">'+
@@ -455,12 +490,14 @@ async function _engDigest(dry) {
 
 async function renderTicketRouting(c) {
   try {
-    const [routingRes, usersRes, catsRes] = await Promise.all([
-      fetch(API+'/ticket-routing-settings'), fetch(API+'/users?light=true'), fetch(API+'/ticket-categories')
+    const [routingRes, usersRes, catsRes, loadRes] = await Promise.all([
+      fetch(API+'/ticket-routing-settings'), fetch(API+'/users?light=true'), fetch(API+'/ticket-categories'), fetch(API+'/ticket-workload')
     ]);
     const routing = await routingRes.json();
     const users = await usersRes.json();
     const categories = await catsRes.json();
+    const loadData = loadRes.ok ? await loadRes.json() : {departments: []};   // pt.639 — open tickets per person and issue type
+    const loads = {}; (loadData.departments || []).forEach(d => { loads[d.category] = d; });
     
     const catKeys = Object.keys(categories);
     
@@ -504,9 +541,20 @@ async function renderTicketRouting(c) {
         return s;
       }
       
-      // Level 1
+      // Level 1 — pt.639: up to 4 more people who share the new tickets (the box of buildSearchSelect is closed and reopened around each)
+      const more = (config.level_1_more || []).map(p => p.employee_id);
       let l1Html = buildSearchSelect('route-'+catKey+'-l1', 'l1', 'Level 1 - First Assignee', '#1D4ED8', config.level_1?.employee_id);
-      l1Html += '</div>';
+      l1Html += '<div data-testid="route-'+catKey+'-l1-more" style="margin-top:10px;padding-top:10px;border-top:1px dashed #CBD5E1">';
+      l1Html += '<div style="font-size:11.5px;color:#475569;line-height:1.45;margin-bottom:6px"><b>More Level 1 people</b> (optional) — with two or more, new tickets are shared between them. Anyone on approved leave is skipped.</div>';
+      ['b','c','d','e'].forEach((k, i) => {
+        const box = buildSearchSelect('route-'+catKey+'-l1'+k, 'l1', 'Level 1 — person '+(i+2), '#1D4ED8', more[i]);
+        l1Html += '<div style="margin-bottom:6px">' + box.replace('<div style="background:#F8FAFC;padding:12px;border-radius:8px">', '').replace('font-size:12px;font-weight:600;color:#1D4ED8;display:block;margin-bottom:6px', 'font-size:11px;font-weight:600;color:#64748B;display:block;margin-bottom:3px') + '</div>';
+      });
+      l1Html += '<label style="font-size:11px;color:#475569;font-weight:600;display:block;margin-top:8px">Who gets the next ticket</label>';
+      l1Html += '<select id="route-'+catKey+'-share" data-testid="route-'+catKey+'-share" style="width:100%;padding:7px;border:1px solid #ddd;border-radius:6px;font-size:12.5px;margin-top:3px">'
+        + '<option value="fewest"'+((config.share_by||'fewest')==='fewest'?' selected':'')+'>Whoever has the fewest open tickets</option>'
+        + '<option value="turns"'+(config.share_by==='turns'?' selected':'')+'>Strict turns, one after another</option></select>';
+      l1Html += '</div></div>';
       html += l1Html;
       
       // Level 2
@@ -530,6 +578,7 @@ async function renderTicketRouting(c) {
       html += '<div style="margin-top:10px;font-size:12.5px;color:#334155;line-height:1.6" data-testid="route-'+catKey+'-own">' + (own.length
         ? '<b>Issue types with their own person</b> (Ticket Categories → Edit): ' + own.map(t => _ebEsc(t.name) + ' → ' + (t.handler ? '<b>' + _ebEsc(t.handler.name) + '</b>' : 'Level 1') + (t.backup ? ', backup ' + _ebEsc(t.backup.name) : '')).join(' · ')
         : '<span style="color:#6B7280">Every issue type of this category goes to Level 1. To send one issue type to another person, open Ticket Categories → Edit → “Goes to” / “Backup”.</span>') + '</div>';
+      html += _routeLoad(catKey, loads[catKey]);
       // pt.324 — Emergency day counts (manager/director-flagged tickets) + how the engine behaves
       const em = config.emergency || {};
       html += '<div style="margin-top:12px;padding:12px;background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end" data-testid="route-'+catKey+'-emergency">';
@@ -560,12 +609,14 @@ async function renderTicketRouting(c) {
         level_1: l1 ? {employee_id:l1, escalate_after_days:0} : null,
         level_2: l2 ? {employee_id:l2, escalate_after_days:l2d} : null,
         level_3: l3 ? {employee_id:l3, escalate_after_days:l3d} : null,
-        emergency: {level_2_days:e2d, level_3_days:e3d}
+        emergency: {level_2_days:e2d, level_3_days:e3d},
+        level_1_more: ['b','c','d','e'].map(k => document.getElementById('route-'+catKey+'-l1'+k).value).filter(Boolean),
+        share_by: document.getElementById('route-'+catKey+'-share').value
       };
       
       try {
         const res = await fetch(API+'/ticket-routing-settings/'+catKey, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-        if(res.ok) { alert('Routing saved for '+catKey); }
+        if(res.ok) { alert('Routing saved for '+catKey); const y = window.scrollY; await renderTicketRouting(c); window.scrollTo(0, y); }
         else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
       } catch(e) { alert('Error: '+e.message); }
     };
@@ -573,6 +624,47 @@ async function renderTicketRouting(c) {
 }
 
 
+
+// pt.639 — Ticket Routing: who holds how many open tickets of the department (per issue type) + 'Spread the load' between the Level 1 people
+function _routeLoad(catKey, d) {
+  if (!d) return '';
+  const tid = String(catKey).replace(/[^a-z0-9_]+/gi, '-');
+  let s = '<div style="margin-top:12px;border:1px solid #E2E8F0;border-radius:8px;padding:12px" data-testid="route-'+tid+'-load">';
+  s += '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:8px"><strong style="font-size:13px;color:#0F172A">Open tickets now — '+d.open+(d.unassigned ? ' <span style="color:#B91C1C;font-weight:600">('+d.unassigned+' with nobody)</span>' : '')+'</strong>';
+  if (d.can_spread) s += '<button class="btn" data-testid="route-'+tid+'-spread" onclick="spreadLoad('+_catArg(catKey)+', this)" style="padding:6px 14px;font-size:12px;background:#0F766E;color:#fff">Spread the load</button>';
+  s += '</div>';
+  const people = (d.people || []).filter(p => p.open || p.role === 'Level 1');
+  if (!people.length) s += '<div style="font-size:12.5px;color:#6B7280">No Level 1 person is set and no ticket is open.</div>';
+  else {
+    s += '<table style="width:100%;font-size:12.5px;border-collapse:collapse"><tr style="background:#F8FAFC;text-align:left"><th style="padding:6px">Person</th><th style="padding:6px">Open</th><th style="padding:6px">Not started</th><th style="padding:6px">By issue type</th></tr>';
+    people.forEach(p => {
+      s += '<tr style="border-top:1px solid #F1F5F9" data-testid="route-'+tid+'-load-'+_attr(p.employee_id)+'"><td style="padding:6px"><b>'+_ebEsc(p.name)+'</b> <span style="color:#64748B">· '+_ebEsc(p.role)+'</span>'
+        + (p.away_until ? ' <span style="background:#FEF3C7;color:#92400E;font-size:11px;font-weight:700;padding:1px 7px;border-radius:6px">on leave until '+_ebEsc(p.away_until)+'</span>' : '')+'</td>'
+        + '<td style="padding:6px;font-weight:700">'+p.open+'</td><td style="padding:6px">'+p.not_started+'</td>'
+        + '<td style="padding:6px;color:#334155">'+((p.types || []).map(t => _ebEsc(t.name)+' × '+t.n).join(' · ') || '<span style="color:#9CA3AF">—</span>')+'</td></tr>';
+    });
+    s += '</table>';
+  }
+  return s + '<div id="route-'+tid+'-spread-out" data-testid="route-'+tid+'-spread-out" style="font-size:12.5px;margin-top:8px;line-height:1.6"></div></div>';
+}
+async function spreadLoad(catKey, btn) {
+  const tid = String(catKey).replace(/[^a-z0-9_]+/gi, '-'), out = document.getElementById('route-'+tid+'-spread-out');
+  const url = API + '/ticket-workload/' + String(catKey).split('/').map(encodeURIComponent).join('/') + '/spread';
+  const line = (rows) => rows.map(r => _ebEsc(r.name)+' '+r.open).join(' · ');
+  btn.disabled = true; out.style.color = '#334155'; out.textContent = 'Checking…';
+  try {
+    let res = await fetch(url + '?dry_run=1', {method:'POST'}), d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Failed');
+    if (!d.moves.length) { out.innerHTML = '<b>'+_ebEsc(d.note)+'</b> — '+line(d.before); return; }
+    const list = d.moves.map(m => m.ticket_id+': '+m.from.name+' → '+m.to.name).join('\n');
+    if (!confirm('Move '+d.moves.length+' ticket(s) that nobody has started yet?\n\n'+list+'\n\nBefore: '+d.before.map(r => r.name+' '+r.open).join(', ')+'\nAfter: '+d.after.map(r => r.name+' '+r.open).join(', '))) { out.textContent = 'Nothing was moved.'; return; }
+    res = await fetch(url, {method:'POST'}); d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Failed');
+    out.style.color = '#065F46';
+    out.innerHTML = '<b>'+_ebEsc(d.note)+'</b> — now: '+line(d.after)+'<br>'+d.moves.map(m => _ebEsc(m.ticket_id)+': '+_ebEsc(m.from.name)+' → <b>'+_ebEsc(m.to.name)+'</b>').join(' · ');
+  } catch (e) { out.style.color = '#B91C1C'; out.textContent = 'Error: ' + e.message; }
+  finally { btn.disabled = false; }
+}
 
 // ========== TICKETING DASHBOARD ==========
 // ===== pt.325 — Escalation Board: emergency + escalated helpdesk tickets, who was informed and when, reply nudges =====

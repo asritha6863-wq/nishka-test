@@ -35,8 +35,7 @@ async def _departments(qa: bool = False) -> list:
     out = []
     async for r in db.ticket_routing_settings.find({}, {"_id": 0}):
         people, seen = [], set()
-        for lvl in ("level_1", "level_2"):
-            p = r.get(lvl) or {}
+        for lvl, p in [("level_1", r.get("level_1") or {}), *[("level_1", x) for x in r.get("level_1_more") or []], ("level_2", r.get("level_2") or {})]:
             if p.get("employee_id") and p["employee_id"] not in seen:
                 seen.add(p["employee_id"])
                 people.append({"employee_id": p["employee_id"], "name": p.get("employee_name") or p["employee_id"], "level": int(lvl[-1])})

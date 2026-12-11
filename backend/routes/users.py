@@ -4186,11 +4186,12 @@ async def employees_access_summary(request: Request):
         if "view_all" in perms:
             add(o["employee_id"], "stock", "Stock · all stores")
     cat = await db.proc_categories.find_one({"category_id": "it"}, {"_id": 0, "owner_ids": 1}) or {}
-    routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0, "level_1": 1, "level_2": 1}) or {}
+    routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0, "level_1": 1, "level_1_more": 1, "level_2": 1}) or {}
     for eid in cat.get("owner_ids") or []:
         add(eid, "it", "IT head")
     add((routing.get("level_2") or {}).get("employee_id"), "it", "IT head")
-    add((routing.get("level_1") or {}).get("employee_id"), "it", "IT helpdesk · Level 1")
+    for p in [routing.get("level_1") or {}, *(routing.get("level_1_more") or [])]:
+        add(p.get("employee_id"), "it", "IT helpdesk · Level 1")
     async for u in db.users.find({"crm_view_all": True}, {"_id": 0, "employee_id": 1}):
         add(u["employee_id"], "crm", "CRM · all branches")
     return {"roles": roles, "groups": ["travel", "procurement", "store", "hod", "stock", "it", "crm"]}
