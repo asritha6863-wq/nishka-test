@@ -848,6 +848,15 @@ async def send_notification(phone: str, message: str, *, template_name: Optional
 
 async def send_text(phone: str, text: str, *, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Session text (POST /v1/whatsapp/text) — Nexus answers 409 when the person has not written to us in 24 h."""
+    return await _session(phone, {"type": "text", "text": {"body": str(text or "")[:4000]}}, config)
+
+
+async def send_audio(phone: str, link: str, *, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """pt.640 — a voice note inside the open 24-hour chat (same call, type audio): `link` = the public https address of an Ogg / Opus recording."""
+    return await _session(phone, {"type": "audio", "audio": {"link": link}}, config)
+
+
+async def _session(phone: str, part: Dict[str, Any], config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     from helpers.view_as import viewing   # pt.617 — nothing is sent while someone only views as another person
     if viewing():
         return {"success": False, "suppressed": True, "reason": "view_as"}
@@ -856,8 +865,7 @@ async def send_text(phone: str, text: str, *, config: Optional[Dict[str, Any]] =
         return {"success": False, "error": "e& Nexus WhatsApp not configured", "provider": "nexus"}
     if _safety_mode():
         return {"success": False, "suppressed": True, "reason": "safety_mode_preview", "phone": phone, "provider": "nexus"}
-    body = {"from": _digits(cfg.get("from_number")), "to": _digits(phone), "type": "text", "text": {"body": str(text or "")[:4000]},
-            "country": (cfg.get("country") or "AE").upper()}
+    body = {"from": _digits(cfg.get("from_number")), "to": _digits(phone), **part, "country": (cfg.get("country") or "AE").upper()}
     try:
         status, data = await _api("POST", "/v1/whatsapp/text", cfg=cfg, json_body=body)
     except Exception as e:  # noqa: BLE001
@@ -1155,7 +1163,7 @@ async def nexus_profiles(request: Request):
 
 class NexusTest(BaseModel):
     phone: str
-    kind: str = "template"  # template | text | sms | document
+    kind: str = "template"  # template | text | sms | document | voice
     message: Optional[str] = None
     template_name: Optional[str] = None
     values: Optional[List[str]] = None
@@ -1171,6 +1179,13 @@ async def nexus_test(body: NexusTest, request: Request):
     msg = body.message or f"Nishka One test from e& Nexus · {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M')} UTC"  # date-fmt-ok
     if body.kind == "text":
         res = await send_text(body.phone, msg, config=cfg)
+    elif body.kind == "voice":   # pt.640 — the chatbot's voice reply: one spoken sentence as a voice note (needs an open 24-hour chat, like a session text)
+        from routes.ai_voice import spoken_answer
+        sp = await spoken_answer(body.message or "This is a test voice note from Nishka One. If you can hear it, voice replies work on this number.")
+        if not sp:
+            raise HTTPException(status_code=502, detail="The voice could not be made — please try again")
+        msg = f"🔊 voice note · {sp['ogg']}"
+        res = await send_audio(body.phone, sp["ogg"], config=cfg)
     elif body.kind == "sms":
         res = await send_sms(body.phone, msg, category="txn", config=cfg)
     elif body.kind == "document":

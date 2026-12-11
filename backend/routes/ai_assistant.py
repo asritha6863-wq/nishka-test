@@ -9,6 +9,7 @@ Access: SuperAdmin always; the setting `settings{setting_type:"ai_assistant"}.ac
 import asyncio
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -33,6 +34,42 @@ MANAGEMENT_ROLES = {"superadmin", "coo", "chairman", "md", "director", "cluster_
 ACCESS_LEVELS = ("admins", "management", "everyone")
 WA_ACCESS = ("management", "everyone")          # pt.530 — who may message the assistant on WhatsApp
 INACTIVE_MODES = ("full", "sales_only", "note")  # pt.530 — a switched-off profile messaging on WhatsApp
+REPLY_LANGS = ("english", "same", "both")              # pt.640 — the language of a WhatsApp answer (English and Malayalam questions are understood either way)
+VOICE_REPLIES = ("off", "voice_note", "listen_link")   # pt.640 — the WhatsApp answer also spoken: a voice note, or a link that plays it
+_ML = "Malayalam (Malayalam script, or Malayalam typed in English letters)"
+_KEEP = "Keep names, store names, ticket / request numbers, AED amounts and every figure exactly as in DATA."
+LANG_RULES = {
+    "english": f"- LANGUAGE: the question may be in English or in {_ML}. Understand it either way and ALWAYS write the whole answer in English only — never in Malayalam.",
+    "same": f"- LANGUAGE: answer in the language of the question — a question in {_ML} gets the whole answer in Malayalam, written in Malayalam script; an English question gets English. {_KEEP}",
+    "both": f"- LANGUAGE: the question may be in English or in {_ML}. ALWAYS answer in two parts, whatever the language of the question: the full answer in English first, then a line with only ———, then the same answer in Malayalam (Malayalam script). {_KEEP}",
+}
+LANG_ASK = {   # the last line of the request — the rule again, where it weighs most
+    "english": "Write the answer in ENGLISH only (no Malayalam), even when the question is in Malayalam.",
+    "same": "Write the answer in the language of the new question: Malayalam (also when typed in English letters) → Malayalam script; English → English.",
+    "both": "Write the answer twice: in English, then a line with only ———, then the same in Malayalam script — both parts, also for an English question.",
+}
+_HAS_ML = re.compile(r"[\u0D00-\u0D7F]")
+_REWRITE = {
+    "english": "Rewrite the message in English only. Keep every figure, name, store name, ticket / request number, AED amount and the order of the lines exactly as they are. Output only the rewritten message.",
+    "both": "Translate the message into Malayalam (Malayalam script). Keep every figure, name, store name, ticket / request number and AED amount exactly as it is, and keep the line breaks. Output only the translation.",
+}
+
+
+async def _in_language(answer: str, lang: str, session_id: str) -> str:
+    """pt.640 — the safety net behind the language rule: an 'Always English' answer that still carries Malayalam is rewritten in English;
+    an 'English + Malayalam' answer that came in English only gets its Malayalam half. One extra call, only when the rule was not followed."""
+    wrong = (lang == "english" and _HAS_ML.search(answer)) or (lang == "both" and not _HAS_ML.search(answer))
+    if not wrong or not answer:
+        return answer
+    try:
+        from emergentintegrations.llm.chat import UserMessage
+        fixed = (await text_chat(f"{session_id}-lang-{uuid.uuid4().hex[:8]}", _REWRITE[lang]).send_message(UserMessage(text=answer)) or "").strip()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ai-assistant] language rewrite failed: %s", e)
+        return answer
+    if lang == "english":
+        return fixed if fixed and not _HAS_ML.search(fixed) else answer
+    return f"{answer}\n\n———\n\n{fixed}" if _HAS_ML.search(fixed) else answer
 DEFAULT_FEATURED = "Spark of Diwali"
 SALES_INTENTS = {"sales_turnover", "daily_sales", "today_sales_report", "general", "unknown"}
 STAFF_WA_INTENTS = {"helpdesk_tickets", "procurement_status", "sop_policy", "general", "unknown"}
@@ -46,7 +83,9 @@ async def access_setting() -> Dict[str, Any]:
             "briefing_enabled": s.get("briefing_enabled", True), "updated_at": s.get("updated_at"), "updated_by": s.get("updated_by"),
             "whatsapp_access": s.get("whatsapp_access") if s.get("whatsapp_access") in WA_ACCESS else "management",
             "inactive_mode": s.get("inactive_mode") if s.get("inactive_mode") in INACTIVE_MODES else "full",
-            "featured_collection": s.get("featured_collection", DEFAULT_FEATURED) or ""}
+            "featured_collection": s.get("featured_collection", DEFAULT_FEATURED) or "",
+            "reply_language": s.get("reply_language") if s.get("reply_language") in REPLY_LANGS else "english",
+            "voice_reply": s.get("voice_reply") if s.get("voice_reply") in VOICE_REPLIES else "off"}
 
 
 def _is_management(u: Dict[str, Any]) -> bool:
@@ -71,6 +110,7 @@ async def can_use(u: Dict[str, Any]) -> Dict[str, Any]:
     ok = full or st["access"] == "everyone" or (st["access"] == "management" and _is_management(u))
     return {"allowed": ok, "access": st["access"], "can_manage": full, "model": TEXT_MODEL_LABEL,
             "whatsapp_access": st["whatsapp_access"], "inactive_mode": st["inactive_mode"], "featured_collection": st["featured_collection"],
+            "reply_language": st["reply_language"], "voice_reply": st["voice_reply"],
             "reason": None if ok else {"admins": "Only SuperAdmins can use the assistant while it is being tested",
                                        "management": "The assistant is open to management and head office only"}.get(st["access"], "Not allowed")}
 
@@ -121,6 +161,8 @@ class AccessUpdate(BaseModel):
     whatsapp_access: Optional[str] = None
     inactive_mode: Optional[str] = None
     featured_collection: Optional[str] = None
+    reply_language: Optional[str] = None
+    voice_reply: Optional[str] = None
 
 
 @router.put("/assistant/access")
@@ -145,6 +187,14 @@ async def assistant_set_access(body: AccessUpdate, request: Request):
         if body.inactive_mode not in INACTIVE_MODES:
             raise HTTPException(status_code=400, detail=f"inactive_mode must be one of {INACTIVE_MODES}")
         patch["inactive_mode"] = body.inactive_mode
+    if body.reply_language is not None:
+        if body.reply_language not in REPLY_LANGS:
+            raise HTTPException(status_code=400, detail=f"reply_language must be one of {REPLY_LANGS}")
+        patch["reply_language"] = body.reply_language
+    if body.voice_reply is not None:
+        if body.voice_reply not in VOICE_REPLIES:
+            raise HTTPException(status_code=400, detail=f"voice_reply must be one of {VOICE_REPLIES}")
+        patch["voice_reply"] = body.voice_reply
     if body.featured_collection is not None:
         if not body.featured_collection.strip():
             raise HTTPException(status_code=400, detail="Type the collection name to show with 'today's sale' (e.g. Spark of Diwali)")
@@ -497,6 +547,8 @@ async def prepare_for_user(u: Dict[str, Any], session_id: str, question: str, al
     branches = await _active_branches()
     ctx = (f"Current date: {now.strftime('%d/%m/%Y')} (UAE). Current month={now.month}, year={now.year}. Active branches: {', '.join(branches)}. "
            f"The asker is employee {u['employee_id']} ({u.get('name') or ''}, {u.get('role') or ''}).")
+    if u.get("_channel") == "whatsapp":  # pt.640 — a WhatsApp question may be Malayalam: it is classified like the same question in English
+        ctx += f" The question may be in English or in {_ML}: work out what is asked and fill every field in English, exactly as for the same question asked in English."
     if allowed is not None:  # pt.491 — directors: the answer covers exactly their stores, never "other branches are missing"
         ctx += f" The asker's stores (all data is limited to these): {', '.join(sorted(allowed)) or 'none'}."
     user_msg_id = uuid.uuid4().hex
@@ -546,13 +598,16 @@ async def answer_for_user(u: Dict[str, Any], session_id: str, question: str, all
     """Non-streaming answer for a user resolved outside the HTTP session (WhatsApp replies)."""
     from emergentintegrations.llm.chat import UserMessage
     u, s, q, intent, spec, data, prompt = await prepare_for_user(u, session_id, question, allowed_intents, restricted_note)
-    chat = text_chat(f"{session_id}-answer-{uuid.uuid4().hex[:8]}", _answer_sys())
+    lang = (await access_setting())["reply_language"] if u.get("_channel") == "whatsapp" else ""   # pt.640 — the answer's language is a setting on WhatsApp
+    chat = text_chat(f"{session_id}-answer-{uuid.uuid4().hex[:8]}", _answer_sys() + ("\n" + LANG_RULES[lang] if lang else ""))
     try:
-        answer = (await chat.send_message(UserMessage(text=prompt)) or "").strip()
+        answer = (await chat.send_message(UserMessage(text=prompt + ("\n\n" + LANG_ASK[lang] if lang else ""))) or "").strip()
     except Exception as e:  # noqa: BLE001
         logger.error("[ai-assistant] answer failed: %s", e)
         return await _finish(session_id, u, s, q, intent, spec, "Sorry — the assistant is busy, please ask again in a moment.", error=str(e)[:200])
-    return {**(await _finish(session_id, u, s, q, intent, spec, answer)), "data": data}
+    if lang:
+        answer = await _in_language(answer, lang, session_id)
+    return {**(await _finish(session_id, u, s, q, intent, spec, answer)), "data": data, "reply_language": lang}
 
 
 @router.post("/assistant/sessions/{session_id}/ask")

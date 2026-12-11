@@ -10,6 +10,10 @@ is on file and who may use the assistant (access level). One WhatsApp conversati
 pt.639 — a WhatsApp VOICE message is a question too: the recording is fetched (a link in the callback, or the provider's media ID),
 turned into text (the same speech-to-text as the app's microphone) and answered like a typed question; the answer starts with
 what was heard. A recording that cannot be fetched or understood gets a short 'please type it' reply and is kept in the log.
+
+pt.640 — a question may be Malayalam (Malayalam script, typed in English letters, or spoken); the answer's language and whether it is
+also spoken are settings (Nishka AI Assistant → WhatsApp replies): `reply_language` english (standard) / same / both, `voice_reply`
+off (standard: text only) / voice_note (the text, then a WhatsApp voice note — refused by the provider → a 'Listen' link) / listen_link.
 """
 import logging
 import re
@@ -237,11 +241,30 @@ def _as_wav(raw: bytes) -> bytes:
     return out.getvalue()
 
 
+def _speech_seconds(wav: bytes) -> float:
+    """pt.640 — how long the recording (16 kHz mono WAV) is louder than a quiet room. A silent or hiss-only voice note is not given to the
+    speech reader at all: with nothing to hear it makes a question up."""
+    import io
+    import wave
+
+    import numpy as np
+    with wave.open(io.BytesIO(wav)) as w:
+        pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float64)
+    n = len(pcm) // 320   # 20 ms pieces
+    return float((np.sqrt((pcm[: n * 320].reshape(n, 320) ** 2).mean(axis=1)) > 250).sum()) * 0.02 if n else 0.0
+
+
+def _is_echo(text: str, prompt: str) -> bool:
+    """The reader sometimes hands back its own instructions instead of what was said — that is not a question."""
+    from difflib import SequenceMatcher
+    return SequenceMatcher(None, prompt, text, autojunk=False).find_longest_match(0, len(prompt), 0, len(text)).size >= 25
+
+
 async def hear(audio: Dict[str, Any], provider: str = "") -> Dict[str, Any]:
     """→ {text} when the voice message was understood, else {problem: 'not_opened' | 'not_heard', detail}."""
     import asyncio
 
-    from routes.ai_voice import MAX_BYTES, MIN_BYTES, transcribe_bytes
+    from routes.ai_voice import MAX_BYTES, MIN_BYTES, STT_PROMPT_ML, transcribe_bytes
     got = await fetch_voice(audio, provider)
     if not got:
         return {"problem": "not_opened", "detail": "no link / media id that could be fetched: " + ", ".join(k for k in ("url", "id") if audio.get(k))}
@@ -252,7 +275,14 @@ async def hear(audio: Dict[str, Any], provider: str = "") -> Dict[str, Any]:
         wav = await asyncio.to_thread(_as_wav, data)
         if len(wav) > MAX_BYTES:
             return {"problem": "not_heard", "detail": f"too long ({len(wav) // 32000 // 60} minutes)"}
-        text = await transcribe_bytes(wav, ".wav")
+        if await asyncio.to_thread(_speech_seconds, wav) < 0.3:
+            return {"problem": "not_heard", "detail": "nothing but silence"}
+        text = await transcribe_bytes(wav, ".wav", prompt=STT_PROMPT_ML)   # pt.640 — English or Malayalam
+        if re.search(r"[\u0B80-\u0CFF]", text):   # written in Tamil / Telugu / Kannada script: Malayalam that was taken for a neighbour — read again as Malayalam
+            again = await transcribe_bytes(wav, ".wav", "ml", STT_PROMPT_ML)
+            text = again if re.search(r"[\u0D00-\u0D7F]", again) else text
+        if _is_echo(text, STT_PROMPT_ML):
+            return {"problem": "not_heard", "detail": "no speech (the reader returned its own instructions)"}
     except Exception as e:  # noqa: BLE001
         logger.warning("[wa-inbound] voice message could not be turned into text: %s", e)
         return {"problem": "not_heard", "detail": str(e)[:200]}
@@ -278,22 +308,59 @@ async def find_employee_by_phone(phone: str) -> Optional[Dict[str, Any]]:
 
 
 _ACKS = {"ok", "okay", "k", "kk", "thanks", "thank you", "thankyou", "thx", "ty", "tq", "noted", "great", "good", "fine", "done", "got it", "sure",
-         "cool", "nice", "super", "perfect", "welcome", "yes", "no", "hmm", "hi", "hello", "hey", "good morning", "good evening", "gm"}
+         "cool", "nice", "super", "perfect", "welcome", "yes", "no", "hmm", "hi", "hello", "hey", "good morning", "good evening", "gm",
+         "ശരി", "ഓക്കേ", "ഓകെ", "നന്ദി", "താങ്ക്സ്", "ഹായ്", "ഹലോ", "sheri", "shari", "nanni", "seri"}   # pt.640 — the same in Malayalam
 
 
 def _is_ack(text: str) -> bool:
     """Acknowledgements ('ok', 'thanks', a thumbs-up) get no Claude reply."""
-    t = re.sub(r"[^\w\s]", "", (text or "").lower()).strip()
+    t = re.sub(r"[^\w\s\u0D00-\u0D7F]", "", (text or "").lower()).strip()   # Malayalam vowel signs are part of the word
     t = re.sub(r"\s+", " ", t)
     return len(re.sub(r"[^\w]", "", t)) < 3 or t in _ACKS
 
 
-def _for_whatsapp(text: str) -> str:
+def _for_whatsapp(text: str, limit: int = MAX_REPLY_CHARS) -> str:
     t = re.sub(r"^#{1,6}\s*", "", text or "", flags=re.M)
     t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", t)
     t = re.sub(r"(?m)^\s*[-•]\s+", "• ", t)
     t = re.sub(r"\n{3,}", "\n\n", t).strip()
-    return t if len(t) <= MAX_REPLY_CHARS else t[:MAX_REPLY_CHARS - 1].rstrip() + "…"
+    return t if len(t) <= limit else t[:limit - 1].rstrip() + "…"
+
+
+def _to_speak(answer: str, question: str, lang: str) -> str:
+    """pt.640 — what the voice reads: the answer; with 'English + Malayalam' only the half in the language the question was written in."""
+    parts = re.split(r"\n\s*[—–-]{3,}\s*\n", answer or "", maxsplit=1)
+    if lang == "both" and len(parts) == 2:
+        return parts[1] if re.search(r"[\u0D00-\u0D7F]", question or "") else parts[0]
+    return answer or ""
+
+
+async def _listen_link(spoken: Dict[str, Any]) -> str:
+    try:
+        from routes.wa_links import shorten
+        return await shorten(spoken["mp3"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-inbound] listen link not shortened: %s", e)
+        return spoken["mp3"]
+
+
+async def _send_voice(phone: str, spoken: Dict[str, Any], employee_id: str) -> Dict[str, Any]:
+    """pt.640 — the spoken answer as a WhatsApp voice note (e& Nexus, inside the open 24-hour chat)."""
+    try:
+        from routes.whatsapp_nexus import get_nexus_config, nexus_active, send_audio
+        cfg = await get_nexus_config()
+        if not nexus_active(cfg):
+            return {"success": False, "error": "voice notes go through e& Nexus only"}
+        res = await send_audio(phone, spoken["ogg"], config=cfg)
+        try:
+            from routes.whatsapp_delivery import log_send
+            await log_send(phone, "🔊 voice reply", res, "routes.whatsapp_inbound", {"module": "routes.whatsapp_inbound", "kind": "ai_whatsapp_voice_reply", "employee_id": employee_id})
+        except Exception:  # noqa: BLE001
+            pass
+        return res
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[wa-inbound] voice note failed: %s", e)
+        return {"success": False, "error": str(e)[:200]}
 
 
 async def _send_reply(phone: str, text: str, employee_id: str) -> Dict[str, Any]:
@@ -413,17 +480,36 @@ async def handle_inbound_text(phone: str, text: str, *, msg_id: str = "", provid
     except Exception as e:  # noqa: BLE001
         logger.exception("[wa-inbound] answer failed: %s", e)
         ans = {"answer": "Sorry — the assistant is busy, please ask again in a moment.", "intent": "error", "error": str(e)[:200]}
-    reply = heard + _for_whatsapp(ans.get("answer") or "")
+    from routes.ai_assistant import access_setting
+    st = await access_setting()
+    lang, mode = st["reply_language"], st["voice_reply"]
+    reply = heard + _for_whatsapp(ans.get("answer") or "", MAX_REPLY_CHARS * (2 if lang == "both" else 1))
     try:
         await wa_remind.remember(u["employee_id"], ans.get("data") or {})
     except Exception as e:  # noqa: BLE001
         logger.warning("[wa-inbound] could not keep the listed items: %s", e)
+    spoken, vr = None, None
+    if mode != "off" and not ans.get("error"):   # pt.640 — the answer is also spoken (a setting; standard = text only)
+        from routes.ai_voice import spoken_answer
+        spoken = await spoken_answer(_to_speak(_for_whatsapp(ans.get("answer") or "", MAX_REPLY_CHARS * 2), clean, lang), u["employee_id"])
+        vr = {"mode": mode, "made": bool(spoken), **({k: spoken[k] for k in ("mp3", "ogg", "path", "chars")} if spoken else {})}
+    if spoken and mode == "listen_link":
+        vr["link"] = await _listen_link(spoken)
+        reply += f"\n\n🔊 Listen: {vr['link']}"
     res = await _send_reply(digits, reply, u["employee_id"]) if send else {"skipped": True}
+    if spoken and mode == "voice_note":   # after the text: the voice note; refused by the provider → the link that plays it
+        note = await _send_voice(digits, spoken, u["employee_id"]) if send else {"skipped": True}
+        vr["voice_note"] = "sent" if note.get("success") else "suppressed" if note.get("suppressed") else "not sent (preview only)" if note.get("skipped") else f"refused: {note.get('error') or note.get('reason') or 'unknown'}"
+        if vr["voice_note"].startswith("refused"):
+            vr["link"] = await _listen_link(spoken)
+            again = await _send_reply(digits, f"🔊 Listen to this answer: {vr['link']}", u["employee_id"])
+            vr["link_sent"] = bool(again.get("success"))
     rec.update(outcome="answered" if not ans.get("error") else "answer_error", reply=reply[:1500], intent=ans.get("intent"), session_id=s["session_id"],
-               sent=bool(res.get("success")), suppressed=bool(res.get("suppressed")), send_error=res.get("error") or res.get("reason"))
+               sent=bool(res.get("success")), suppressed=bool(res.get("suppressed")), send_error=res.get("error") or res.get("reason"),
+               **({"voice_reply": {k: v for k, v in vr.items() if k not in ("mp3", "ogg")}} if vr else {}))
     await db[LOG].insert_one(dict(rec))
     return {"ok": True, "outcome": rec["outcome"], "employee_id": u["employee_id"], "intent": ans.get("intent"), "reply": reply, "session_id": s["session_id"], "send": res,
-            **({"heard": text} if voice else {})}
+            "reply_language": lang, **({"voice_reply": vr} if vr else {}), **({"heard": text} if voice else {})}
 
 
 async def process_webhook_inbound(body: Any, provider: str) -> int:

@@ -310,6 +310,11 @@ async def scheduler_loop() -> None:
             await duty_swap_alert.tick()
         except Exception as e:  # noqa: BLE001
             logger.error("[duty-swap-alert] tick failed: %s", e)
+        try:
+            from routes import ticket_workload_alert   # pt.640 — 10:00 UAE: one person holds twice as many open tickets as the others → Level 2 / 3 / HR
+            await ticket_workload_alert.tick()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[workload-alert] tick failed: %s", e)
         await asyncio.sleep(60)
 
 
