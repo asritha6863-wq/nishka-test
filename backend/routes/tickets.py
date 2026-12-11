@@ -453,6 +453,8 @@ class TicketTypeItem(BaseModel):
     name: str
     priority: str = "medium"
     sla_hours: int = 24
+    handler_id: Optional[str] = None   # pt.638 — 'Goes to' / 'Backup' of the line: None = leave as it is, '' = nobody
+    backup_id: Optional[str] = None
 
 class TicketCategoryCreate(BaseModel):
     category_id: str
@@ -462,6 +464,13 @@ class TicketCategoryCreate(BaseModel):
     description: str = ""
     routes_to: str = "general"
     types: List[TicketTypeItem] = []
+
+async def _desk_admin(request: Optional[Request], page: str) -> None:
+    """pt.638 — categories, their issue type persons and the routing levels decide who gets a ticket: HR / admins, or whoever holds that admin-portal page."""
+    if request is not None:
+        from helpers.session_auth import require_admin
+        await require_admin(request, page)
+
 
 class TicketCategoryUpdate(BaseModel):
     name: Optional[str] = None
@@ -473,14 +482,16 @@ class TicketCategoryUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 @router.post("/ticket-categories")
-async def create_ticket_category(category: TicketCategoryCreate):
+async def create_ticket_category(category: TicketCategoryCreate, request: Request = None):
     """Create a new ticket category (pt.584 — the ID is letters, digits and _ only: a '/' broke Edit / Delete)"""
+    await _desk_admin(request, "ticket-categories-mgmt")
     category.category_id = re.sub(r"[^a-z0-9_]+", "_", category.category_id.strip().lower()).strip("_")
     if not category.category_id:
         raise HTTPException(status_code=400, detail="Category ID must contain letters or digits (e.g. sim_cards)")
     existing = await db.ticket_categories.find_one({"category_id": category.category_id})
     if existing:
         raise HTTPException(status_code=400, detail=f"Category '{category.category_id}' already exists")
+    from routes.ticket_type_route import with_people
     
     doc = {
         "category_id": category.category_id,
@@ -489,7 +500,7 @@ async def create_ticket_category(category: TicketCategoryCreate):
         "color": category.color,
         "description": category.description,
         "routes_to": category.routes_to,
-        "types": [t.dict() for t in category.types],
+        "types": await with_people([t.dict() for t in category.types], []),
         "is_active": True,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -499,8 +510,9 @@ async def create_ticket_category(category: TicketCategoryCreate):
     return {"success": True, "message": f"Category '{category.name}' created", "category": doc}
 
 @router.put("/ticket-categories/{category_id:path}")   # pt.584 — :path also reaches old IDs with a '/' (e.g. new_sim_card/e_sim)
-async def update_ticket_category(category_id: str, update: TicketCategoryUpdate):
+async def update_ticket_category(category_id: str, update: TicketCategoryUpdate, request: Request = None):
     """Update an existing ticket category"""
+    await _desk_admin(request, "ticket-categories-mgmt")
     existing = await db.ticket_categories.find_one({"category_id": category_id})
     if not existing:
         raise HTTPException(status_code=404, detail=f"Category '{category_id}' not found")
@@ -517,7 +529,8 @@ async def update_ticket_category(category_id: str, update: TicketCategoryUpdate)
     if update.routes_to is not None:
         update_fields["routes_to"] = update.routes_to
     if update.types is not None:
-        update_fields["types"] = [t.dict() for t in update.types]
+        from routes.ticket_type_route import with_people   # pt.638 — a line keeps its own flags and persons unless the editor sends them
+        update_fields["types"] = await with_people([t.dict() for t in update.types], existing.get("types"))
     if update.is_active is not None:
         update_fields["is_active"] = update.is_active
     
@@ -525,8 +538,9 @@ async def update_ticket_category(category_id: str, update: TicketCategoryUpdate)
     return {"success": True, "message": f"Category '{category_id}' updated"}
 
 @router.delete("/ticket-categories/{category_id:path}")
-async def delete_ticket_category(category_id: str):
+async def delete_ticket_category(category_id: str, request: Request = None):
     """Soft-delete a ticket category (set is_active=False)"""
+    await _desk_admin(request, "ticket-categories-mgmt")
     existing = await db.ticket_categories.find_one({"category_id": category_id})
     if not existing:
         raise HTTPException(status_code=404, detail=f"Category '{category_id}' not found")
@@ -588,8 +602,9 @@ async def get_ticket_routing_settings():
     return result
 
 @router.put("/ticket-routing-settings/{category}")
-async def update_ticket_routing(category: str, config: TicketRoutingConfig):
+async def update_ticket_routing(category: str, config: TicketRoutingConfig, request: Request = None):
     """Set routing/escalation levels for a ticket category"""
+    await _desk_admin(request, "ticket-routing")
     categories = await get_categories_from_db()
     if category not in categories:
         raise HTTPException(status_code=400, detail=f"Invalid category: {category}")
@@ -802,6 +817,7 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
     routing = await db.ticket_routing_settings.find_one({"category": ticket.category}, {"_id": 0})
     assigned_to = None
     assigned_to_name = None
+    type_route = None   # pt.638 — the issue type's own person / backup, kept on the ticket
     initial_status = "pending_approval"
     pending_approval_by = None
     pending_approval_by_name = None
@@ -943,15 +959,15 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
         assigned_to = None
         assigned_to_name = None
     else:
-        # No approval needed — assign directly to routing Level 1
-        if routing and routing.get("level_1") and routing["level_1"].get("employee_id"):
-            assigned_to = routing["level_1"]["employee_id"]
-            assigned_to_name = routing["level_1"].get("employee_name", "")
-            initial_status = "assigned"
+        # No approval needed — assign directly to the issue type's own person (pt.638), else routing Level 1
+        from routes.ticket_type_route import first_person
+        first = await first_person(type_info, routing, emergency)
+        if first["employee_id"]:
+            assigned_to, assigned_to_name, type_route, initial_status = first["employee_id"], first["name"], first["route"], "assigned"
         else:
             initial_status = "open"
         if pm_details and (pm_details.get("owner") or {}).get("employee_id"):  # pt.506 — director's own payment correction → fixed owner
-            assigned_to, assigned_to_name, initial_status = pm_details["owner"]["employee_id"], pm_details["owner"].get("name") or "", "assigned"
+            assigned_to, assigned_to_name, initial_status, type_route = pm_details["owner"]["employee_id"], pm_details["owner"].get("name") or "", "assigned", None
             pm_details["approved_at"], pm_details["approved_by"] = now.isoformat(), created_by
     
     from routes.ticket_delete import can_delete as _full_access, generate_test_number
@@ -1005,6 +1021,7 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
         "assigned_to_name": assigned_to_name,
         "assigned_by": "system" if assigned_to else None,
         "assigned_at": now if assigned_to else None,
+        "type_route": type_route,
         
         # Escalation tracking
         "escalation_level": 1 if assigned_to else 0,
@@ -1814,16 +1831,17 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
     routing = await db.ticket_routing_settings.find_one({"category": ticket.get("category")}, {"_id": 0})
     assigned_to = None
     assigned_to_name = None
+    type_route = None
     new_status = "approved"
     
-    if routing and routing.get("level_1") and routing["level_1"].get("employee_id"):
-        assigned_to = routing["level_1"]["employee_id"]
-        assigned_to_name = routing["level_1"].get("employee_name", "")
-        new_status = "assigned"
+    from routes.ticket_type_route import first_person, type_line   # pt.638 — the issue type's own person, else Level 1
+    first = await first_person(await type_line(ticket.get("category"), ticket.get("type_code")), routing, bool(ticket.get("emergency")))
+    if first["employee_id"]:
+        assigned_to, assigned_to_name, type_route, new_status = first["employee_id"], first["name"], first["route"], "assigned"
     if pm:  # the fixed owner takes it
         owner = (ticket.get("payment_correction") or {}).get("owner") or {}
         if owner.get("employee_id"):
-            assigned_to, assigned_to_name, new_status = owner["employee_id"], owner.get("name") or "", "assigned"
+            assigned_to, assigned_to_name, new_status, type_route = owner["employee_id"], owner.get("name") or "", "assigned", None
     
     update_fields = {
         "status": new_status,
@@ -1841,6 +1859,7 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
         update_fields["assigned_to_name"] = assigned_to_name
         update_fields["assigned_by"] = "system"
         update_fields["assigned_at"] = now
+        update_fields["type_route"] = type_route
         update_fields["escalation_level"] = 1
         update_fields["escalation_history"] = [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat()}]
     if pm:

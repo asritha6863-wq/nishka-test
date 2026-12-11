@@ -33,10 +33,12 @@ async function renderTicketCategoriesMgmt(c) {
       // Show types in a compact table
       if(typeCount > 0) {
         html += '<details style="margin-top:8px"><summary style="cursor:pointer;color:#C04365;font-size:13px">View Issue Types ('+typeCount+')</summary>';
-        html += '<table style="width:100%;margin-top:8px;font-size:12px;border-collapse:collapse"><tr style="background:#f9f9f9"><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Code</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Name</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Priority</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">SLA (hrs)</th></tr>';
+        html += '<table style="width:100%;margin-top:8px;font-size:12px;border-collapse:collapse"><tr style="background:#f9f9f9"><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Code</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Name</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Priority</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">SLA (hrs)</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Goes to</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Backup</th></tr>';
         for(const t of cat.types) {
           const pColor = {critical:'#EF4444',high:'#F97316',medium:'#EAB308',low:'#3B82F6'}[t.priority]||'#666';
-          html += '<tr><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.code+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.name+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0"><span style="color:'+pColor+';font-weight:600">'+t.priority+'</span></td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.sla_hours+'</td></tr>';
+          html += '<tr><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.code+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.name+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0"><span style="color:'+pColor+';font-weight:600">'+t.priority+'</span></td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.sla_hours+'</td>'
+            + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-handler-'+_attr(t.code)+'">'+(t.handler ? '<b>'+_attr(t.handler.name)+'</b>' : '<span style="color:#9CA3AF">Level 1</span>')+'</td>'
+            + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-backup-'+_attr(t.code)+'">'+(t.backup ? _attr(t.backup.name) : '<span style="color:#9CA3AF">—</span>')+'</td></tr>';
         }
         html += '</table></details>';
       }
@@ -63,6 +65,7 @@ async function deleteCategory(catId) {
 }
 
 function showAddCategoryForm() {
+  _ttPeople().catch(() => {});
   const area = document.getElementById('add-category-form-area');
   area.innerHTML = '<div class="card" style="border:2px solid #C04365;margin-bottom:16px">'+
     '<h4 style="color:#C04365;margin:0 0 12px">Add New Category</h4>'+
@@ -74,7 +77,7 @@ function showAddCategoryForm() {
     '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="new-cat-desc" placeholder="Brief description" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
     '<div class="form-group"><label>Routes To (department)</label><input type="text" id="new-cat-routes" value="general" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
     '</div>'+
-    '<h4 style="margin:16px 0 8px">Issue Types</h4>'+
+    '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead() +
     '<div id="new-cat-types"></div>'+
     '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'new-cat-types\')">+ Add Issue Type</button>'+
     '<div style="text-align:right;margin-top:16px">'+
@@ -83,17 +86,55 @@ function showAddCategoryForm() {
     '</div></div>';
 }
 
-function addTypeRow(containerId) {
-  const container = document.getElementById(containerId);
-  const idx = container.children.length;
+// pt.638 — a person per issue type: 'Goes to' gets new tickets of the line instead of the category's Level 1, 'Backup' gets the ticket when the first person has not started it in time
+const _TT_ROW = 'display:grid;grid-template-columns:84px minmax(150px,1fr) 100px 58px minmax(190px,1fr) minmax(190px,1fr) 36px;gap:8px;margin-bottom:6px;align-items:center';
+let _ttUsers = null;
+async function _ttPeople() {
+  if (_ttUsers) return _ttUsers;
+  const r = await fetch(API + '/users?light=true');
+  _ttUsers = (await r.json()).filter(u => u.is_active !== false).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  let dl = document.getElementById('tt-people');
+  if (!dl) { dl = document.createElement('datalist'); dl.id = 'tt-people'; document.body.appendChild(dl); }
+  dl.innerHTML = _ttUsers.map(u => '<option value="' + _attr(u.employee_id + ' - ' + (u.name || '')) + '"></option>').join('');
+  return _ttUsers;
+}
+function _ttHead() {
+  const th = (t) => '<span style="font-size:11px;font-weight:700;color:#6B7280">' + t + '</span>';
+  return '<p style="font-size:12.5px;color:#334155;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:9px 12px;margin:0 0 10px;line-height:1.5" data-testid="tt-rule">'
+    + '<b>Goes to</b> — the person who gets new tickets of that line (empty = the department\'s Level 1 in Ticket Routing). '
+    + '<b>Backup</b> — gets the ticket when the first person has done nothing on it within the line\'s SLA hours; Level 2 and Level 3 follow after the backup. '
+    + 'Tickets that are already open stay with whoever has them. Payment-mode corrections keep their fixed owner (no backup).</p>'
+    + '<div style="' + _TT_ROW + ';margin-bottom:4px" data-testid="tt-head">' + th('Code') + th('Issue') + th('Priority') + th('SLA (h)') + th('Goes to') + th('Backup') + '<span></span></div>';
+}
+function _ttPick(cls, person, code) {
+  const v = person && person.employee_id ? person.employee_id + ' - ' + (person.name || '') : '';
+  return '<input type="text" list="tt-people" class="' + cls + '" value="' + _attr(v) + '" placeholder="' + (cls === 'type-handler' ? 'Level 1' : 'No backup') + '" autocomplete="off" data-keep-case title="' + _attr(v) + '" data-testid="tt-' + (cls === 'type-handler' ? 'handler' : 'backup') + '-' + _attr(code || 'new') + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">';
+}
+function _ttRow(t) {
+  t = t || {};
+  const sel = (p) => t.priority === p || (!t.priority && p === 'medium') ? ' selected' : '';
   const row = document.createElement('div');
-  row.style.cssText = 'display:grid;grid-template-columns:100px 1fr 120px 80px 40px;gap:8px;margin-bottom:6px;align-items:center';
-  row.innerHTML = '<input type="text" class="type-code" placeholder="Code" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
-    '<input type="text" class="type-name" placeholder="Issue name" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
-    '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical">Critical</option><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>'+
-    '<input type="number" class="type-sla" value="24" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
+  row.style.cssText = _TT_ROW;
+  row.setAttribute('data-testid', 'tt-row-' + (t.code || 'new'));
+  row.innerHTML = '<input type="text" class="type-code" placeholder="Code" value="' + _attr(t.code) + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
+    '<input type="text" class="type-name" placeholder="Issue name" value="' + _attr(t.name) + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
+    '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical"' + sel('critical') + '>Critical</option><option value="high"' + sel('high') + '>High</option><option value="medium"' + sel('medium') + '>Medium</option><option value="low"' + sel('low') + '>Low</option></select>'+
+    '<input type="number" class="type-sla" value="' + (t.sla_hours || 24) + '" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
+    _ttPick('type-handler', t.handler, t.code) + _ttPick('type-backup', t.backup, t.code) +
     '<button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 8px">X</button>';
-  container.appendChild(row);
+  return row;
+}
+function _ttId(input, what, code) {
+  const v = (input && input.value || '').trim();
+  if (!v) return '';
+  const id = v.split(' - ')[0].trim().toUpperCase();
+  const u = (_ttUsers || []).find(x => String(x.employee_id).toUpperCase() === id);
+  if (!u) throw new Error(code + ': pick the ' + what + ' from the list — "' + v + '" is not on the staff list');
+  return u.employee_id;
+}
+
+function addTypeRow(containerId) {
+  document.getElementById(containerId).appendChild(_ttRow());
 }
 
 function collectTypes(containerId) {
@@ -104,7 +145,10 @@ function collectTypes(containerId) {
     const name = row.querySelector('.type-name')?.value?.trim();
     const priority = row.querySelector('.type-priority')?.value;
     const sla = parseInt(row.querySelector('.type-sla')?.value)||24;
-    if(code && name) types.push({code, name, priority, sla_hours: sla});
+    if(!code || !name) continue;
+    const handler_id = _ttId(row.querySelector('.type-handler'), '"Goes to" person', code), backup_id = _ttId(row.querySelector('.type-backup'), 'backup', code);
+    if (backup_id && backup_id === handler_id) throw new Error(code + ': the backup must be a different person from "Goes to"');
+    types.push({code, name, priority, sla_hours: sla, handler_id, backup_id});
   }
   return types;
 }
@@ -113,6 +157,7 @@ async function saveNewCategory() {
   const id = document.getElementById('new-cat-id').value.trim().toLowerCase().replace(/[^a-z0-9_]+/g,'_').replace(/^_+|_+$/g,'');   // pt.584 — letters, digits, _ only
   const name = document.getElementById('new-cat-name').value.trim();
   if(!id || !name) { alert('Category ID and Name are required'); return; }
+  try {
   const body = {
     category_id: id, name,
     icon: document.getElementById('new-cat-icon').value.trim(),
@@ -121,7 +166,6 @@ async function saveNewCategory() {
     routes_to: document.getElementById('new-cat-routes').value.trim(),
     types: collectTypes('new-cat-types')
   };
-  try {
     const res = await fetch(API+'/ticket-categories',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const data = await res.json();
     if(res.ok) { alert('Category created!'); navigate('ticket-categories-mgmt'); }
@@ -131,6 +175,7 @@ async function saveNewCategory() {
 
 async function editCategory(catId) {
   try {
+    await _ttPeople();
     const res = await fetch(API+'/ticket-categories-all');
     const all = await res.json();
     const cat = all.find(c=>c.category_id===catId);
@@ -146,30 +191,22 @@ async function editCategory(catId) {
       '<div class="form-group"><label>Routes To</label><input type="text" id="edit-cat-routes" value="'+_attr(cat.routes_to)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
       '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="edit-cat-desc" value="'+_attr(cat.description)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
       '</div>'+
-      '<h4 style="margin:16px 0 8px">Issue Types</h4>'+
+      '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead() +
       '<div id="edit-cat-types"></div>'+
       '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'edit-cat-types\')">+ Add Issue Type</button>'+
       '<div style="text-align:right;margin-top:16px">'+
       '<button class="btn btn-outline" onclick="document.getElementById(\'add-category-form-area\').innerHTML=\'\'">Cancel</button> '+
-      '<button class="btn btn-primary" onclick="saveEditCategory('+_catArg(catId)+')">Save Changes</button>'+
+      '<button class="btn btn-primary" data-testid="tcat-save" onclick="saveEditCategory('+_catArg(catId)+')">Save Changes</button>'+
       '</div></div>';
     
     // Populate existing types
     const container = document.getElementById('edit-cat-types');
-    for(const t of (cat.types||[])) {
-      const row = document.createElement('div');
-      row.style.cssText = 'display:grid;grid-template-columns:100px 1fr 120px 80px 40px;gap:8px;margin-bottom:6px;align-items:center';
-      row.innerHTML = '<input type="text" class="type-code" value="'+_attr(t.code)+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
-        '<input type="text" class="type-name" value="'+_attr(t.name)+'" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
-        '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical"'+(t.priority==='critical'?' selected':'')+'>Critical</option><option value="high"'+(t.priority==='high'?' selected':'')+'>High</option><option value="medium"'+(t.priority==='medium'?' selected':'')+'>Medium</option><option value="low"'+(t.priority==='low'?' selected':'')+'>Low</option></select>'+
-        '<input type="number" class="type-sla" value="'+t.sla_hours+'" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px">'+
-        '<button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 8px">X</button>';
-      container.appendChild(row);
-    }
+    for(const t of (cat.types||[])) container.appendChild(_ttRow(t));
   } catch(e) { alert('Error: '+e.message); }
 }
 
 async function saveEditCategory(catId) {
+  try {
   const body = {
     name: document.getElementById('edit-cat-name').value.trim(),
     icon: document.getElementById('edit-cat-icon').value.trim(),
@@ -178,7 +215,6 @@ async function saveEditCategory(catId) {
     routes_to: document.getElementById('edit-cat-routes').value.trim(),
     types: collectTypes('edit-cat-types')
   };
-  try {
     const res = await fetch(_catUrl(catId),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const data = await res.json();
     if(res.ok) { alert('Category updated!'); navigate('ticket-categories-mgmt'); }
@@ -489,6 +525,11 @@ async function renderTicketRouting(c) {
       
       html += '</div>';
       
+      // pt.638 — issue types of this category that go to their own person (set in Ticket Categories)
+      const own = (cat.types || []).filter(t => t.handler || t.backup);
+      html += '<div style="margin-top:10px;font-size:12.5px;color:#334155;line-height:1.6" data-testid="route-'+catKey+'-own">' + (own.length
+        ? '<b>Issue types with their own person</b> (Ticket Categories → Edit): ' + own.map(t => _ebEsc(t.name) + ' → ' + (t.handler ? '<b>' + _ebEsc(t.handler.name) + '</b>' : 'Level 1') + (t.backup ? ', backup ' + _ebEsc(t.backup.name) : '')).join(' · ')
+        : '<span style="color:#6B7280">Every issue type of this category goes to Level 1. To send one issue type to another person, open Ticket Categories → Edit → “Goes to” / “Backup”.</span>') + '</div>';
       // pt.324 — Emergency day counts (manager/director-flagged tickets) + how the engine behaves
       const em = config.emergency || {};
       html += '<div style="margin-top:12px;padding:12px;background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end" data-testid="route-'+catKey+'-emergency">';
@@ -742,7 +783,8 @@ async function ebRun(job, dry) {
     const d = await res.json();
     if (!res.ok) throw new Error(d.detail || 'HTTP '+res.status);
     const acted = (d.results||[]).filter(r => r.action !== 'none');
-    if (out) out.innerHTML = (dry ? 'Preview: ' : 'Done: ') + '<b>' + (d.escalated != null ? d.escalated + ' escalated' : d.nudged + ' nudged') + '</b> of ' + d.checked + ' checked' + (acted.length ? ' — ' + acted.map(r => _ebEsc(r.ticket_id) + ' → ' + _ebEsc(r.action) + (r.to ? ' ' + _ebEsc(r.to.name || r.to.employee_name || '') : '') + (r.nudge_no ? ' #' + r.nudge_no : '')).join('; ') : '');
+    if (out) out.innerHTML = (dry ? 'Preview: ' : 'Done: ') + '<b>' + (d.escalated != null ? d.escalated + ' escalated' : d.nudged + ' nudged') + '</b> of ' + d.checked + ' checked' + (acted.length ? ' — ' + acted.map(r => _ebEsc(r.ticket_id) + ' → ' + _ebEsc(r.action) + (r.to ? ' ' + _ebEsc(r.to.name || r.to.employee_name || '') : '') + (r.nudge_no ? ' #' + r.nudge_no : '')).join('; ') : '')
+      + (d.backup && (d.backup.results || []).some(r => r.action !== 'none') ? ' · Backup: ' + d.backup.results.filter(r => r.action !== 'none').map(r => _ebEsc(r.ticket_id) + ' → ' + (r.action === 'moved' ? 'moved to ' : 'would move to ') + _ebEsc(r.to || '')).join('; ') : '');
     if (!dry && acted.length) { const c = document.getElementById('content') || document.querySelector('.content'); if (c) setTimeout(() => renderEscalationBoard(c), 800); }
   } catch (e) { if (out) out.textContent = 'Failed: ' + e.message; }
 }

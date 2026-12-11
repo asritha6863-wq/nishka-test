@@ -5,7 +5,8 @@ import { Ionicons } from '@expo/vector-icons';
 export type PlanStep = { key: string; label: string; who?: string; ddmm?: string; on?: string; days?: number; done?: boolean; skipped?: boolean };
 export type EscalationPlan = { emergency?: boolean; steps: PlanStep[]; sentence: string } | null | undefined;
 
-/* pt.325 — "what happens next" strip: who resolves by when, and the dates Level 2 / 3 are informed if the ticket is still open. */
+/* pt.325 — "what happens next" strip: who resolves by when, and the dates Level 2 / 3 are informed if the ticket is still open.
+   pt.638 — step 'backup': when the issue type's backup gets the ticket if its first person has not started it. */
 export function EscalationPlanStrip({ plan, testID = 'ticket-escalation-plan' }: { plan: EscalationPlan; testID?: string }) {
   if (!plan || !plan.sentence) return null;
   const em = !!plan.emergency;
@@ -23,7 +24,7 @@ export function EscalationPlanStrip({ plan, testID = 'ticket-escalation-plan' }:
             <Ionicons name={s.done ? 'checkmark-circle' : s.skipped ? 'remove-circle-outline' : 'ellipse-outline'} size={14} color={s.done ? '#059669' : s.skipped ? '#9CA3AF' : em ? '#B91C1C' : '#1D4ED8'} />
             <Text style={[styles.rowTxt, s.skipped && { color: '#9CA3AF', textDecorationLine: 'line-through' }]}>
               <Text style={styles.rowStrong}>{s.key === 'resolve' ? s.ddmm || '—' : s.on}</Text>
-              {'  '}{s.label}{s.who ? ` · ${s.who}` : ''}{s.key !== 'resolve' && !s.done && !s.skipped ? ' (if still open)' : ''}
+              {'  '}{s.label}{s.who ? ` · ${s.who}` : ''}{s.key !== 'resolve' && !s.done && !s.skipped ? (s.key === 'backup' ? ' (if not started by then)' : ' (if still open)') : ''}
             </Text>
           </View>
         ))

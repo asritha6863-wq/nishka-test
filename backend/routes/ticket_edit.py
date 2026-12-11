@@ -18,7 +18,7 @@ DONE = ("resolved", "closed", "rejected", "cancelled")
 OWN_FORM = {"ITH017", "ITH019"}
 PLAN_KEYS = ("title", "description", "category", "type_code", "type_name", "priority", "status", "routed_to_department", "department", "device_name",
              "for_employee", "device_kind", "device_kinds", "device_kind_label", "sim_details", "hardware_decision", "mistake", "pending_approval_by",
-             "pending_approval_by_name", "approval_route", "assigned_to", "assigned_to_name", "assigned_by", "assigned_at", "escalation_level",
+             "pending_approval_by_name", "approval_route", "assigned_to", "assigned_to_name", "assigned_by", "assigned_at", "type_route", "escalation_level",
              "escalation_history", "sla_response_due", "sla_resolution_due", "emergency", "emergency_due", "tags")
 
 

@@ -293,6 +293,11 @@ async def run_ticket_escalations(force: bool = False, dry_run: bool = False, req
         if not target or target <= current:
             results.append({**base, "due_level": target, "action": "none"})
             continue
+        if (t.get("type_route") or {}).get("backup_id") and not t["type_route"].get("backup_at"):   # pt.638 — the issue type's backup comes first
+            from routes.ticket_type_route import backup_due
+            if await backup_due(t):
+                results.append({**base, "due_level": target, "action": "none", "note": f"waits for the backup ({t['type_route'].get('backup_name')}) to get it first"})
+                continue
         person = lvl3 if target == 3 else lvl2
         cc_ids = [x for x in {str(t.get("assigned_to") or ""), str(t.get("created_by") or ""), str(lvl2.get("employee_id") or "") if target == 3 else ""} if x and x != str(person["employee_id"])]
         if dry_run:
@@ -412,6 +417,16 @@ def escalation_plan(ticket: dict, routing: Optional[dict]) -> dict:
     due = _dt(ticket.get("emergency_due")) if em else _dt(ticket.get("sla_resolution_due"))
     steps = [{"key": "resolve", "label": "Resolve within 1 day" if em else "Target resolution", "who": ticket.get("assigned_to_name") or l1, "at": due.isoformat() if due else None, "ddmm": _ddmm(due) if due else "", "done": closed}]
     ed = emergency_days(routing)
+    tr = ticket.get("type_route") or {}
+    if tr.get("backup_id") and not ticket.get("fixed_owner") and start:   # pt.638 — the issue type's backup, before Level 2 / 3
+        if tr.get("backup_at"):
+            steps.append({"key": "backup", "label": "Moved to the backup", "who": tr.get("backup_name"), "on": _ddmm(tr["backup_at"]), "done": True})
+        elif str(ticket.get("assigned_to") or "") == str(tr.get("handler_id") or ""):
+            acted = ticket["_handler_acted"] if "_handler_acted" in ticket else bool(ticket.get("first_response_at") or ticket.get("started_at"))
+            on = start + timedelta(hours=float(tr.get("after_hours") or 24))
+            steps.append({"key": "backup", "label": "Moves to the backup", "who": tr.get("backup_name"), "on": _ddmm(on), "done": False, "skipped": acted or closed})
+            if not acted and not closed:
+                start = on   # Level 2 / 3 count from the moment the backup gets it
     if ticket.get("store_flow") is not None:  # pt.506 — store chain: Tharique day 3 · Javeed day 5 (Sundays skipped)
         from routes.ticket_store_flow import plan_steps
         steps += plan_steps(ticket, closed)
@@ -423,8 +438,10 @@ def escalation_plan(ticket: dict, routing: Optional[dict]) -> dict:
                 on = start + timedelta(days=days)
                 steps.append({"key": key, "label": f"Level {n} informed", "who": p.get("employee_name"), "days": days, "on": _ddmm_date(on), "done": lvl >= n, "skipped": closed and lvl < n})
     parts = [f"{steps[0]['who']} resolves by {steps[0]['ddmm']}" if steps[0]["ddmm"] else f"{steps[0]['who']} is on it"]
-    parts += [f"{s['who']} informed {s['on']}" for s in steps[1:]]
-    return {"emergency": em, "steps": steps, "sentence": " · ".join(parts) + (" if still open" if len(steps) > 1 and not closed else "")}
+    later = [s for s in steps[1:] if s["key"] != "backup"]
+    parts += [f"moved to {s['who']} {s['on']}" if s.get("done") else f"moves to {s['who']} {s['on']} if not started" for s in steps[1:] if s["key"] == "backup" and not s.get("skipped")]
+    parts += [f"{s['who']} informed {s['on']}" for s in later]
+    return {"emergency": em, "steps": steps, "sentence": " · ".join(parts) + (" if still open" if later and not closed else "")}
 
 
 async def escalation_plan_for(ticket: dict) -> dict:
@@ -432,6 +449,10 @@ async def escalation_plan_for(ticket: dict) -> dict:
     if ticket.get("store_flow") is not None:
         from routes.ticket_store_flow import get_settings
         await get_settings()  # fresh escalation steps / names for the plan strip
+    tr = ticket.get("type_route") or {}
+    if tr.get("backup_id") and not tr.get("backup_at"):   # pt.638 — has the first person done anything on it yet?
+        from routes.ticket_type_route import backup_due
+        ticket = {**ticket, "_handler_acted": not await backup_due(ticket)}
     return escalation_plan(ticket, routing)
 
 
@@ -608,11 +629,12 @@ async def _loop():
         from routes.mistake_fines import run_mistake_alerts, run_mistakes_summary, run_mistakes_weekly   # pt.595/596 — Monday e-mails · a message on every mistake
         from routes.ticket_approver_alerts import mail_waiting_once   # pt.625 — once: approval e-mail to every approver + the tickets waiting now
         from routes.ticket_handler_mail import run_handler_reminders   # pt.627 — a reminder e-mail every 24 hours until the handler reacts
-        for job in (run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders,
+        from routes.ticket_type_route import run_backup_handover   # pt.638 — untouched within the issue type's hours → its backup (before Level 2 / 3)
+        for job in (run_backup_handover, run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders,
                     run_mistakes_weekly, run_mistakes_summary, run_mistake_alerts, mail_waiting_once, run_handler_reminders):
             try:
                 res = await job()
-                hits = {k: res[k] for k in ("escalated", "nudged", "sent", "auto_closed", "breached", "copied") if res.get(k)}
+                hits = {k: res[k] for k in ("escalated", "nudged", "sent", "auto_closed", "breached", "copied", "moved") if res.get(k)}
                 if hits:
                     logger.info("[ticket-escalation] %s → %s", job.__name__, hits)
             except Exception as e:  # noqa: BLE001
@@ -658,6 +680,7 @@ async def escalation_status(request: Request):
             "daily_plan_rule": f"Daily plan {', '.join(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][int(d)] for d in s['daily_plan_days'])} at {int(s['daily_plan_hour_uae']):02d}:00 UAE to every assignee with open tickets" + ("" if s["daily_plan_enabled"] else " (disabled)"),
             "trend_rule": f"{int(s['trend_threshold'])}+ reopens/follow-ups of the same issue type at one store within {int(s['trend_window_days'])} days → Level 2 + Level 3 told once per window",
             "confirm_rule": "store confirmation: 3 days store (daily) → 3 days store head (daily) → store manager + store head fined, Mr. Javeed + picked people (daily) · stays open until they confirm",
+            "backup_rule": __import__("routes.ticket_type_route", fromlist=["RULE"]).RULE,
             "sla_rule": f"non-emergency ticket past its SLA → assignee WhatsApp + in-app, requester in-app; still open {s['sla_cc_hours']:g} h later → Level 2 copied" + ("" if s.get("sla_alerts_enabled", True) else " (disabled)"),
             "pm_rule": f"payment-mode corrections (ITH017): Store Head approves same-day, Director approves older / Store Head's own; owner {s.get('pm_owner_id') or 'IT Level 1'}; Finance {', '.join(s.get('pm_finance_ids') or ['107'])} copied; weekly register day {int(s.get('pm_register_day', 0))} {int(s.get('pm_register_hour_uae', 9)):02d}:00 UAE → {', '.join(s.get('pm_register_ids') or ['107', '007'])}" + ("" if s.get("pm_register_enabled", True) else " (register disabled)"),
             "scorecard_rule": f"monthly store scorecard on day {int(s['scorecard_day'])} at {int(s['scorecard_hour_uae']):02d}:00 UAE → store manager + director per store (WhatsApp + in-app); all-stores version to {', '.join(s['digest_recipient_ids'])} + Excel e-mail to {', '.join(s.get('digest_email_ids') or []) or 'nobody'}" + ("" if s.get("scorecard_enabled", True) else " (disabled)") + (f" · last sent {s['scorecard_last_month']}" if s.get("scorecard_last_month") else ""),
@@ -843,7 +866,9 @@ async def digest_run_now(body: RunIn, request: Request):
 @router.post("/run-now")
 async def escalation_run_now(body: RunIn, request: Request):
     actor = await _gate(request)
-    return await run_ticket_escalations(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))
+    from routes.ticket_type_route import run_backup_handover   # pt.638 — the backup step runs first, as in the hourly check
+    backup = await run_backup_handover(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or ""))
+    return {**await run_ticket_escalations(force=True, dry_run=bool(body.dry_run), requested_by=str(actor.get("employee_id") or "")), "backup": backup}
 
 
 @router.post("/nudges/run-now")

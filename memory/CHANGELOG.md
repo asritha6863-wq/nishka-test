@@ -1,3 +1,12 @@
+## pt.638 — 2026-12-11
+- **A person per issue type**: portal → Ticket Categories → Edit — every issue type line has 'Goes to' (gets new tickets of that line instead of the category's Level 1; empty = Level 1) and 'Backup'. All departments.
+- **Backup first, then Level 2 / 3**: nothing done by the first person within the line's SLA hours → the ticket moves to the backup (WhatsApp + app + e-mail; first person and requester told in the app); Level 2 / 3 count their days from then. Shown in 'What happens next' on the ticket.
+- Open tickets never move when a line is changed. Payment-mode corrections keep their fixed owner (the ITH017 line's person can be that owner).
+- Ticket Routing page lists, per category, the issue types that have their own person.
+- Saving categories and routing levels now needs HR / an admin / the holder of that portal page (was open to any signed-in person). Saving a category no longer drops a line's own flags.
+- Tests: t638_issue_type_persons (30)
+
+
 ## pt.637 — 2026-12-11
 - **HR morning summary**: HR no longer gets a note for each flagged leave request. Every morning at 10:00 UAE each HR person gets ONE e-mail (table of every request needing a decision) and ONE short app note; nothing when none is waiting.
 - **Ticket warning on approval**: the approver's Team list and approval screen show the ticket date warning HR sees. HR's switch (Leave Documents → Reminder settings, on): Approve asks 'Approve anyway' first. Never blocks; an approval despite the warning is kept and shown to HR in the report. The e-mail / WhatsApp approval page shows a 'Ticket dates' row.

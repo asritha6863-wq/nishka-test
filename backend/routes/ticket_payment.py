@@ -58,9 +58,12 @@ async def pm_modes() -> list:
 
 
 async def pm_owner() -> dict:
-    """The fixed owner: engine `pm_owner_id`, else IT routing Level 1."""
+    """The fixed owner: engine `pm_owner_id`, else the person on the ITH017 line (pt.638), else IT routing Level 1."""
     s = await engine_settings()
     eid = str(s.get("pm_owner_id") or "")
+    if not eid:
+        from routes.ticket_type_route import own_person
+        eid = await own_person("it_hardware", PM_CODE)
     if not eid:
         routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
         eid = str((routing.get("level_1") or {}).get("employee_id") or "")
