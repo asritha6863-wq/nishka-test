@@ -123,6 +123,11 @@ async def _l_sum(lv, sub):
     st = LD.state(lv.get("leave_type"), n, await LD.rules())
     if n or st["need"] != "none":
         rows.append((st["label"], f"{n} file{'s' if n != 1 else ''} attached — open the app to view" if n else "NOT uploaded yet — cannot be approved"))
+    from routes import leave_ticket_check as TC   # pt.637 — the approver sees when the ticket's travel dates fall outside the leave
+    tc = TC.check(lv, fs)
+    if tc["state"] in ("ok", "mismatch"):
+        rows.append(("Ticket dates", tc["text"].replace("Ticket: ", "") + " — within the leave" if tc["state"] == "ok"
+                     else "DIFFER from the leave — " + "; ".join(tc["reasons"]) + ". Please check before you approve."))
     return {"title": f"{lv.get('employee_name')}'s leave", "rows": rows, "details": lv.get("reason") or "", "link": _app("/attendance"), "test": await _is_test(lv.get("employee_id"))}
 
 

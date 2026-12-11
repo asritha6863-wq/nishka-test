@@ -6,7 +6,10 @@ Runs from the server's own clock (routes/scheduled_jobs.scheduler_loop), claimed
 pt.636 — (1) reminder limit: after N reminders (HR's setting, 3 to start with) the request is flagged to HR — 'Needs HR decision' in
 the Leave Documents report and one app note to HR; HR chooses whether the employee is still reminded after that ('keep', the default)
 or not ('stop'). (2) each approving manager gets one short list a day of the team's requests that still have no document
-(app note + WhatsApp + e-mail — HR's switches), only when there is something on it."""
+(app note + WhatsApp + e-mail — HR's switches), only when there is something on it.
+pt.637 — HR is no longer told request by request: every morning at 10:00 UAE routes/leave_hr_digest sends HR ONE e-mail and one short
+app note with all the requests needing a decision. New setting 'approve_confirm': the approving manager confirms 'Approve anyway' when
+the ticket dates differ from the leave (routes/leave_ticket_check.for_approver)."""
 import html
 import logging
 from datetime import datetime, timedelta, timezone
@@ -23,11 +26,11 @@ from routes import leave_documents as LD
 router = APIRouter(prefix="/api/leave/doc-reminders", tags=["leave-doc-reminders"])
 logger = logging.getLogger(__name__)
 UAE = timedelta(hours=4)
-REMIND_AT, CATCH_UP_H = (11, 0), 3
+REMIND_AT, CATCH_UP_H, HR_AT = (11, 0), 3, (10, 0)
 JOB, LABEL, KIND = "leave-doc-reminder", "Leave document reminder → employees", "leave_document_reminder"
 LISTS, LIST_KIND, FLAG_KIND = "leave_doc_manager_lists", "leave_document_manager_list", "leave_document_flagged"
 CFG_KEY, AFTER, LIST_MAX = "reminders", ("keep", "stop"), 8
-CFG_DEFAULT = {"limit": 3, "after_limit": "keep", "manager_list": True, "manager_whatsapp": True, "manager_email": True}
+CFG_DEFAULT = {"limit": 3, "after_limit": "keep", "manager_list": True, "manager_whatsapp": True, "manager_email": True, "approve_confirm": True}
 _done_day = ""
 _indexed = False
 
@@ -89,19 +92,11 @@ async def _hr_people(test: bool) -> List[str]:
     return await db.users.distinct("employee_id", q)
 
 
-async def _flag(lv: dict, n: int, missing: bool, qa: List[str]) -> bool:
-    """The reminder limit is reached: marked on the request once, HR gets one app note."""
+async def _flag(lv: dict, n: int) -> bool:
+    """The reminder limit is reached: marked on the request once — in the report at once, in HR's summary the next morning (pt.637, leave_hr_digest)."""
     done = await db.leave_requests.update_one({"leave_id": lv["leave_id"], "status": "pending", "doc_reminder.flagged_at": {"$exists": False}},
                                               {"$set": {"doc_reminder.flagged_at": datetime.now(timezone.utc).isoformat(), "doc_reminder.flagged_after": n}})
-    if not done.modified_count:
-        return False
-    what = (f"the {LD.LABEL.get(str(lv.get('leave_type')), 'Supporting document').lower()} is still missing" if missing
-            else "the return ticket HR asked for (not mandatory) is still not uploaded")
-    text = (f"{lv.get('employee_name') or lv.get('employee_id')}'s {LD._span(lv)}: {n} reminder{_s(n)} sent and {what}. Please decide the request or speak to the employee — "
-            "portal → Attendance Settings → Leave Documents → 'Needs HR decision'.")
-    for eid in await _hr_people(str(lv["employee_id"]) in qa):
-        await LD.tell(eid, "Leave needs HR decision", text, FLAG_KIND, lv["leave_id"], wa=False)
-    return True
+    return bool(done.modified_count)
 
 
 async def send_reminders(day: str, test_only: bool = False) -> dict:
@@ -120,7 +115,7 @@ async def send_reminders(day: str, test_only: bool = False) -> dict:
         rem = lv.get("doc_reminder") or {}
         count = int(rem.get("count") or 0)
         if count >= cfg["limit"]:   # the limit was reached earlier (or HR lowered it)
-            if not rem.get("flagged_at") and await _flag(lv, count, missing, qa):
+            if not rem.get("flagged_at") and await _flag(lv, count):
                 flagged.append(lv["leave_id"])
             if cfg["after_limit"] == "stop":
                 continue
@@ -132,7 +127,7 @@ async def send_reminders(day: str, test_only: bool = False) -> dict:
         title, text = reminder_text(lv, missing, ticket, hr_told=at_limit)
         await LD.tell(lv["employee_id"], title, text, KIND, lv["leave_id"])
         reminded.append({"leave_id": lv["leave_id"], "employee_id": str(lv["employee_id"]), "document": missing, "return_ticket": ticket})
-        if at_limit and await _flag(lv, count + 1, missing, qa):
+        if at_limit and await _flag(lv, count + 1):
             flagged.append(lv["leave_id"])
     return {"day": day, "reminded": len(reminded), "leaves": reminded, **({"flagged": flagged} if flagged else {})}
 
@@ -256,6 +251,7 @@ class CfgIn(BaseModel):
     manager_list: bool = True
     manager_whatsapp: bool = True
     manager_email: bool = True
+    approve_confirm: Optional[bool] = None   # pt.637 — ticket dates differ: the approver confirms 'Approve anyway' (None = leave as it is)
 
 
 @router.get("/settings")
@@ -264,7 +260,7 @@ async def get_cfg(request: Request):
     actor = LD._actor(request)
     if not (LD.is_hr(actor) or await verify_permission(str(actor["employee_id"]), "leave_documents", "view")):
         raise HTTPException(status_code=403, detail="The reminder settings are for HR and the people who hold the Leave Documents report")
-    return {**await settings(), "can_edit": LD.is_hr(actor), "time": f"{REMIND_AT[0]:02d}:{REMIND_AT[1]:02d}"}
+    return {**await settings(), "can_edit": LD.is_hr(actor), "time": f"{REMIND_AT[0]:02d}:{REMIND_AT[1]:02d}", "hr_time": f"{HR_AT[0]:02d}:{HR_AT[1]:02d}"}
 
 
 @router.put("/settings")
@@ -274,7 +270,8 @@ async def put_cfg(body: CfgIn, request: Request):
         raise HTTPException(status_code=403, detail="Only HR or an administrator can change the reminder settings")
     if not 1 <= body.limit <= 30 or body.after_limit not in AFTER:
         raise HTTPException(status_code=400, detail="Set the limit between 1 and 30 reminders, and choose whether the employee is still reminded after it")
-    before, after, now = await settings(), body.model_dump(), datetime.now(timezone.utc).isoformat()
+    before, now = await settings(), datetime.now(timezone.utc).isoformat()
+    after = {**before, **{k: v for k, v in body.model_dump().items() if v is not None}}
     change = {"at": now, "by": str(actor["employee_id"]), "by_name": actor.get("name"), "from": before, "to": after}
     await db[LD.SETTINGS].update_one({"_id": CFG_KEY}, {"$set": {**after, "updated_at": now, "updated_by": change["by"]}, "$push": {"history": {"$each": [change], "$slice": -50}}}, upsert=True)
     return await get_cfg(request)

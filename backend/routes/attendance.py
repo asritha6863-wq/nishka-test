@@ -159,6 +159,7 @@ class LeaveRequest(BaseModel):
 class LeaveActionRequest(BaseModel):
     action: Literal["approve", "reject"]
     reason: Optional[str] = None
+    ticket_ack: bool = False   # pt.637 — the approver confirmed 'Approve anyway' on the ticket date warning
 
 # ============ ATTENDANCE ENDPOINTS ============
 
@@ -1113,6 +1114,8 @@ async def get_pending_approvals(approver_id: str, http_request: Request):
     from routes import leave_documents as LD   # pt.634
     from helpers.session_auth import current_actor as _cur
     await LD.decorate(requests, _cur(http_request))
+    from routes import leave_ticket_check as TC   # pt.637 — the approver sees the ticket date warning HR sees
+    await TC.for_approver(requests)
     
     return {
         "approver_id": approver_id,
@@ -1160,9 +1163,12 @@ async def process_leave_action(
     
     if leave.get("status") != "pending":
         raise HTTPException(status_code=400, detail=f"Leave request is already {leave.get('status')}")
+    ticket_warning = None
     if request.action == "approve":   # pt.634 — no medical certificate / ticket, no approval (app, e-mail and WhatsApp one-tap alike)
         from routes import leave_documents as LD
         await LD.require_for_approval(leave)
+        from routes import leave_ticket_check as TC   # pt.637 — approved although the ticket dates differ: kept for HR (never blocks)
+        ticket_warning = await TC.at_approval(leave, action_by, request.ticket_ack, "app" if http_request is not None else "link")
     
     now = datetime.now(UAE_TZ)
     
@@ -1175,6 +1181,8 @@ async def process_leave_action(
     
     if request.action == "reject" and request.reason:
         update_data["rejection_reason"] = request.reason
+    if ticket_warning:
+        update_data["ticket_warning"] = ticket_warning
     
     await db.leave_requests.update_one(
         {"leave_id": leave_id},

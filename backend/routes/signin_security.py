@@ -399,8 +399,8 @@ def _hr(request: Request) -> dict:
 
 @router.get("/signin-security")
 async def get_settings(request: Request):
-    _hr(request)
-    return {**await settings(), "can_edit": actor_rank(current_actor(request)) >= 1000}
+    actor = _hr(request)
+    return {**await settings(), "can_edit": actor_rank(actor) >= 1000, "no_email": len(await no_email_people(await _test_actor(actor)))}
 
 
 class SettingsIn(BaseModel):
@@ -659,6 +659,8 @@ async def put_contact(eid: str, body: ContactIn, request: Request):
     from helpers.email_settings import normalize_phone_intl
     from helpers.security_alerts import login_alert_email
     actor = _hr(request)
+    if await _test_actor(actor) and not await db.users.find_one({"employee_id": eid, "is_test_account": True}, {"_id": 1}):
+        raise HTTPException(404, "Employee not found")   # pt.637 — a QA test account only ever changes QA test accounts
     cur = await _contact_view(eid)
     patch, notes = {}, []
     if body.mobile is not None:
@@ -680,6 +682,34 @@ async def put_contact(eid: str, body: ContactIn, request: Request):
     await db.signin_contact_fixes.insert_one({"employee_id": eid, "at": _now().isoformat(), "by": actor.get("employee_id"), "changes": notes})
     await log_audit(employee_id=actor.get("employee_id"), action="signin_contact_fixed", details=f"{eid}: " + "; ".join(notes))
     return await _contact_view(eid)
+
+
+# ── pt.637 — staff with no e-mail on file: their sign-in codes still go by WhatsApp ──
+async def _test_actor(actor: dict) -> bool:
+    return bool(await db.users.find_one({"employee_id": str(actor.get("employee_id") or ""), "is_test_account": True}, {"_id": 1}))
+
+
+async def no_email_people(test: bool) -> List[dict]:
+    """Active staff whose profile has no usable e-mail: a sign-in code can only reach them by WhatsApp (or not at all). QA accounts only for a QA viewer."""
+    from helpers.security_alerts import login_alert_email
+    out = []
+    async for u in db.users.find({"is_active": {"$ne": False}, "status": {"$ne": "inactive"}, "is_test_account": True if test else {"$ne": True}},
+                                 {"_id": 0, "employee_id": 1, "name": 1, "branch_id": 1, "department": 1, "designation": 1, **{k: 1 for k in CONTACT}}):
+        addr, kind = login_alert_email(u)
+        if addr:
+            continue
+        out.append({"employee_id": u["employee_id"], "name": u.get("name") or u["employee_id"], "branch": u.get("branch_id") or "", "department": u.get("department") or "",
+                    "designation": u.get("designation") or "", "mobile": _destinations(u, {**DEFAULTS, "code_whatsapp": True, "code_email": True})["mobile"],
+                    "mistyped": str(kind)[5:] if str(kind).startswith("typo:") else ""})
+    return sorted(out, key=lambda x: (x["branch"], x["name"]))
+
+
+@router.get("/signin-security/no-email")
+async def no_email(request: Request):
+    """HR / IT / Super Admin / 007: the list, so an e-mail can be added (PUT /signin-security/contact/{eid}) and the codes stop going by WhatsApp."""
+    actor = _hr(request)
+    rows = await no_email_people(await _test_actor(actor))
+    return {"count": len(rows), "no_mobile": sum(1 for r in rows if not r["mobile"]), "rows": rows, "email_first": bool((await settings())["code_email_first"])}
 
 
 # ── pt.530 — Code delivery report (HR): sign-in codes that did not reach WhatsApp / e-mail ──

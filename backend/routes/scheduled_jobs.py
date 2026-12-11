@@ -300,6 +300,16 @@ async def scheduler_loop() -> None:
             await leave_doc_reminder.tick()
         except Exception as e:  # noqa: BLE001
             logger.error("[leave-doc-reminder] tick failed: %s", e)
+        try:
+            from routes import leave_hr_digest   # pt.637 — 10:00 UAE: HR's one summary of the leave requests needing a decision
+            await leave_hr_digest.tick()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[leave-hr-digest] tick failed: %s", e)
+        try:
+            from routes import duty_swap_alert   # pt.637 — 1st of the month 10:00 UAE: last month's frequent duty swappers
+            await duty_swap_alert.tick()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[duty-swap-alert] tick failed: %s", e)
         await asyncio.sleep(60)
 
 

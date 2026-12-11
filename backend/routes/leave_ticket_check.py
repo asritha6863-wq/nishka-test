@@ -178,6 +178,30 @@ def check(leave: dict, fs: List[dict]) -> dict:
     return {"state": "mismatch" if reasons else "ok", "departure": dep, "return": ret, "text": text, "reasons": reasons}
 
 
+# ───────────────────────── pt.637 — the approver sees the same warning before approving ─────────────────────────
+async def for_approver(rows: List[dict]) -> None:
+    """Each waiting request on an approver's list gets the ticket check HR sees (in place) and whether 'Approve anyway' is to be confirmed."""
+    from routes import leave_doc_reminder as REM
+    by = await LD.files_of([r["leave_id"] for r in rows if r.get("leave_id")])
+    confirm, todo = bool((await REM.settings())["approve_confirm"]), BACKFILL
+    for r in rows:
+        fs = by.get(r.get("leave_id"), [])
+        tc = check(r, fs)
+        r["ticket_check"] = {**tc, "confirm": confirm and tc["state"] == "mismatch"}
+        if todo > 0:   # a ticket from before the date check is read when its approver opens the list
+            todo -= schedule(r.get("leave_type"), fs)
+
+
+async def at_approval(leave: dict, by: str, confirmed: bool, via: str) -> Optional[dict]:
+    """Kept on the request for HR when a leave is approved although the ticket dates differ: who approved, how, and what the warning said."""
+    tc = check(leave, (await LD.files_of([leave["leave_id"]])).get(leave["leave_id"], []))
+    if tc["state"] != "mismatch":
+        return None
+    u = await db.users.find_one({"employee_id": str(by)}, {"_id": 0, "name": 1}) or {}
+    return {"reasons": tc["reasons"], "departure": tc["departure"], "return": tc["return"], "by": str(by), "by_name": u.get("name") or str(by), "at": _now(),
+            "day": (datetime.now(timezone.utc) + timedelta(hours=4)).date().isoformat(), "confirmed": bool(confirmed), "via": via}
+
+
 # ───────────────────────── HR: correct a reading / read again ─────────────────────────
 class DatesIn(BaseModel):
     departure: Optional[str] = None

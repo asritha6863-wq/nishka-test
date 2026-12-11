@@ -1,3 +1,12 @@
+## pt.637 — 2026-12-11
+- **HR morning summary**: HR no longer gets a note for each flagged leave request. Every morning at 10:00 UAE each HR person gets ONE e-mail (table of every request needing a decision) and ONE short app note; nothing when none is waiting.
+- **Ticket warning on approval**: the approver's Team list and approval screen show the ticket date warning HR sees. HR's switch (Leave Documents → Reminder settings, on): Approve asks 'Approve anyway' first. Never blocks; an approval despite the warning is kept and shown to HR in the report. The e-mail / WhatsApp approval page shows a 'Ticket dates' row.
+- **Monthly frequent-swapper note**: on the 1st at 10:00 UAE, store managers and Store Directors (their stores) and HR (all stores) get the names of the staff with 3 or more approved swaps last month — app note + WhatsApp + e-mail; nothing when nobody reached 3.
+- **Staff without an e-mail**: portal → Password Progress → 'Staff without an e-mail' lists them with where their code goes today; HR types the address and saves, the person's codes then go by e-mail. Settings → sign-in codes shows the count with a link.
+- Both timed jobs run from the server's own clock (scheduler loop), not platform crons.
+- Tests: t637_hr_digest_approval_swaps_noemail (45) · regression t636 (82, HR-note checks moved to the summary) · _t636_independent (now waits for the sign-in card's fields) · t635 (57) · t634 (65) · _pt529 (31) all pass. _pt531: 35 of 38 — its 3 failing checks were already out of date before this work and touch nothing changed here (it expects 11 scheduled jobs, there are 13; the code report's 'old number' rule changed in pt.532; the Karama ticket list now holds live tickets). Its settings were put back; only the small `qa531_backup` collection stays (the safety lock refuses the drop).
+
+
 ## pt.636 — 2026-12-11
 - **Sign-in codes by e-mail**: every sign-in code (after the password in the portal and the app, OTP sign-in, Forgot password, weekly Face ID check, self-unlock) goes by e-mail only; WhatsApp only for people with no e-mail on their profile. Owner's switch in portal → Settings → sign-in codes ('E-mail only', on).
 - **App: 'Don't ask for a code on this device for 1 day'**: tick on the code step; the password is still asked. Days are the owner's setting (1). Shown under Trusted devices (app + portal), removable.

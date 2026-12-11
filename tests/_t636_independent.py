@@ -269,6 +269,7 @@ async def portal_check(errs):
             # signin-security card on settings
             ctx, pg = await u.portal(b, "9001", errs)
             await u.go(pg, "settings", T("signin-security-card"))
+            await pg.wait_for_selector(T("ss-mail-first"), timeout=60000)
             has_mail = await pg.locator(T("ss-mail-first")).count() == 1
             has_days = await pg.locator(T("ss-app-days")).count() == 1
             ok("portal · settings: signin-security-card has ss-mail-first and ss-app-days",

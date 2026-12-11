@@ -277,18 +277,16 @@ async def limit_part(Ad, Mg, St):
        {x["leave_id"] for x in r1["leaves"]} == {LA, LB} and "flagged" not in r1 and not (db.leave_requests.find_one({"leave_id": LA})["doc_reminder"]).get("flagged_at")
        and "HR has been informed" not in str(b1.get("message")) and {e: bells(e, R.FLAG_KIND) for e in QA} == h0, r1)
     r2 = await R.send_reminders(D[2], test_only=True)
-    la, b2, hb = db.leave_requests.find_one({"leave_id": LA}), last_bell("9013", R.KIND, LA), last_bell("9001", R.FLAG_KIND, LA)
+    la, b2 = db.leave_requests.find_one({"leave_id": LA}), last_bell("9013", R.KIND, LA)
     ok("2nd reminder = the limit: the request is flagged to HR once — the employee's reminder says 'HR has been informed that it is still not there'",
        {x["leave_id"] for x in r2["leaves"]} == {LA, LB} and set(r2.get("flagged") or []) == {LA, LB} and la["doc_reminder"]["count"] == 2 and bool(la["doc_reminder"].get("flagged_at"))
        and la["doc_reminder"].get("flagged_after") == 2 and str(b2.get("message")).endswith("HR has been informed that it is still not there."), (r2, b2.get("message")))
-    ok("…HR gets one app note per request: 'Leave needs HR decision' — who, which leave, '2 reminders sent and the medical certificate is still missing', where to decide; the manager and the employee do not",
-       "9001" in hr_qa and all(bells(e, R.FLAG_KIND) == h0[e] + 2 for e in hr_qa) and all(bells(e, R.FLAG_KIND) == h0[e] for e in QA if e not in hr_qa)
-       and hb.get("title") == "Leave needs HR decision" and "QA-STAFF (TEST)'s sick leave 07/07/2031 → 07/07/2031: 2 reminders sent and the medical certificate is still missing" in str(hb.get("message"))
-       and "Needs HR decision" in str(hb.get("message")), (hr_qa, hb.get("message")))
+    ok("…HR is not sent a note for each request (pt.637: one summary the next morning instead — t637); nobody else is told either",
+       "9001" in hr_qa and {e: bells(e, R.FLAG_KIND) for e in QA} == h0, (hr_qa, h0))
     r3 = await R.send_reminders(D[3], test_only=True)
     ok("'still reminded after that' (HR's choice): the 3rd day the employee is reminded again; HR is not told a second time",
        {x["leave_id"] for x in r3["leaves"]} == {LA, LB} and "flagged" not in r3 and db.leave_requests.find_one({"leave_id": LA})["doc_reminder"]["count"] == 3
-       and all(bells(e, R.FLAG_KIND) == h0[e] + 2 for e in hr_qa) and "HR has been informed" not in str(last_bell("9013", R.KIND, LA).get("message")), r3)
+       and {e: bells(e, R.FLAG_KIND) for e in QA} == h0 and "HR has been informed" not in str(last_bell("9013", R.KIND, LA).get("message")), r3)
     rep = get(REPORT, Ad, params={"docs": "flagged"}).json()
     rows = {x["leave_id"]: x for x in rep["rows"]}
     ok("Leave Documents report: 'Needs HR decision' lists exactly these requests (flag, limit, 'still reminded'), counted in the totals; the page gets the reminder settings",
@@ -303,8 +301,7 @@ async def limit_part(Ad, Mg, St):
     r5 = await R.send_reminders(D[5], test_only=True)
     lc = db.leave_requests.find_one({"leave_id": LC})["doc_reminder"]
     ok("HR lowers the limit below what a request already had (4 sent, limit 2, 'stop'): it is flagged at the next run and not reminded",
-       r5["reminded"] == 0 and r5.get("flagged") == [LC] and bool(lc.get("flagged_at")) and lc["count"] == 4 and lc.get("flagged_after") == 4
-       and "4 reminders sent" in str(last_bell("9001", R.FLAG_KIND, LC).get("message")), (r5, lc))
+       r5["reminded"] == 0 and r5.get("flagged") == [LC] and bool(lc.get("flagged_at")) and lc["count"] == 4 and lc.get("flagged_after") == 4, (r5, lc))
     r = up(St, "certificate.png", PNG, "image/png", leave_id=LA)
     rep = get(REPORT, Ad, params={"docs": "flagged"}).json()
     ok("the document arrives: the request leaves 'Needs HR decision' on its own", r.status_code == 200 and {x["leave_id"] for x in rep["rows"]} == {LB, LC} and row_of(Ad, LA)["hr_flag"]["needs_hr"] is False,
@@ -625,7 +622,7 @@ async def portal_screens(b, errs, Ad, L2, f2):
     cfg = await R.settings()
     await pg.screenshot(path=SS + "portal_settings.jpg", quality=40, type="jpeg")
     ok("…HR opens 'Reminder settings', sets 4 reminders / 'not reminded any more' / no e-mail to the manager and saves: stored, and the line above says so",
-       cfg == {"limit": 4, "after_limit": "stop", "manager_list": True, "manager_whatsapp": True, "manager_email": False} and "HR is told after 4 reminders" in await t4.txt(pg, "ld-cfg-now")
+       cfg == {"limit": 4, "after_limit": "stop", "manager_list": True, "manager_whatsapp": True, "manager_email": False, "approve_confirm": True} and "HR is told after 4 reminders" in await t4.txt(pg, "ld-cfg-now")
        and "not reminded any more" in await t4.txt(pg, "ld-cfg-now"), cfg)
     put(CFG, Ad, {"limit": 2, "after_limit": "keep", "manager_list": True, "manager_whatsapp": True, "manager_email": True})
 

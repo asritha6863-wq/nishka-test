@@ -717,8 +717,8 @@ export const leaveAPI = {
   },
   getPendingApprovals: (approver_id: string) =>
     api.get(`/leave/pending-approvals/${approver_id}`),
-  processLeave: (leave_id: string, action_by: string, action: 'approve' | 'reject', reason?: string) =>
-    api.post(`/leave/${leave_id}/action?action_by=${action_by}`, { action, reason }),
+  processLeave: (leave_id: string, action_by: string, action: 'approve' | 'reject', reason?: string, ticket_ack?: boolean) =>
+    api.post(`/leave/${leave_id}/action?action_by=${action_by}`, { action, reason, ...(ticket_ack ? { ticket_ack: true } : {}) }),
   cancelRequest: (leave_id: string, cancelled_by: string) =>
     api.delete(`/leave/${leave_id}/cancel?cancelled_by=${cancelled_by}`),
   getTeamCalendar: (manager_id: string, month?: number, year?: number) => {

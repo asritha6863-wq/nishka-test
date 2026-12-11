@@ -54,7 +54,8 @@ def _row(lv: dict, fs: List[dict], need: Dict[str, str], names: Dict[str, str], 
     doc, rt = LD.state(lv.get("leave_type"), len(LD.doc_files(fs)), need), LD.return_ticket_state(lv, fs, hr)
     waiting = lv.get("status") == "pending" and (doc["missing"] or (rt["asked"] and rt["remind"] and not rt["uploaded"]))
     flagged = bool(rem.get("flagged_at")) and waiting
-    return {"ticket_check": TC.check(lv, fs),
+    tw = lv.get("ticket_warning") if lv.get("status") == "approved" and isinstance(lv.get("ticket_warning"), dict) else None
+    return {"ticket_check": TC.check(lv, fs), "ticket_warning": {k: tw.get(k) for k in ("by_name", "day", "confirmed", "via")} if tw else None,   # pt.637 — approved although the dates differed
             "hr_flag": {"limit": cfg["limit"], "flagged_at": rem.get("flagged_at"), "needs_hr": flagged, "stopped": flagged and cfg["after_limit"] == "stop" and int(rem.get("count") or 0) >= cfg["limit"]},
             "leave_id": lv["leave_id"], "employee_id": str(lv.get("employee_id") or ""), "employee_name": lv.get("employee_name") or "", "branch": lv.get("branch_id") or "",
             "department": lv.get("department") or "", "leave_type": lv.get("leave_type"), "leave_name": LD.LEAVE_NAME.get(str(lv.get("leave_type")), "Leave"),
@@ -115,7 +116,7 @@ async def report(request: Request, date_from: str = "", date_to: str = "", leave
     for lt, f in todo:   # pt.636 — tickets uploaded before the date check are read when HR opens the report (a few per visit)
         TC.schedule(lt, [f])
     return {"rows": rows[:max(1, min(limit, MAX_ROWS))], "total": len(rows), "summary": _summary(rows), "branches": branches,
-            "reminder_settings": {**await REM.settings(), "can_edit": LD.is_hr(actor), "time": f"{REM.REMIND_AT[0]:02d}:{REM.REMIND_AT[1]:02d}"}, "grace_days": TC.GRACE_DAYS,
+            "reminder_settings": {**await REM.settings(), "can_edit": LD.is_hr(actor), "time": f"{REM.REMIND_AT[0]:02d}:{REM.REMIND_AT[1]:02d}", "hr_time": f"{REM.HR_AT[0]:02d}:{REM.HR_AT[1]:02d}"}, "grace_days": TC.GRACE_DAYS,
             "can_export": await verify_permission(str(actor["employee_id"]), MODULE, "export"), "can_ask": LD.is_hr(actor),
             "zip_max_files": ZIP_MAX_FILES, "zip_max_mb": ZIP_MAX_MB}
 

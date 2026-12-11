@@ -19,6 +19,7 @@ import Colors from '../../../constants/Colors';
 import { BackButton } from '../../../components/BackButton';
 import { LeaveDocs } from '../../../components/leave/LeaveDocs';
 import { ReturnTicket } from '../../../components/leave/ReturnTicket';
+import { useConfirmSheet } from '../../../components/ConfirmSheet';
 
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
@@ -47,6 +48,7 @@ export default function ApproveLeave() {
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successAction, setSuccessAction] = useState<string | null>(null);
+  const { confirm, element: confirmSheet } = useConfirmSheet();
 
   useEffect(() => {
     loadLeaveDetails();
@@ -85,11 +87,24 @@ export default function ApproveLeave() {
 
   const handleApprove = async () => {
     if (!user?.employee_id || !leave_id) return;
+    const tc = leave?.ticket_check;   // pt.637 — ticket dates differ from the leave: seen, and confirmed when HR's setting asks for it
+    let ack = false;
+    if (tc?.state === 'mismatch' && tc?.confirm) {
+      const why = (tc.reasons || []).join('; ');
+      ack = await confirm({
+        title: 'Ticket dates differ from the leave',
+        lead: `${why.charAt(0).toUpperCase()}${why.slice(1)}.`,
+        tail: `${tc.text} · leave ${formatDate(leave.start_date)} → ${formatDate(leave.end_date)}. Approve the leave anyway?`,
+        confirmLabel: 'Approve anyway',
+        cancelLabel: 'Go back',
+      });
+      if (!ack) return;
+    }
     setProcessing(true);
     setError(null);
     
     try {
-      await leaveAPI.processLeave(leave_id as string, user.employee_id, 'approve');
+      await leaveAPI.processLeave(leave_id as string, user.employee_id, 'approve', undefined, ack);
       setSuccessAction('approved');
     } catch (err: any) {
       const msg = err?.response?.data?.detail || 'Failed to approve leave';
@@ -279,6 +294,11 @@ export default function ApproveLeave() {
           </View>
         )}
 
+        {/* pt.637 — the travel dates read from the ticket: the approver sees the warning HR sees, before approving */}
+        {!!leave?.ticket_check && leave.ticket_check.state !== 'none' && (
+          <TicketCheck tc={leave.ticket_check} leaveSpan={`${formatDate(leave.start_date)} → ${formatDate(leave.end_date)}`} />
+        )}
+
         {/* Error Message */}
         {error && (
           <View style={styles.errorBanner}>
@@ -365,7 +385,35 @@ export default function ApproveLeave() {
           </View>
         </View>
       </Modal>
+      {confirmSheet}
     </SafeAreaView>
+  );
+}
+
+const TC_LOOK: Record<string, { bg: string; fg: string; icon: any; title: string }> = {
+  mismatch: { bg: '#FEF2F2', fg: '#B91C1C', icon: 'warning', title: 'Ticket dates differ from the leave' },
+  ok: { bg: '#ECFDF5', fg: '#047857', icon: 'checkmark-circle', title: 'Ticket dates are within the leave' },
+  unread: { bg: '#FFFBEB', fg: '#92400E', icon: 'eye-outline', title: 'Ticket dates could not be read' },
+  reading: { bg: '#F8FAFC', fg: '#64748B', icon: 'time-outline', title: 'Reading the ticket dates…' },
+};
+
+function TicketCheck({ tc, leaveSpan }: { tc: any; leaveSpan: string }) {
+  const look = TC_LOOK[tc.state] || TC_LOOK.reading;
+  return (
+    <View style={[styles.detailsCard, { backgroundColor: look.bg, borderWidth: 1, borderColor: look.fg + '33' }]} testID="ticket-check-card" accessibilityLabel={`ticket-check-${tc.state}`}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Ionicons name={look.icon} size={18} color={look.fg} />
+        <Text style={{ flex: 1, fontSize: 14, fontWeight: '800', color: look.fg }} testID="ticket-check-title">{look.title}</Text>
+      </View>
+      {tc.state === 'mismatch' && (tc.reasons || []).map((r: string, i: number) => (
+        <Text key={i} style={{ fontSize: 13, color: '#7F1D1D', marginTop: 6, lineHeight: 19 }} testID={`ticket-check-reason-${i}`}>• {r.charAt(0).toUpperCase() + r.slice(1)}</Text>
+      ))}
+      {tc.state === 'unread' && <Text style={{ fontSize: 13, color: '#78350F', marginTop: 6, lineHeight: 19 }} testID="ticket-check-note">Please open the ticket above and compare its travel dates with the leave yourself.</Text>}
+      {(tc.state === 'mismatch' || tc.state === 'ok') && (
+        <Text style={{ fontSize: 12.5, color: '#475569', marginTop: 8 }} testID="ticket-check-text">{tc.text} · leave {leaveSpan}</Text>
+      )}
+      {tc.state === 'mismatch' && <Text style={{ fontSize: 12, color: '#64748B', marginTop: 6 }} testID="ticket-check-hint">You can still approve — this is a warning only. HR sees it too.</Text>}
+    </View>
   );
 }
 

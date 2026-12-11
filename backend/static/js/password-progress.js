@@ -14,6 +14,7 @@ async function renderPasswordProgress(c) {
   <div class="card" data-testid="pp-page" style="max-width:1200px">
     <h2 style="margin-top:0">Password Progress</h2>
     <p style="color:#666;font-size:13.5px;margin:0 0 14px">Who has set their own Nishka One password, and who is still on the default / reset one. Tap Remind to nudge them (once a day each).</p>
+    <div id="pp-noemail-jump" data-testid="pp-noemail-jump" style="font-size:13px;margin:-6px 0 12px"></div>
     <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
       <div style="flex:1;min-width:260px">
         <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:6px"><span data-testid="pp-done-count" style="color:#047857">${s.done} of ${s.total} set their own password</span><span data-testid="pp-pct">${pct}%</span></div>
@@ -46,9 +47,55 @@ async function renderPasswordProgress(c) {
         ${[[1, 'Last 24 hours'], [7, 'Last 7 days'], [30, 'Last 30 days']].map(([v, l]) => '<option value="' + v + '"' + (v === 7 ? ' selected' : '') + '>' + l + '</option>').join('')}</select></div>
     <p style="color:#666;font-size:12.5px;margin:6px 0 10px">WhatsApp / e-mail sign-in codes that failed — usually a wrong mobile number or e-mail on the profile. Fix the profile so the person is not locked out.</p>
     <div id="pp-delivery" data-testid="pp-delivery"><p style="color:#999">Loading…</p></div>
+  </div>
+  <div class="card" data-testid="pp-noemail-card" style="max-width:1200px;margin-top:16px">
+    <h3 style="margin:0;color:#C04365">Staff without an e-mail <span id="pp-noemail-count" data-testid="pp-noemail-count" style="font-size:13px;color:#6B7280;font-weight:600"></span></h3>
+    <p style="color:#666;font-size:12.5px;margin:6px 0 10px">Sign-in codes go by e-mail. These people have no e-mail on their profile, so their codes still go by WhatsApp. Type the address and press Save — from then on their codes go by e-mail and no WhatsApp message is used.</p>
+    <div id="pp-noemail-msg" data-testid="pp-noemail-msg" style="font-size:12.5px;min-height:18px;margin-bottom:4px"></div>
+    <div id="pp-noemail" data-testid="pp-noemail"><p style="color:#999">Loading…</p></div>
   </div>`;
   _ppPaint();
   _ppDelivery(7);
+  _ppNoEmail();
+}
+
+/* pt.637 — staff with no e-mail on file: HR adds one here and their sign-in codes stop going by WhatsApp */
+let _ppNoEmailRows = [];
+async function _ppNoEmail() {
+  const box = document.getElementById('pp-noemail');
+  if (!box) return;
+  const r = await fetch(API + '/signin-security/no-email');
+  const d = await r.json();
+  if (!r.ok) { box.innerHTML = '<p style="color:#DC2626">' + _ppEsc(d.detail || 'Could not load') + '</p>'; return; }
+  _ppNoEmailRows = d.rows;
+  const jump = document.getElementById('pp-noemail-jump'), card = document.querySelector('[data-testid=pp-noemail-card]');
+  if (jump) jump.innerHTML = d.count ? '<a href="#" data-testid="pp-noemail-jump-link" onclick="document.querySelector(\'[data-testid=pp-noemail-card]\').scrollIntoView({behavior:\'smooth\'});return false" style="color:#92400E;font-weight:700">'
+    + d.count + ' staff ' + (d.count === 1 ? 'has' : 'have') + ' no e-mail on file — their sign-in codes still go by WhatsApp. Show them ↓</a>' : '';
+  if (window._ppGoNoEmail && card) { window._ppGoNoEmail = false; card.scrollIntoView(); }
+  document.getElementById('pp-noemail-count').textContent = d.count ? '· ' + d.count + (d.count === 1 ? ' person' : ' people') + (d.no_mobile ? ' (' + d.no_mobile + ' with no mobile either)' : '') : '';
+  if (!d.rows.length) { box.innerHTML = '<p data-testid="pp-noemail-empty" style="color:#047857;font-weight:700">Everyone has an e-mail on file — no sign-in code goes by WhatsApp.</p>'; return; }
+  const th = 'padding:8px;text-align:left;font-size:11.5px;color:#6B7280;text-transform:uppercase', td = 'padding:8px;border-top:1px solid #F3F4F6;font-size:13px;vertical-align:middle';
+  box.innerHTML = (d.email_first ? '' : '<p data-testid="pp-noemail-off" style="color:#92400E;font-size:12.5px">“E-mail only” is switched off in Settings → sign-in codes, so codes currently go to WhatsApp and e-mail at once for everyone.</p>')
+    + '<div style="overflow:auto"><table data-testid="pp-noemail-table" style="width:100%;border-collapse:collapse"><tr style="background:#F9FAFB">'
+    + ['Employee', 'Store / department', 'Sign-in codes go to', 'E-mail to add'].map(t => '<th style="' + th + '">' + t + '</th>').join('') + '</tr>'
+    + d.rows.map((x, i) => '<tr data-testid="pp-noemail-row-' + _ppEsc(x.employee_id) + '"><td style="' + td + '"><b>' + _ppEsc(x.name) + '</b> <span style="color:#9CA3AF;font-size:11.5px">' + _ppEsc(x.employee_id) + '</span>'
+      + (x.designation ? '<br><span style="color:#6B7280;font-size:11.5px">' + _ppEsc(x.designation) + '</span>' : '') + '</td>'
+      + '<td style="' + td + '">' + _ppEsc(x.branch || '—') + (x.department ? '<br><span style="color:#6B7280;font-size:11.5px">' + _ppEsc(x.department) + '</span>' : '') + '</td>'
+      + '<td style="' + td + '" data-testid="pp-noemail-to-' + _ppEsc(x.employee_id) + '">' + (x.mobile ? 'WhatsApp ' + _ppEsc(x.mobile) : '<b style="color:#B91C1C">No mobile either — cannot get a code</b>')
+      + (x.mistyped ? '<br><span data-testid="pp-noemail-typo-' + _ppEsc(x.employee_id) + '" style="color:#92400E;font-size:11.5px">E-mail on file looks mistyped: ' + _ppEsc(x.mistyped) + '</span>' : '') + '</td>'
+      + '<td style="' + td + ';white-space:nowrap"><input id="pp-noemail-input-' + i + '" data-testid="pp-noemail-input-' + _ppEsc(x.employee_id) + '" data-keep-case="1" type="email" value="' + _ppEsc(x.mistyped || '') + '" placeholder="name@example.com" style="padding:6px 9px;border:1px solid #ccc;border-radius:8px;min-width:230px">'
+      + ' <button class="btn" data-testid="pp-noemail-save-' + _ppEsc(x.employee_id) + '" onclick="_ppNoEmailSave(' + i + ')" style="background:#C04365;color:#fff;font-weight:700">Save</button></td></tr>').join('')
+    + '</table></div>';
+}
+async function _ppNoEmailSave(i) {
+  const x = _ppNoEmailRows[i], v = document.getElementById('pp-noemail-input-' + i).value.trim(), msg = document.getElementById('pp-noemail-msg');
+  if (!v) { msg.innerHTML = '<span style="color:#DC2626">Type the e-mail address first</span>'; return; }
+  const r = await fetch(API + '/signin-security/contact/' + encodeURIComponent(x.employee_id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: v }) });
+  const d = await r.json();
+  if (!r.ok) { msg.innerHTML = '<span style="color:#DC2626">' + _ppEsc(d.detail || 'Could not save') + '</span>'; return; }
+  await _ppNoEmail();
+  msg.innerHTML = d.email_used ? '<span data-testid="pp-noemail-saved" style="color:#047857;font-weight:700">Saved ✓ ' + _ppEsc(x.name) + '’s sign-in codes now go by e-mail to ' + _ppEsc(d.email_used) + '</span>'
+    : '<span data-testid="pp-noemail-typo-msg" style="color:#B91C1C;font-weight:700">Saved, but this address looks mistyped — please check it, the codes still go by WhatsApp</span>';
 }
 
 async function _ppDelivery(days) {

@@ -108,6 +108,7 @@ export default function TeamAttendance() {
         <TouchableOpacity
           style={[styles.tab, activeTab === 'today' && styles.tabActive]}
           onPress={() => setActiveTab('today')}
+          testID="team-tab-today"
         >
           <Text style={[styles.tabText, activeTab === 'today' && styles.tabTextActive]}>
             Today's Status
@@ -116,6 +117,7 @@ export default function TeamAttendance() {
         <TouchableOpacity
           style={[styles.tab, activeTab === 'leaves' && styles.tabActive]}
           onPress={() => setActiveTab('leaves')}
+          testID="team-tab-leaves"
         >
           <Text style={[styles.tabText, activeTab === 'leaves' && styles.tabTextActive]}>
             Leave Requests ({pendingLeaves.length})
@@ -233,6 +235,11 @@ export default function TeamAttendance() {
                   {!!leave.document && (leave.document.missing || leave.document.count > 0) && (
                     <Text style={{ fontSize: 12, fontWeight: '700', marginTop: 4, color: leave.document.missing ? '#B91C1C' : '#047857' }} testID={`leave-doc-flag-${leave.leave_id}`}>
                       {leave.document.missing ? `${leave.document.label} missing — cannot be approved yet` : `${leave.document.label} attached (${leave.document.count})`}
+                    </Text>
+                  )}
+                  {leave.ticket_check?.state === 'mismatch' && (
+                    <Text style={{ fontSize: 12, fontWeight: '700', marginTop: 2, color: '#B91C1C' }} testID={`leave-ticket-flag-${leave.leave_id}`}>
+                      Ticket dates differ from the leave — check before approving
                     </Text>
                   )}
                   

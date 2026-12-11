@@ -3,6 +3,8 @@
 // Opens for whoever holds 'Leave Documents Report' in the Permission Center (HR by default; Super Admin / 007 always).
 // pt.636 — reminder settings (limit before a request is flagged to HR, manager's daily list), 'Needs HR decision', and the travel
 // dates read from the ticket with a warning when they fall outside the leave (HR can correct a wrong reading).
+// pt.637 — settings: the approver confirms 'Approve anyway' on that warning (switch) + HR's one summary e-mail at 10:00; a leave approved
+// although the dates differed says who approved it.
 let _ldState = { date_from: '', date_to: '', leave_type: '', status: '', branch: '', docs: 'all', q: '', data: null, timer: null, fix: '', cfgOpen: false };
 const _LD_STATUS = { pending: ['#92400E', '#FEF3C7'], approved: ['#047857', '#D1FAE5'], rejected: ['#B91C1C', '#FEE2E2'], cancelled: ['#475569', '#F1F5F9'] };
 const _LD_TC = { ok: ['#047857', '#ECFDF5'], mismatch: ['#B91C1C', '#FEF2F2'], unread: ['#92400E', '#FFFBEB'], reading: ['#64748b', '#F8FAFC'] };
@@ -93,19 +95,24 @@ function _ldSettings(c) {
   el.innerHTML = '<details data-testid="ld-cfg"' + (_ldState.cfgOpen ? ' open' : '') + ' ontoggle="_ldState.cfgOpen=this.open" style="border:1px solid #E2E8F0;border-radius:10px;padding:9px 12px;margin:4px 0 12px;background:#FCFCFD">'
     + '<summary data-testid="ld-cfg-toggle" style="cursor:pointer;font-weight:700;font-size:13px">Reminder settings <span data-testid="ld-cfg-now" style="font-weight:400;color:#64748b">· every day at ' + _ldEsc(c.time)
     + ' · HR is told after ' + c.limit + ' reminder' + (c.limit === 1 ? '' : 's') + ' · ' + (c.after_limit === 'stop' ? 'then the employee is not reminded any more' : 'the employee is still reminded after that')
-    + ' · manager’s daily list ' + (c.manager_list ? 'on' : 'off') + '</span></summary>'
+    + ' · manager’s daily list ' + (c.manager_list ? 'on' : 'off') + ' · HR summary e-mail at ' + _ldEsc(c.hr_time || '10:00') + '</span></summary>'
     + '<div style="' + row + '"><b style="min-width:230px">Tell HR after</b><input type="number" min="1" max="30" id="ld-cfg-limit" data-testid="ld-cfg-limit" value="' + c.limit + '" style="' + inp + ';width:64px"' + dis + '> reminders without the document <span style="color:#94A3B8;font-size:12px">(the request shows as “Needs HR decision”)</span></div>'
     + '<div style="' + row + '"><b style="min-width:230px">After that, the employee</b><select id="ld-cfg-after" data-testid="ld-cfg-after" style="' + inp + '"' + dis + '><option value="keep"' + (c.after_limit !== 'stop' ? ' selected' : '') + '>is still reminded every day</option><option value="stop"' + (c.after_limit === 'stop' ? ' selected' : '') + '>is not reminded any more</option></select></div>'
     + '<div style="' + row + '"><b style="min-width:230px">Daily list to the approving manager</b><label><input type="checkbox" id="ld-cfg-list" data-testid="ld-cfg-list"' + (c.manager_list ? ' checked' : '') + dis + '> Send it (app note)</label>'
     + '<label><input type="checkbox" id="ld-cfg-wa" data-testid="ld-cfg-wa"' + (c.manager_whatsapp ? ' checked' : '') + dis + '> also by WhatsApp</label>'
     + '<label><input type="checkbox" id="ld-cfg-mail" data-testid="ld-cfg-mail"' + (c.manager_email ? ' checked' : '') + dis + '> also by e-mail</label></div>'
+    + '<div style="' + row + '"><b style="min-width:230px">Ticket dates differ from the leave</b><label><input type="checkbox" id="ld-cfg-confirm" data-testid="ld-cfg-confirm"' + (c.approve_confirm !== false ? ' checked' : '') + dis
+    + '> The approving manager must confirm “Approve anyway”</label> <span style="color:#94A3B8;font-size:12px">(the warning itself is always shown on the approval screen)</span></div>'
+    + '<div data-testid="ld-cfg-hr" style="font-size:12.5px;color:#64748b;margin:9px 0">HR gets <b>one e-mail and one app note at ' + _ldEsc(c.hr_time || '10:00')
+    + '</b> every morning listing every request that needs a decision — instead of a note for each request. Nothing is sent when none is waiting.</div>'
     + (c.can_edit ? '<button class="btn btn-primary btn-sm" data-testid="ld-cfg-save" onclick="_ldSaveCfg()">Save reminder settings</button>' : '<p style="font-size:12px;color:#94A3B8;margin:4px 0 0">Only HR can change these.</p>')
     + '</details>';
 }
 async function _ldSaveCfg() {
   _ldMsg('');
   const body = { limit: parseInt(document.getElementById('ld-cfg-limit').value, 10) || 0, after_limit: document.getElementById('ld-cfg-after').value,
-                 manager_list: document.getElementById('ld-cfg-list').checked, manager_whatsapp: document.getElementById('ld-cfg-wa').checked, manager_email: document.getElementById('ld-cfg-mail').checked };
+                 manager_list: document.getElementById('ld-cfg-list').checked, manager_whatsapp: document.getElementById('ld-cfg-wa').checked, manager_email: document.getElementById('ld-cfg-mail').checked,
+                 approve_confirm: document.getElementById('ld-cfg-confirm').checked };
   try {
     const r = await fetch(API + '/leave/doc-reminders/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json();
@@ -121,7 +128,9 @@ function _ldTicket(r) {
   if (!t || t.state === 'none') return '';
   const c = _LD_TC[t.state] || _LD_TC.reading;
   let inner = _ldEsc(t.text);
-  if (t.state === 'mismatch') inner = '<b>Ticket dates differ</b> — ' + _ldEsc(t.reasons.join('; ')) + '<br><span style="color:#475569">' + _ldEsc(t.text) + ' · leave ' + _ldDmy(r.start_date) + ' → ' + _ldDmy(r.end_date) + '</span>';
+  if (t.state === 'mismatch') inner = '<b>Ticket dates differ</b> — ' + _ldEsc(t.reasons.join('; ')) + '<br><span style="color:#475569">' + _ldEsc(t.text) + ' · leave ' + _ldDmy(r.start_date) + ' → ' + _ldDmy(r.end_date) + '</span>'
+    + (r.ticket_warning ? '<br><span data-testid="ld-tw-' + r.leave_id + '" style="color:#475569">Approved by ' + _ldEsc(r.ticket_warning.by_name) + ' on ' + _ldDmy(r.ticket_warning.day) + ' with this warning'
+      + (r.ticket_warning.confirmed ? ' — confirmed “Approve anyway”' : r.ticket_warning.via === 'link' ? ' — from the e-mail / WhatsApp approval page' : '') + '</span>' : '');
   else if (t.state === 'ok') inner = _ldEsc(t.text) + ' — within the leave';
   return '<div data-testid="ld-tc-' + r.leave_id + '" data-state="' + t.state + '" style="margin-top:6px;padding:6px 9px;border-radius:8px;font-size:12px;line-height:1.45;background:' + c[1] + ';color:' + c[0] + '">' + inner + '</div>';
 }
