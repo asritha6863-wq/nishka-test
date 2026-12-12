@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from database import db
-from routes.ticket_escalation import (LOG, SETTINGS_COL, UAE, OPEN_FOR_ESCALATION, _app_url, _base_url, _ddmm, _dt, _gate, _now, _ping, _summary,
+from routes.ticket_escalation import (LOG, SETTINGS_COL, UAE, OPEN_FOR_ESCALATION, _app_url, _ddmm, _dt, _gate, _now, _ping, _summary,
                                       board_access, engine_settings, ticket_link)
 
 logger = logging.getLogger(__name__)
@@ -471,7 +471,7 @@ async def finance_review(alert_id: str, body: NoteIn, request: Request):
     wa = f"✅ Reviewed by Finance · {a.get('cashier')} · {a.get('store_id')} | {lead} | Register: {_app_url()}/tickets/pm-register"
     rows = [await _ping(eid, f"✅ Reviewed by Finance · {a.get('cashier')}", lead, wa, "pm_coaching_reviewed", tid) for eid in people]
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": tid, "action": "coaching_reviewed", "performed_by": e["by"], "performed_by_name": e["by_name"],
-                                         "details": f"Finance reviewed the repeat-corrections alert" + (f": {e['note']}" if e["note"] else ""), "created_at": now})
+                                         "details": "Finance reviewed the repeat-corrections alert" + (f": {e['note']}" if e["note"] else ""), "created_at": now})
     await db[LOG].insert_one({"log_id": str(uuid.uuid4()), "kind": "pm_review", "ticket_id": tid, "alert_id": alert_id, "cashier_id": a.get("cashier_id"), "at": now.isoformat(), "by": e["by"], "notified": rows, "summary": lead})
     return {"success": True, "review": e, "notified": rows}
 

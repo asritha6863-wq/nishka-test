@@ -25,7 +25,6 @@ from helpers.session_auth import current_actor, actor_rank
 from helpers.org import ACTIVE_FILTER  # pt.305 — line-manager lookup
 import logging
 logger = logging.getLogger(__name__)
-from helpers.pdf_table import generate_table_pdf
 from routes import procurement_alerts as alerts  # pt.276 — approval notifications + aging
 from routes import procurement_catalog as catalog  # pt.283 — categories, catalogue chips, attachments
 from routes import procurement_budget as budget  # pt.285 — monthly budgets per category + over-budget check

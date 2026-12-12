@@ -979,7 +979,7 @@ async def create_asset(body: AssetIn, request: Request):
            "assigned_to": who, "assigned_at": ts if who else None, "acknowledged_at": ts if who else None, "pending_handover": None, "purchase": _clean_purchase(body.purchase),
            "useful_life_years": body.useful_life_years, "depreciation_pct": body.depreciation_pct, "seats": body.seats, "notes": (body.notes or "").strip(), "ticket_id": None, "pr_id": None,
            "created_at": ts, "updated_at": ts, "created_by": _who(actor),
-           "history": [_hist(actor, "created", f"Added to the register" + (f" — already in use by {who['name']}" if who else ""))]}
+           "history": [_hist(actor, "created", "Added to the register" + (f" — already in use by {who['name']}" if who else ""))]}
     await db.it_assets.insert_one(doc)
     return enrich({k: v for k, v in doc.items() if k != "_id"}, await get_settings())
 

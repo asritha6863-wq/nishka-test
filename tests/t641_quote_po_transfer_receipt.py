@@ -10,7 +10,7 @@ Run:  nohup python3 /app/tests/t641_quote_po_transfer_receipt.py > /tmp/t641.log
 import asyncio
 import itertools
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import requests
 
@@ -61,7 +61,7 @@ def J(r):
 def scan_doc(sid, pr_id, ref, lines):
     now = iso()
     return {"scan_id": sid, "file_id": f"{sid}-file", "file": {"file_id": f"{sid}-file", "name": f"{ref}.pdf", "size": 1234, "content_type": "application/pdf"}, "via": "web", "status": "pending",
-            "created_by": MGR, "created_at": now, "updated_at": now, "pr_id": None, "pr_number": None, "po_id": None, "po_number": None, "for_pr_id": pr_id, "doc_type": "quotation", "confidence": "high",
+            "created_by": MGR, "created_at": now, "updated_at": now, "pr_id": None, "pr_number": None, "po_id": None, "po_number": None, "for_pr_id": pr_id, "doc_type": "quotation", "confidence": 0.95,
             "supplier": {"name": "QA641 Tech Supplies", "contact_person": "QA Seller", "phone": "+971 4 000 0641", "email": "sales-qa641@example.com", "address": "QA641 street, Dubai", "trn": "100000000000641"},
             "supplier_match": {"supplier_id": "qa641", "name": "QA641 Tech Supplies"}, "ref_no": ref, "doc_date": "2026-12-10", "valid_until": None, "currency": "AED", "lines": lines,
             "subtotal": sum(x["total"] for x in lines), "vat_amount": round(sum(x["total"] for x in lines) * 0.05, 2), "total": round(sum(x["total"] for x in lines) * 1.05, 2),

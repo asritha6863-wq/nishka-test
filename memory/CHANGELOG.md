@@ -1,3 +1,12 @@
+## pt.641 — 2026-12-12
+- **Quotation on an existing request → purchase order**: scan or type the supplier's quotation on a request; its prices are matched to the request's own lines, the request is re-priced, and the difference against the approved amount is shown (above / below / same) on the request, the comparison, the PO window and the history. A higher quotation is allowed, never blocked. 'Create PO' from a chosen quotation carries its supplier and prices; the supplier's missing phone / TRN / address / contact are filled from the quotation (an e-mail on file is kept).
+- **IT purchase orders**: Prepared by = the person who raises the PO → Checked and Verified by = IT Head → Approved by = Operations Head, in that order; the preparer cannot approve his own PO. Older POs keep their boxes.
+- **Tickets**: an approved purchase waiting for its PO is 'your turn' work for the category's PO owners and Category Head in My Tickets. 'Transfer' moves a ticket to a colleague of the same department; 'Loop in' only adds a person; a payment-mode correction can never be transferred.
+- **Setup / device tickets** close when the named receiver confirms (at once when every step is ticked, otherwise on the last tick).
+- **Payment-mode correction**: when the store answers 'not fixed' the owner corrects again and the store is asked again; every try stays on the ticket.
+- Tests: t641_quote_po_transfer_receipt (46) · ui641_quote_po_transfer_receipt (72, phone + portal) · regression t624 · testing agent iteration_671 (no product defects; its 10 driver failures were fixed in ui641). Lint (ruff F) clean on the touched files.
+
+
 ## pt.640 — 2026-12-11
 - **Chatbot understands Malayalam and English** on WhatsApp (Malayalam letters or Malayalam typed in English letters). Standard: the answer is always English, text only.
 - **Chatbot settings in the portal** (Nishka AI Assistant → WhatsApp replies, Super Admin): 'Language of the answer' — Always English / Same language as the question / English + Malayalam; 'Voice reply' — Text only / Text + WhatsApp voice note / Text + a Listen link (kept 7 days, plays without signing in). A refused voice note falls back to the Listen link.
