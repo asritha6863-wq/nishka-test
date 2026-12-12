@@ -196,7 +196,7 @@ function Shell() {
       )}
       <main className={EMBED ? 'px-1 py-1 max-w-[1400px]' : 'px-5 sm:px-8 py-7 max-w-[1400px]'}>
         <BuildBanner />
-        {(() => { const k = guardKey(loc.pathname); return Array.isArray(me?.pages) && k && !me.pages.includes(k) && (k !== '/' || loc.pathname === '/'); })() ? <NoAccess route={guardKey(loc.pathname)} /> : <Routes>
+        {(() => { const k = loc.pathname === '/quote-scan' && new URLSearchParams(loc.search).get('pr_id') ? null : guardKey(loc.pathname); return Array.isArray(me?.pages) && k && !me.pages.includes(k) && (k !== '/' || loc.pathname === '/'); })() ? <NoAccess route={guardKey(loc.pathname)} /> : <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/approvals" element={<Approvals />} />
           <Route path="/requisitions" element={<Requisitions />} />

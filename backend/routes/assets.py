@@ -1069,6 +1069,8 @@ async def confirm_all(body: NoteIn, request: Request):
         if a.get("ticket_id"):
             await db.tickets.update_one({"ticket_id": a["ticket_id"], "status": {"$ne": "closed"}}, {"$set": {"status": "closed", "closed_at": datetime.now(timezone.utc), "resolved_at": datetime.now(timezone.utc), "store_confirmed": True, "store_confirmed_by": eid,
                                                                                                              "resolution_notes": f"{ASSET_TYPES[a['type']]['label']} {a['tag']} handed over by IT and received by {actor.get('name') or eid}", "updated_at": datetime.now(timezone.utc)}})
+        from routes.ticket_setup import receipt_confirmed
+        await receipt_confirmed(a.get("pr_id"), eid, actor.get("name") or eid, f"{ASSET_TYPES[a['type']]['label']} {a['tag']}")
     for hb, tags in by_handler.items():
         await _notify(hb, f"{len(tags)} item{'s' if len(tags) != 1 else ''} received by {actor.get('name') or eid}", ", ".join(tags) + f" — now assigned to {actor.get('name') or eid}.", rows[0]["asset_id"])
     return {"ok": True, "confirmed": len(rows), "tags": [a["tag"] for a in rows]}
@@ -1226,6 +1228,8 @@ async def confirm_receipt(asset_id: str, body: NoteIn, request: Request):
                                                  "performed_by_name": actor.get("name") or "", "details": f"{label} {a['tag']} received — ticket closed", "created_at": now})
             if t.get("assigned_to"):
                 await _notify(t["assigned_to"], f"{t.get('ticket_number')} closed", f"{actor.get('name') or eid} confirmed receipt of {a['tag']}; the ticket is closed.", asset_id)
+    from routes.ticket_setup import receipt_confirmed   # the device setup ticket of this purchase closes when its receiver confirms
+    await receipt_confirmed(a.get("pr_id"), eid, actor.get("name") or eid, f"{ASSET_TYPES[a['type']]['label']} {a['tag']}")
     return await get_asset(asset_id, request)
 
 

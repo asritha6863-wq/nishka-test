@@ -19,6 +19,7 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const canComplete = !!d && (ticket.assigned_to === employeeId || !!isAdmin) && OPEN.includes(ticket.status) && !d.corrected;
+  const again = !!d && !d.corrected && (d.attempts || []).length > 0;   // the store said "not fixed" → correct again → the store is asked again
   const fix = useFixPhotos(canComplete);   // pt.594 — BEFORE / AFTER screenshots are required to finish
   if (!d) return null;
   const complete = async () => {
@@ -53,12 +54,15 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
       {!!d.reason && row('Reason', d.reason, 'pm-reason-v')}
       {row('Approval', `${d.approval_rule}${d.approved_at ? ` · approved ${uaeDateTime(d.approved_at)}` : ticket.status === 'pending_approval' ? ' · waiting' : ''}`, 'pm-approval')}
       {row('Corrected by', d.owner?.name ? `${d.owner.name} only — cannot be reassigned` : 'IT', 'pm-owner')}
+      {(d.attempts || []).map((a: any, i: number) => (   // corrected before, the store said "not fixed" → corrected again below
+        <Text key={i} style={styles.attempt} testID={`pm-attempt-${i}`}>Corrected {uaeDateTime(a.at)} by {a.by_name} — the store said it is not fixed{a.not_fixed?.by_name ? ` (${a.not_fixed.by_name})` : ''}{a.not_fixed?.reason ? `: “${a.not_fixed.reason}”` : ''}</Text>
+      ))}
       {d.corrected && row('Corrected in JewelStep', `${uaeDateTime(d.corrected.at)} by ${d.corrected.by_name}${d.corrected.note ? ` — ${d.corrected.note}` : ''}`, 'pm-corrected')}
       {(d.finance_notified || []).length > 0 && <Text style={styles.fin} testID="pm-finance">Finance told: {(d.finance_notified || []).map((f: any) => f.event.replace('_', ' ')).join(', ')}</Text>}
       {canComplete && (
         <View style={styles.action} testID="pm-complete-panel">
-          <Text style={styles.actionTitle}>Done in JewelStep?</Text>
-          <Text style={styles.actionHint}>Record it here — the store head and Finance are told and the store confirms. Generic "Resolve" is disabled for this ticket.</Text>
+          <Text style={styles.actionTitle}>{again ? 'Corrected it again in JewelStep?' : 'Done in JewelStep?'}</Text>
+          <Text style={styles.actionHint} testID={again ? 'pm-again-hint' : undefined}>{again ? 'The store said the last correction is not right. Correct it again and record it here — the store is asked to confirm again.' : 'Record it here — the store head and Finance are told and the store confirms. Generic "Resolve" is disabled for this ticket.'}</Text>
           <TextInput style={styles.input} value={note} onChangeText={setNote} placeholder="Note (optional) — e.g. corrected on bill 24518, day-end re-run" placeholderTextColor={Colors.textDisabled} testID="pm-complete-note" />
           <FixPhotos fix={fix} />
           <TouchableOpacity style={[styles.btn, !fix.ready && { opacity: 0.55 }]} onPress={complete} disabled={busy} testID="pm-complete-btn">
@@ -66,7 +70,7 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
           </TouchableOpacity>
         </View>
       )}
-      {!canComplete && OPEN.includes(ticket.status) && !d.corrected && <Text style={styles.wait} testID="pm-waiting">Waiting for {d.owner?.name ? String(d.owner.name).split(' ')[0] : 'IT'} to correct it in JewelStep.</Text>}
+      {!canComplete && OPEN.includes(ticket.status) && !d.corrected && <Text style={styles.wait} testID="pm-waiting">Waiting for {d.owner?.name ? String(d.owner.name).split(' ')[0] : 'IT'} to correct it {again ? 'again ' : ''}in JewelStep.</Text>}
     </View>
   );
 }
@@ -83,6 +87,7 @@ const styles = StyleSheet.create({
   k: { width: 110, fontSize: 12, color: Colors.textSecondary, fontWeight: '600' },
   v: { flex: 1, fontSize: 13, color: Colors.textPrimary, fontWeight: '600' },
   fin: { fontSize: 11.5, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 4 },
+  attempt: { fontSize: 11.5, color: '#B45309', backgroundColor: '#FEF3C7', borderRadius: 8, padding: 8, marginTop: 6, lineHeight: 16, fontWeight: '600' },
   action: { marginTop: 12, padding: 12, borderRadius: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: '#FDE68A' },
   actionTitle: { fontSize: 13.5, fontWeight: '800', color: Colors.textPrimary },
   actionHint: { fontSize: 11.5, color: Colors.textSecondary, lineHeight: 16, marginTop: 2, marginBottom: 10 },

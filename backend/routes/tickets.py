@@ -1172,6 +1172,35 @@ async def _worklist(query: dict) -> list:
     return open_ + closed
 
 
+async def po_todo_ticket_ids(eid: str) -> list:
+    """Tickets whose purchase request is fully approved and waits for a PO THIS person raises (the category's PO owners — else the
+    Procurement team — and its Category Head). Read from the requests themselves, so it is right for requests approved before today too."""
+    if not eid:
+        return []
+    from routes import procurement as proc
+    rows = await db.proc_requisitions.find({"status": "approved", "po_id": None, "ticket_id": {"$nin": [None, ""]}, "request_type": {"$in": [None, "purchase"]}},
+                                           {"_id": 0, "ticket_id": 1, "category_id": 1, "category_owner_ids": 1, "external_po": 1}).to_list(300)
+    rows = [r for r in rows if not (r.get("external_po") or {}).get("po_number")]
+    if not rows:
+        return []
+    settings, teams, out = await proc.get_settings(), {}, []
+    for r in rows:
+        cid = r.get("category_id") or ""
+        if cid not in teams:
+            teams[cid] = await proc.po_handler_ids({"category_id": cid}, settings)
+        if eid in teams[cid] or eid in [str(x) for x in r.get("category_owner_ids") or []]:
+            out.append(r["ticket_id"])
+    return out
+
+
+def _stamp_po_todo(rows: list, todo: list) -> list:
+    """`proc_todo` → the app lists the ticket under 'To work on' with a 'Raise the PO' tag instead of 'Pending'."""
+    for t in rows:
+        if t.get("ticket_id") in todo and t.get("status") not in _DONE and not t.get("setup_for_pr"):
+            t["proc_todo"] = True
+    return rows
+
+
 @router.get("/tickets/team/{employee_id}")
 async def get_team_tickets(employee_id: str, status: Optional[str] = None, limit: int = 50, skip: int = 0, worklist: bool = False):
     """Get tickets created by the manager/director's team (their store/branch staff)."""
@@ -1366,6 +1395,8 @@ async def get_tickets(
         query = {"$and": [query, mine]} if query else mine
     if worklist:  # pt.536 — IT Queue / All Tickets list: filters + urgent-first order happen in the app
         rows = await _worklist(query)
+        if viewer_id or assigned_to:
+            _stamp_po_todo(rows, await po_todo_ticket_ids(str(viewer_id or assigned_to)))
         return {"tickets": rows, "total": len(rows), "limit": len(rows), "skip": 0}
     
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
@@ -1515,6 +1546,7 @@ async def get_ticket(ticket_id: str, request: Request):
     from routes.ticket_delete import can_delete   # pt.585 — SuperAdmin / 007: delete a test or mistaken ticket
     ticket["can_delete"] = can_delete(_actor)
     ticket["can_send_to_procurement"] = await can_send_to_procurement(ticket, _viewer)   # pt.626
+    ticket["proc_action"] = await proc_action_for(ticket, _viewer)   # approved purchase waiting for its PO → work for the PO handler
     from routes.ticket_edit import edit_rights   # pt.588 — raiser edits · approver / IT fix the type within the department
     ticket["edit_rights"] = await edit_rights(ticket, _actor)
     from routes.ticket_extra_approval import can_ask_extra   # pt.595
@@ -1634,6 +1666,21 @@ async def can_send_to_procurement(ticket: dict, eid: str) -> bool:
     return await may_send_to_procurement(ticket, eid)
 
 
+async def proc_action_for(ticket: dict, eid: str) -> Optional[dict]:
+    """The purchase request behind this ticket is fully approved and waits for its PO → the PO handler sees 'raise the PO' on the ticket."""
+    lp = ticket.get("linked_pr") or {}
+    if not eid or not lp.get("pr_id") or ticket.get("setup_for_pr") or ticket.get("status") in _DONE:
+        return None
+    from routes import procurement as proc
+    pr = await db.proc_requisitions.find_one({"pr_id": lp["pr_id"]}, {"_id": 0, "pr_id": 1, "number": 1, "status": 1, "po_id": 1, "external_po": 1, "request_type": 1, "category_id": 1, "category_owner_ids": 1, "approved_est_total": 1})
+    if not pr or pr.get("status") != "approved" or pr.get("po_id") or (pr.get("external_po") or {}).get("po_number") or (pr.get("request_type") or "purchase") != "purchase":
+        return None
+    if eid not in await proc.po_handler_ids(pr):
+        return None
+    return {"kind": "create_po", "pr_id": pr["pr_id"], "number": pr.get("number"), "approved_total": pr.get("approved_est_total"),
+            "label": f"{pr.get('number')} is fully approved — put the supplier's quotation on it and raise the purchase order"}
+
+
 @router.post("/tickets/{ticket_id}/hardware-decision")
 async def set_hardware_decision(ticket_id: str, body: HardwareDecisionIn, request: Request):
     """pt.308 — IT records Repair / Replace (buy) / Reuse spare on a hardware ticket. 'Replace (buy)' unlocks Send to Procurement."""
@@ -1728,9 +1775,11 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     has_full_access = "assign" in helpdesk_perms or "update" in helpdesk_perms
     
     # My Tickets - tickets created by user, assigned to user, or pending their approval
+    todo = await po_todo_ticket_ids(employee_id)
     my_query = {"$or": [
         {"created_by": employee_id},
         {"assigned_to": employee_id},
+        *([{"ticket_id": {"$in": todo}}] if todo else []),
     ]}
     my_query["status"] = {"$nin": ["closed", "resolved", "rejected"]}
     counts["my-tickets"] = await db.tickets.count_documents(my_query)
@@ -1790,6 +1839,8 @@ async def _guard_confirmer(ticket: dict, request: Request) -> None:
         return
     me = str(actor.get("employee_id") or "")
     raised = me == str(ticket.get("created_by") or "")
+    if ticket.get("setup_for_pr") and not raised:   # a device / software setup closes when the person who receives it confirms the hand-over — nobody else
+        raise HTTPException(status_code=403, detail=f"Only {ticket.get('created_by_name') or 'the person receiving this setup'} can confirm the hand-over — the ticket closes when they do")
     if not raised and me in (str(ticket.get("assigned_to") or ""), str(ticket.get("resolved_by") or "")):
         raise HTTPException(status_code=403, detail="You cannot confirm your own fix — the person who raised the ticket has to")
     if not (raised or (actor.get("role") or "").strip().lower() in _CONFIRM_ROLES or await may_confirm_escalated(me)):
@@ -2397,18 +2448,20 @@ async def reopen_not_fixed(ticket: dict, rejected_by: str, rejecter_name: str, r
     """Shared by the app's 'Not fixed' and the store's e-mail link (pt.593): back to IT, resolver told."""
     ticket_id = ticket["ticket_id"]
     now = datetime.now(timezone.utc)
-    
-    await db.tickets.update_one(
-        {"ticket_id": ticket_id},
-        {"$set": {
-            "status": "in_progress",  # Reopen for IT to work on again
-            "store_confirmed": False,
-            "resolution_rejected_at": now,
-            "resolution_rejected_by": rejected_by,
-            "resolution_rejection_reason": reason,
-            "updated_at": now
-        }}
-    )
+    sets = {
+        "status": "in_progress",  # Reopen for IT to work on again
+        "store_confirmed": False,
+        "resolution_rejected_at": now,
+        "resolution_rejected_by": rejected_by,
+        "resolution_rejection_reason": reason,
+        "updated_at": now
+    }
+    upd = {"$set": sets}
+    done = (ticket.get("payment_correction") or {}).get("corrected")
+    if done:   # a payment-mode correction the store says is not right: the owner corrects it again ("Corrected in JewelStep" is open again) and the store is asked again
+        sets["payment_correction.corrected"] = None
+        upd["$push"] = {"payment_correction.attempts": {**done, "not_fixed": {"by": rejected_by, "by_name": rejecter_name, "at": now.isoformat(), "reason": (reason or "")[:300]}}}
+    await db.tickets.update_one({"ticket_id": ticket_id}, upd)
     
     # Log activity
     await db.ticket_activity.insert_one({
@@ -2709,7 +2762,10 @@ async def get_ticket_dashboard_overview(viewer_id: str):
 async def get_my_tickets(employee_id: str, role: str = "employee"):
     """Get tickets relevant to a user — always scoped to their own tickets (created by / assigned to them).
     pt.536 — every unfinished ticket comes back (the list filters + sorts them); finished ones only the latest 50."""
-    return await _worklist({"$or": [{"created_by": employee_id}, {"assigned_to": employee_id}, {"looped_in.employee_id": employee_id}, {"training.loop_ids": employee_id}]})  # pt.538 — + tickets I was looped into · pt.612 — + training tickets I am kept in the loop on
+    todo = await po_todo_ticket_ids(employee_id)   # + tickets whose approved purchase waits for a PO I raise
+    rows = await _worklist({"$or": [{"created_by": employee_id}, {"assigned_to": employee_id}, {"looped_in.employee_id": employee_id}, {"training.loop_ids": employee_id},
+                                    *([{"ticket_id": {"$in": todo}}] if todo else [])]})  # pt.538 — + tickets I was looped into · pt.612 — + training tickets I am kept in the loop on
+    return _stamp_po_todo(rows, todo)
 
 @router.get("/it-engineers")
 async def get_it_engineers():

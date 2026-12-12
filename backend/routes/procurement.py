@@ -383,6 +383,27 @@ def _can_source(pr: dict, caps: dict, actor: dict) -> bool:
     return bool(caps["procurement"] or eid in [str(x) for x in (pr.get("category_owner_ids") or [])] or eid in [str(x) for x in (pr.get("po_issuer_ids") or [])])
 
 
+async def po_handler_ids(pr: dict, settings: Optional[dict] = None) -> list:
+    """Who is expected to raise the PO for this request: the category's PO owners (else the Procurement team) and its Category Head(s)."""
+    people = await alerts.po_team(pr, settings or await get_settings())
+    return list(dict.fromkeys([str(p["employee_id"]) for p in people if p.get("employee_id")] + [str(x) for x in (pr.get("category_owner_ids") or []) if str(x)]))
+
+
+def quote_variance(pr: dict, q: dict) -> Optional[dict]:
+    """A quotation against the amount the chain approved (AED, incl. VAT). A higher quotation is allowed — the difference is shown."""
+    approved = pr.get("approved_est_total")
+    if approved is None:
+        return None
+    approved = _r2(approved)
+    q_aed = _r2(q.get("total_aed") if q.get("total_aed") is not None else fx.to_aed(q.get("total"), q.get("currency"), q.get("fx_per_aed")))
+    diff = _r2(q_aed - approved)
+    pct = round(diff / approved * 100, 1) if approved else None
+    state = "over" if diff > 1.0 else "under" if diff < -1.0 else "same"
+    how = f"AED {abs(diff):,.2f}" + (f" ({abs(pct):g}%)" if pct is not None else "")
+    text = {"over": f"{how} above the approved AED {approved:,.2f}", "under": f"{how} below the approved AED {approved:,.2f}", "same": f"Same as the approved AED {approved:,.2f}"}[state]
+    return {"approved": approved, "quote_aed": q_aed, "diff": diff, "pct": pct, "state": state, "text": text}
+
+
 async def _po_category_ids(eid: str) -> list:
     """pt.320 — categories whose 'raises the PO' list names this person."""
     return [c["category_id"] async for c in db.proc_categories.find({"po_issuer_ids": eid}, {"_id": 0, "category_id": 1})]
@@ -459,8 +480,10 @@ async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "")
         label = f"Invoice {((pr.get('supplier_invoice') or {}).get('no') or '')} with Accounts".replace("  ", " ")
     elif event in ("bill_cleared", "closed"):
         label = "Bill cleared by Accounts — closed"
+    needs_po = pr.get("status") == "approved" and not pr.get("po_id") and (pr.get("request_type") or "purchase") == "purchase"   # approved, waiting for its PO → shown as work to do to the PO handler
     upd = {"linked_pr": {"pr_id": pr["pr_id"], "number": pr["number"], "status": pr["status"], "status_label": label, "est_total": _r2(pr.get("est_total")),
-                         "po_number": pr.get("po_number"), "note": (note or "").strip() if event in ("handed_back", "rejected", "cancelled") else "", "updated_at": _now()}, "updated_at": now}
+                         "po_number": pr.get("po_number"), "note": (note or "").strip() if event in ("handed_back", "rejected", "cancelled") else "", "updated_at": _now(),
+                         "needs_po": needs_po, "po_handler_ids": await po_handler_ids(pr) if needs_po else []}, "updated_at": now}
     if event == "delivered":
         upd.update({"status": "closed", "closed_at": now, "resolved_at": now, "resolved_by": str(actor.get("employee_id") or ""),
                     "resolution_notes": f"Purchased via {pr['number']} / {pr.get('po_number') or 'PO'} — delivered"})
@@ -2018,11 +2041,16 @@ async def get_requisition(pr_id: str, request: Request):
     actor, settings, caps = await _ctx(request, watcher_of=pr_id)
     pr = await _get_pr(pr_id, actor, caps)
     quotes = await db.proc_quotations.find({"pr_id": pr_id}, {"_id": 0}).sort("total", 1).to_list(50)
+    for q in quotes:
+        q["vs_approved"] = quote_variance(pr, q)   # quotation vs the approved amount — shown, never blocked
     pr["quotations"] = quotes
     heads = await alerts.branch_heads()
     pr["can_act"] = _can_act(pr, caps, actor, heads)
     pr["acting_on_behalf"] = bool(pr["can_act"] and caps["admin"] and not _can_act(pr, caps, actor, heads, own=True))  # pt.313 — admin override, labelled as such
     pr["can_source"] = _can_source(pr, caps, actor)  # pt.307 — procurement team or this category's head (quotes / PO / estimate edits)
+    _buy = (pr.get("request_type") or "purchase") == "purchase" and not pr.get("po_id") and not (pr.get("external_po") or {}).get("po_number")
+    pr["can_scan_quote"] = bool(pr["can_source"] and _buy and pr["status"] in (*PR_STAGES, "approved"))   # scan the supplier's quotation onto THIS request
+    pr["po_ready"] = bool(pr["can_source"] and _buy and pr["status"] == "approved")                        # approved → this person raises the PO
     if (pr.get("bill") or {}).get("bank") and (pr.get("bill") or {}).get("supplier_id"):   # pt.556 — bank on the bill vs the supplier card
         from routes.procurement_bankcheck import state as bank_state
         pr["bank_check"] = await bank_state(pr["bill"]["supplier_id"], pr["bill"]["bank"])
@@ -2715,7 +2743,9 @@ async def _create_quotation(pr: dict, sup: dict, body: QuotationIn, actor: dict,
         "is_selected": False, "created_at": _now(), "created_by": _who(actor),
     }
     await db.proc_quotations.insert_one(doc)
-    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"quotations_required": True, "updated_at": _now()}, "$push": {"history": _hist(actor, "quotation_added", f"{sup['name']} · {fx.doc_money(doc)}")}})
+    var = quote_variance(pr, doc)
+    await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": {"quotations_required": True, "updated_at": _now()},
+                                                             "$push": {"history": _hist(actor, "quotation_added", f"{sup['name']} · {fx.doc_money(doc)}" + (f" · {var['text']}" if var and var["state"] != "same" else ""))}})
     await _audit(actor, "quotation_added", "quotation", doc["quote_id"], pr["number"], f"{sup['name']} · {fx.doc_money(doc)}", pr["branch"])
     return doc
 
@@ -2725,6 +2755,8 @@ async def compare_quotations(pr_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
     pr = await _get_pr(pr_id, actor, caps)
     quotes = await db.proc_quotations.find({"pr_id": pr_id}, {"_id": 0}).to_list(50)
+    for q in quotes:
+        q["vs_approved"] = quote_variance(pr, q)
     matrix = []
     for ln in pr["lines"]:
         cells, prices = [], []
@@ -2770,13 +2802,13 @@ async def _apply_quote_selection(pr: dict, q: dict, actor: dict, note: str = "")
 @router.post("/quotations/{quote_id}/select")
 async def select_quotation(quote_id: str, body: ActionIn, request: Request):
     actor, settings, caps = await _ctx(request)
-    if not caps["procurement"]:
-        raise HTTPException(status_code=403, detail="Only procurement can select a quotation")
     q = await db.proc_quotations.find_one({"quote_id": quote_id}, {"_id": 0})
     if not q:
         raise HTTPException(status_code=404, detail="Quotation not found")
     pr = await _get_pr(q["pr_id"], actor, caps)
-    if pr["status"] not in ("pending_procurement", "pending_finance", "pending_coo", "approved"):
+    if not _can_source(pr, caps, actor):
+        raise HTTPException(status_code=403, detail="Only procurement, this request's Category Head or its PO owner can select a quotation")
+    if pr["status"] not in (*PR_STAGES, "pending_procurement", "pending_coo", "approved"):
         raise HTTPException(status_code=400, detail="The requisition is no longer open")
     if pr.get("po_id"):
         raise HTTPException(status_code=400, detail="A purchase order already exists for this requisition")
@@ -2857,6 +2889,11 @@ async def convert_to_po(pr_id: str, body: ConvertIn, request: Request):
         if not caps["po_date_editor"]:
             raise HTTPException(status_code=403, detail="Only SuperAdmin or the people named under 'Can set a back-dated PO date' can back-date a PO")
         po_date_fields(body.po_date, body.po_date_reason, actor, settings)   # validate before the PO number is taken
+    if body.quote_id and body.quote_id != pr.get("selected_quotation_id"):   # the quotation picked on 'Create PO' becomes the selected one (request re-priced from it)
+        q = await db.proc_quotations.find_one({"quote_id": body.quote_id, "pr_id": pr_id}, {"_id": 0})
+        if not q:
+            raise HTTPException(status_code=404, detail="That quotation is not on this request")
+        pr = await _apply_quote_selection(pr, q, actor, "chosen for the purchase order")
     return _clean(await _make_po(pr, body, actor, settings, qid))
 
 
@@ -2926,7 +2963,9 @@ async def _insert_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, quo
     vat = _r2(subtotal * vat_pct / 100)
     cur, rate = fx.norm(pr.get("currency") or settings.get("currency")), float(pr.get("fx_per_aed") or 1)
     terms = body.payment_terms or pr.get("payment_condition") or (quote or {}).get("payment_terms") or sup.get("payment_terms") or ""
+    cat = await db.proc_categories.find_one({"category_id": pr.get("category_id") or ""}, {"_id": 0, "category_id": 1, "po_ops_chain": 1, "po_four_signers": 1}) or {}
     po = {
+        "signer_rule": "ops_chain" if ops_chain_on(cat) else None,   # IT POs: prepared by who raises the PO → Category Head checks → Operations Head approves
         "po_id": str(uuid.uuid4()), "number": await next_number("PO-IMP" if import_po.applies({"with_weights": pr.get("with_weights")}, pr.get("category_id"), sup) else "PO"),   # pt.554 — import POs: PO-IMP-YYYY-NNNN
         "pr_id": pr_id, "pr_number": pr["number"],
         "quote_id": (quote or {}).get("quote_id"), "supplier_id": sup["supplier_id"],
@@ -3555,6 +3594,21 @@ def four_signers_on(cat: dict) -> bool:
     return bool(v) if v is not None else cat.get("category_id") == "marketing"
 
 
+def ops_chain_on(cat: dict) -> bool:
+    """IT & Electronics POs: Prepared by = whoever raises the PO · Checked and Verified by = the Category Head (IT Head) ·
+    Approved by = the Operations Head (Settings → Operations). Stamped on the PO when it is created (`signer_rule`), so older POs keep their boxes."""
+    v = cat.get("po_ops_chain")
+    return (bool(v) if v is not None else cat.get("category_id") == "it") and not four_signers_on(cat)
+
+
+def po_preparer(po: dict) -> dict:
+    """Box 1 'Prepared by': the PO's creator on `ops_chain` POs, else the person who raised the request (pt.514)."""
+    cb, rq = po.get("created_by") or {}, po.get("requested_by") or {}
+    if po.get("signer_rule") == "ops_chain" and cb.get("employee_id") and str(cb["employee_id"]) != "system":
+        return cb
+    return rq if rq.get("employee_id") and str(rq.get("employee_id")) != "system" else cb
+
+
 async def _signers_for(po: dict, pr: dict, settings: Optional[dict] = None) -> list:
     """Prepared by = who created the PO · Checked = category override → Category Head approval → Tech validator ·
     Approved = category override → MD → Operations → the last approval in the chain.
@@ -3599,8 +3653,8 @@ async def _signers_for(po: dict, pr: dict, settings: Optional[dict] = None) -> l
                 who = {"employee_id": str(named[0]["employee_id"]), "name": named[0].get("name") or ""}
         return None if _skip(who) else who
 
-    rq = po.get("requested_by") or {}   # pt.514 — Prepared by = the person who raised the request (owner: "requested by only is the prepared by")
-    prep = rq if rq.get("employee_id") and str(rq.get("employee_id")) != "system" else (po.get("created_by") or {})
+    prep = po_preparer(po)   # pt.514 — the person who raised the request; on IT ('ops_chain') POs the person who raised the PO
+    ops_chain = po.get("signer_rule") == "ops_chain"
     prepared = {"employee_id": str(prep.get("employee_id") or ""), "name": prep.get("name") or ""}
     if four_signers_on(cat):
         creator = await db.users.find_one({"employee_id": prepared["employee_id"]}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
@@ -3612,6 +3666,9 @@ async def _signers_for(po: dict, pr: dict, settings: Optional[dict] = None) -> l
         checked = await _ok_user(cat.get("po_checked_by_id")) or await _from(by_stage.get("pending_category_head")) or await _from(by_stage.get("pending_validation")) \
             or await _from(by_stage.get("admin_direct")) or await _ok_user((cat.get("owner_ids") or [None])[0])  # pt.566 — no category head / checker → left blank for the admin to set (no department-head fallback) · pt.435 — direct POs: the admin checks too · pt.552 — head approved as line manager → the category head checks
         approved = await _ok_user(cat.get("po_approved_by_id")) or await _from(by_stage.get("pending_md")) or await _from(by_stage.get("pending_operations")) or await _from(approvals[-1] if approvals else None)
+        if ops_chain:   # the IT Head checks, the Operations Head approves — never whoever happened to approve the request last (e.g. another department's head)
+            checked = await _ok_user(cat.get("po_checked_by_id")) or await _ok_user((cat.get("owner_ids") or [None])[0]) or checked
+            approved = await _ok_user(cat.get("po_approved_by_id")) or await _ok_user((settings.get("operations_ids") or [None])[0]) or approved
         if paused and settings.get("final_approver_id"):
             approved = await _user(settings["final_approver_id"]) or approved
         boxes = [("Prepared by", prepared), ("Checked and Verified by", checked), ("Approved by", approved)]

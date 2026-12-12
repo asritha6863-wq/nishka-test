@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight, Paperclip, PackageCheck, Receipt, Image as ImageIcon, ExternalLink } from 'lucide-react';
+import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight, Paperclip, PackageCheck, Receipt, Image as ImageIcon, ExternalLink, ScanLine } from 'lucide-react';
 import { get, post, upload, openFile } from '../api';
 import { DhText, CurName } from '../components/Money';
 import { useAuth } from '../auth';
@@ -90,7 +90,7 @@ export default function RequisitionDetail() {
   const [busy, setBusy] = useState(false);
   const [suppliers, setSuppliers] = useState([]);
   const [quote, setQuote] = useState({ supplier_id: '', quote_ref: '', quote_date: '', valid_until: '', delivery_days: '', payment_terms: '', notes: '', lines: {} });
-  const [convert, setConvert] = useState({ supplier_id: '', expected_delivery: '', payment_terms: '', notes: '', po_date: '', po_date_reason: '' });
+  const [convert, setConvert] = useState({ supplier_id: '', quote_id: '', expected_delivery: '', payment_terms: '', notes: '', po_date: '', po_date_reason: '' });
   const acc = useAcceptance();   // pt.583 — how fast each supplier accepts POs (picker + quote comparison)
   const [compare, setCompare] = useState(null);
   const [issue, setIssue] = useState({ note: '', post_stock: true });
@@ -130,7 +130,10 @@ export default function RequisitionDetail() {
   const editable = (pr.status === 'draft' && (pr.is_owner || caps.admin)) || (OPEN_STAGES.includes(pr.status) && (sourcing || caps.admin));
   const canQuote = !isBill && !isIssue && sourcing && [...OPEN_STAGES, 'approved'].includes(pr.status);
   const canConvert = !isBill && !isIssue && sourcing && pr.status === 'approved';
-  const openConvert = () => { setConvert((c) => ({ ...c, supplier_id: pr.selected_supplier_id || '' })); setModal('convert'); };
+  const quotes = pr.quotations || [];
+  const openConvert = () => { setConvert((c) => ({ ...c, supplier_id: pr.selected_supplier_id || '', quote_id: pr.selected_quotation_id || (quotes.length === 1 ? quotes[0].quote_id : '') })); setModal('convert'); };
+  const poQuote = quotes.find((q) => q.quote_id === convert.quote_id) || null;   // the quotation the PO is raised from
+  const varTone = (v) => (v?.state === 'over' ? 'text-rust' : v?.state === 'under' ? 'text-moss' : 'text-ink/55');
   const canCancel = ['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement);
   const canAttach = pr.post_approval ? !!pr.post_approval.attach : (['draft', ...OPEN_STAGES, 'approved'].includes(pr.status) && (pr.is_owner || caps.procurement || caps.admin || caps.finance));
   // pt.307 — raised from a Helpdesk ticket → may go back to IT (repair / reuse) by procurement, the Category Head or the current approver
@@ -161,6 +164,7 @@ export default function RequisitionDetail() {
             <button className="btn-danger" onClick={() => setModal('reject')} data-testid="pr-reject-btn"><X size={15} /> Reject</button>
           </>}
           {canQuote && <button className="btn-ghost" onClick={() => { setQuote((q) => ({ ...q, lines: Object.fromEntries(pr.lines.map((l) => [l.line_id, (l.price_is_total ? l.est_total : l.est_unit_price) || ''])) })); setModal('quote'); }} data-testid="pr-add-quote-btn"><Plus size={15} /> Record quotation</button>}
+          {pr.can_scan_quote && <button className="btn-ghost" onClick={() => nav(`/quote-scan?pr_id=${id}`)} data-testid="pr-scan-quote-btn"><ScanLine size={15} /> Scan quotation</button>}
           {canConvert && <button className="btn-dark" onClick={openConvert} data-testid="pr-convert-btn"><FileText size={15} /> Create purchase order</button>}
           {pr.po_id && <button className="btn-dark" onClick={() => nav(`/purchase-orders/${pr.po_id}`)} data-testid="pr-open-po-btn"><FileText size={15} /> Open {pr.po_number}</button>}
           {pr.inv_id && <button className="btn-dark" onClick={() => nav(`/invoices/${pr.inv_id}`)} data-testid="pr-open-invoice-btn"><Receipt size={15} /> Open {pr.inv_number}</button>}
@@ -176,6 +180,16 @@ export default function RequisitionDetail() {
       </Notice></div>}
 
       <HandOverNote pr={pr} />
+      {pr.po_ready && <div className="mb-4"><Notice tone="info" testId="pr-po-ready">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div><b>Fully approved — your turn to raise the purchase order.</b> Put the supplier's quotation on this request (scan it or record it), then create the PO from it.
+            {pr.approved_est_total != null && <> Approved amount <b className="num" data-testid="pr-po-ready-approved">{money(pr.approved_est_total)}</b> incl. VAT — a higher quotation is allowed, the difference is shown.</>}</div>
+          <div className="flex gap-2 shrink-0">
+            <button className="btn-primary !py-1.5 !px-3 text-[12px]" onClick={() => nav(`/quote-scan?pr_id=${id}`)} data-testid="pr-po-ready-scan"><ScanLine size={13} /> Scan quotation</button>
+            <button className="btn-dark !py-1.5 !px-3 text-[12px]" onClick={openConvert} data-testid="pr-po-ready-create"><FileText size={13} /> Create PO</button>
+          </div>
+        </div>
+      </Notice></div>}
       {pr.can_act && <div className="mb-4"><Notice tone={onBehalf ? 'warn' : 'info'} testId={onBehalf ? 'pr-on-behalf' : 'pr-your-turn'}>{onBehalf ? <>This step (<b>{pr.stage_label}</b>) is waiting on <b>{waitingOn || 'the named approver'}</b> — not you. As admin you can <b>approve on their behalf</b>; the decision is recorded under your name with an "on behalf" note.</> : atIssue ? <>This request is waiting for the <b>HO store</b> to issue the items — that's you. Mark it issued once handed over (the stock transfer is posted for catalogue items), or return / reject it.</> : atTech ? <>This request needs your <b>technical validation</b> — check the specs, stock / spare units and the supplier options, then record your recommendation (required) to pass it to the Category Head. Return it if the requester should change something.</> : <>This requisition is waiting for <b>{pr.stage_label}</b> — that's you. Approve to move it to the next step, return it to the requester for changes, or reject it with a reason.</>}</Notice></div>}
       {!pr.can_act && OPEN_STAGES.includes(pr.status) && waitingOn && <div className="mb-4"><Notice tone="info" testId="pr-waiting-on">Waiting for <b>{pr.stage_label}</b> — {waitingOn}.</Notice></div>}
       {pr.can_resend_approval && !(pr.can_act && !onBehalf) && <div className="mb-4" data-testid="pr-resend-box"><ResendApproval path={`/api/procurement/requisitions/${id}/resend-approval`} name={(pr.waiting_on || []).slice(0, 2).map((w) => (w.name || '').split(' ')[0]).join(', ')} last={pr.approval_resent?.stage === pr.status ? pr.approval_resent : null} onSent={reload} testId="pr-resend-approval" /></div>}
@@ -263,7 +277,10 @@ export default function RequisitionDetail() {
                       <tr className="bg-paper/60"><td className="td font-extrabold">{pr.vat_applies === false ? 'Total (no VAT)' : 'Total incl. VAT'}</td><td className="td" />
                         {compare?.quotes?.map((q) => { const t = compare.totals.find((x) => x.quote_id === q.quote_id); return <td key={q.quote_id} className={`td text-right num font-extrabold ${t?.is_cheapest ? 'text-moss' : ''}`}>{money(q.total, cur)}{t?.is_cheapest && <div className="text-[10px] uppercase tracking-wide">cheapest</div>}</td>; })}</tr>
                       <tr><td className="td text-ink/55">Delivery · terms</td><td className="td" />{compare?.quotes?.map((q) => <td key={q.quote_id} className="td text-right text-[12px] text-ink/60">{q.delivery_days ?? '—'} days · {q.payment_terms || '—'}</td>)}</tr>
-                      {caps.procurement && !pr.po_id && [...OPEN_STAGES, 'approved'].includes(pr.status) && (
+                      {compare?.quotes?.some((q) => q.vs_approved) && (
+                        <tr data-testid="quote-variance-row"><td className="td text-ink/55">Against the approved amount</td><td className="td" />{compare.quotes.map((q) => <td key={q.quote_id} className={`td text-right text-[12px] font-semibold ${varTone(q.vs_approved)}`} data-testid={`quote-variance-${q.quote_id}`}>{q.vs_approved?.text || '—'}</td>)}</tr>
+                      )}
+                      {sourcing && !pr.po_id && [...OPEN_STAGES, 'approved'].includes(pr.status) && (
                         <tr><td className="td" /><td className="td" />{compare?.quotes?.map((q) => <td key={q.quote_id} className="td text-right">{q.is_selected ? <span className="pill bg-amber-soft text-amber">Selected</span> : <button className="btn-ghost btn-sm" onClick={() => act(`/api/procurement/quotations/${q.quote_id}/select`, {}, `${q.supplier_name} selected — requisition re-priced`)} data-testid={`select-quote-${q.quote_id}`}>Select</button>}</td>)}</tr>
                       )}
                     </tbody>
@@ -359,15 +376,18 @@ export default function RequisitionDetail() {
       </Modal>
 
       <Modal open={modal === 'convert'} onClose={() => setModal(null)} title="Create purchase order" width="max-w-lg" testId="convert-modal">
-        <Notice tone="info">Prices come from the selected quotation when one exists; otherwise the requisition's estimates are used. The PO is created as a draft you then issue.</Notice>
+        <Notice tone="info">{quotes.length ? 'Pick the quotation this PO is raised from — its supplier and prices go on the PO.' : 'No quotation on this request — pick the supplier; the request\'s own prices are used.'} The PO is created as a draft you then issue.</Notice>
         <div className="grid sm:grid-cols-2 gap-3 mt-4">
-          <Field label="Supplier" className="sm:col-span-2"><Select value={convert.supplier_id} onChange={(e) => setConvert({ ...convert, supplier_id: e.target.value })} data-testid="convert-supplier"><option value="">{pr.selected_supplier_name ? `Selected quote — ${pr.selected_supplier_name}` : 'Select supplier…'}</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}{optionHint(acc.find(s.supplier_id, s.name))}</option>)}</Select><AcceptNote s={acc.find(convert.supplier_id || pr.selected_supplier_id, convert.supplier_id ? '' : pr.selected_supplier_name)} testId="convert-supplier-accept-note" /></Field>
+          {quotes.length > 0 && <Field label="Quotation" className="sm:col-span-2"><Select value={convert.quote_id} onChange={(e) => setConvert({ ...convert, quote_id: e.target.value })} data-testid="convert-quote"><option value="">Select the quotation…</option>{quotes.map((q) => <option key={q.quote_id} value={q.quote_id}>{q.supplier_name} · {moneyText(q.total, q.currency || cur)}{q.quote_ref ? ` · ${q.quote_ref}` : ''}{q.is_selected ? ' · selected' : ''}</option>)}</Select>
+            {poQuote?.vs_approved && <div className={`text-[12px] font-semibold mt-1 ${varTone(poQuote.vs_approved)}`} data-testid="convert-quote-variance">{poQuote.vs_approved.text}{poQuote.vs_approved.state === 'over' ? ' — allowed; the people who sign the PO see the difference.' : ''}</div>}
+            <AcceptNote s={poQuote ? acc.find(poQuote.supplier_id, poQuote.supplier_name) : null} testId="convert-quote-accept-note" /></Field>}
+          {!quotes.length && <Field label="Supplier" className="sm:col-span-2"><Select value={convert.supplier_id} onChange={(e) => setConvert({ ...convert, supplier_id: e.target.value })} data-testid="convert-supplier"><option value="">{pr.selected_supplier_name ? `Selected quote — ${pr.selected_supplier_name}` : 'Select supplier…'}</option>{suppliers.map((s) => <option key={s.supplier_id} value={s.supplier_id}>{s.name}{optionHint(acc.find(s.supplier_id, s.name))}</option>)}</Select><AcceptNote s={acc.find(convert.supplier_id || pr.selected_supplier_id, convert.supplier_id ? '' : pr.selected_supplier_name)} testId="convert-supplier-accept-note" /></Field>}
           <Field label="Expected delivery"><DateInput value={convert.expected_delivery} onChange={(e) => setConvert({ ...convert, expected_delivery: e.target.value })} data-testid="convert-delivery" /></Field>
           <Field label="Payment terms"><Input value={convert.payment_terms} onChange={(e) => setConvert({ ...convert, payment_terms: e.target.value })} placeholder={pr.payment_condition || 'from supplier / quote'} data-testid="convert-payment-terms" /></Field>
           <Field label="Notes for supplier" className="sm:col-span-2"><Input value={convert.notes} onChange={(e) => setConvert({ ...convert, notes: e.target.value })} /></Field>
         </div>
         {(() => {   // pt.552 — import PO to an Indian supplier without its IEC → warn before the PO is made
-          const sup = suppliers.find((s) => s.supplier_id === (convert.supplier_id || pr.selected_supplier_id));
+          const sup = suppliers.find((s) => s.supplier_id === (poQuote?.supplier_id || convert.supplier_id || pr.selected_supplier_id));
           return sup && sup.country === 'India' && !sup.iec_code ? (
             <div className="mt-3"><Notice tone="warn" testId="convert-iec-warn"><b>{sup.name}</b> is an Indian supplier with <b>no export IEC code</b> yet — the PO will print without it. <button type="button" className="underline font-semibold" onClick={() => { setModal(null); nav(`/suppliers/${sup.supplier_id}`); }} data-testid="convert-iec-open-supplier">Add it on the supplier card</button> first, or create the PO now and re-send it once the IEC is in.</Notice></div>
           ) : null;
@@ -378,7 +398,7 @@ export default function RequisitionDetail() {
           <PoDateFields allowReal testId="convert-po-date" limit={me?.po_date_limit} value={convert.po_date} reason={convert.po_date_reason} onChange={(v) => setConvert({ ...convert, po_date: v.po_date, po_date_reason: v.reason })} />
         </div>}
         <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setModal(null)}>Back</button>
-          <button className="btn-dark" disabled={busy || (!convert.supplier_id && !pr.selected_supplier_id) || (!!convert.po_date && (!convert.po_date_reason.trim() || badPoDate(convert.po_date, me?.po_date_limit)))} data-testid="convert-confirm" onClick={async () => { setBusy(true); try { const po = await post(`/api/procurement/requisitions/${id}/convert-to-po`, { ...convert, supplier_id: convert.supplier_id || null, expected_delivery: convert.expected_delivery || null, payment_terms: convert.payment_terms || null, po_date: convert.po_date || null, po_date_reason: convert.po_date ? convert.po_date_reason : '' }); toast(`${po.number} created as draft${po.po_date ? ` · dated ${fmtDate(po.po_date)}` : ''}`, 'success'); nav(`/purchase-orders/${po.po_id}`); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setBusy(false); } }}>Create PO</button></div>
+          <button className="btn-dark" disabled={busy || (quotes.length ? !convert.quote_id : (!convert.supplier_id && !pr.selected_supplier_id)) || (!!convert.po_date && (!convert.po_date_reason.trim() || badPoDate(convert.po_date, me?.po_date_limit)))} data-testid="convert-confirm" onClick={async () => { setBusy(true); try { const po = await post(`/api/procurement/requisitions/${id}/convert-to-po`, { ...convert, quote_id: quotes.length ? convert.quote_id : null, supplier_id: quotes.length ? null : (convert.supplier_id || null), expected_delivery: convert.expected_delivery || null, payment_terms: convert.payment_terms || null, po_date: convert.po_date || null, po_date_reason: convert.po_date ? convert.po_date_reason : '' }); toast(`${po.number} created as draft${po.po_date ? ` · dated ${fmtDate(po.po_date)}` : ''}`, 'success'); nav(`/purchase-orders/${po.po_id}`); } catch (e) { toast(e.detail || 'Failed', 'error'); } finally { setBusy(false); } }}>Create PO</button></div>
       </Modal>
     </>
   );

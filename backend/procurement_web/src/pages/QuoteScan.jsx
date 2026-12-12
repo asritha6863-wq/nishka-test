@@ -53,12 +53,58 @@ function EmailPoCard({ po, onSent }) {
   );
 }
 
+/* the price read for each line of the request: the whole line where the request prices it so, else the net price per unit */
+const attachPrices = (att) => Object.fromEntries((att?.lines || []).map((l) => {
+  const q = l.quoted;
+  if (!q) return [l.line_id, ''];
+  if (l.price_is_total) return [l.line_id, q.total ?? ''];
+  const per = q.total != null && Number(q.qty) > 0 ? Math.round(Number(q.total) / Number(q.qty) * 10000) / 10000 : q.unit_price;
+  return [l.line_id, per ?? ''];
+}));
+
+function AttachLines({ att, prices, setPrices, net, vat, total, aed, diff }) {
+  const cur = att.currency || 'AED';
+  const pct = att.approved_total ? Math.round(Math.abs(diff) / att.approved_total * 1000) / 10 : null;
+  return (
+    <Card title={`Prices for ${att.number}`} testId="qs-attach-lines-card">
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]" data-testid="qs-attach-lines">
+          <thead><tr><th className="th">Item on the request</th><th className="th text-right">Qty</th><th className="th text-right">Request price</th><th className="th">Read from the quotation</th><th className="th text-right">Quoted price ({cur}, before VAT)</th></tr></thead>
+          <tbody>{att.lines.map((l) => (
+            <tr key={l.line_id} data-testid={`qs-attach-line-${l.line_id}`}>
+              <td className="td font-semibold">{l.description}{(l.brand || l.model) && <div className="text-[11px] text-ink/50 font-normal">{[l.brand, l.model].filter(Boolean).join(' · ')}</div>}</td>
+              <td className="td text-right num">{Number(l.qty)} {l.unit}</td>
+              <td className="td text-right num text-ink/55">{money(l.price_is_total ? l.est_total : l.est_unit_price, cur)}{l.price_is_total && <div className="text-[10.5px]">line total</div>}</td>
+              <td className="td text-[12px] text-ink/60">{l.quoted ? <>{l.quoted.description}{l.quoted.qty != null && Number(l.quoted.qty) !== Number(l.qty) ? <span className="text-amber font-semibold"> · quoted qty {Number(l.quoted.qty)}</span> : ''}</> : <span className="text-amber font-semibold">not found on the quotation — type the price</span>}</td>
+              <td className="td w-40"><Input type="number" min="0" step="any" className="text-right !px-2" value={prices[l.line_id] ?? ''} onChange={(e) => setPrices((p) => ({ ...p, [l.line_id]: e.target.value }))} data-testid={`qs-attach-price-${l.line_id}`} />{l.price_is_total && <div className="text-[10.5px] text-ink/45 text-right">whole line</div>}</td>
+            </tr>))}</tbody>
+        </table>
+      </div>
+      {att.unmatched?.length > 0 && <div className="mt-3"><Notice tone="warn" testId="qs-attach-unmatched">{att.unmatched.length} line(s) on the quotation are not on the request and are left out: {att.unmatched.map((u) => u.description).filter(Boolean).join('; ')}. To order them, edit the request first.</Notice></div>}
+      <div className="flex flex-wrap justify-end items-center gap-x-6 gap-y-2 mt-3 text-[13px]">
+        <div>Subtotal <b className="num" data-testid="qs-attach-subtotal">{money(net, cur)}</b></div>
+        <div>{Number(att.vat_pct) > 0 ? `VAT ${Number(att.vat_pct)}%` : 'No VAT'} <b className="num" data-testid="qs-attach-vat">{money(vat, cur)}</b></div>
+        <div>Quotation total <b className="num text-[15px]" data-testid="qs-attach-total">{money(total, cur)}</b>{cur !== 'AED' && <span className="text-ink/50"> · {money(aed)}</span>}</div>
+      </div>
+      {diff != null && net > 0 && <div className="mt-3"><Notice tone={diff > 1 ? 'warn' : 'success'} testId="qs-attach-variance">
+        {diff > 1 ? <><b>{money(diff)}{pct != null ? ` (${pct}%)` : ''} above</b> the approved {money(att.approved_total)}. This is allowed — the difference is written on the request and shown to the people who sign the PO.</>
+          : diff < -1 ? <><b>{money(-diff)}{pct != null ? ` (${pct}%)` : ''} below</b> the approved {money(att.approved_total)}.</> : <>Same as the approved {money(att.approved_total)}.</>}
+      </Notice></div>}
+      {diff == null && <div className="text-[11.5px] text-ink/50 mt-2" data-testid="qs-attach-in-approval">The request is still in approval (estimate {money(att.est_total)}) — selecting this quotation re-prices it.</div>}
+    </Card>
+  );
+}
+
 export default function QuoteScan() {
   const nav = useNavigate();
   const toast = useToast();
   const { caps } = useAuth();
   const [sp, setSp] = useSearchParams();
   const scanId = sp.get('scan_id');
+  const prId = sp.get('pr_id') || '';   // the quotation is for an EXISTING request → it is attached to it (and, once approved, becomes its PO)
+  const go = (o = {}) => setSp(prId ? { ...o, pr_id: prId } : o);
+  const [target, setTarget] = useState(null);
+  const [prices, setPrices] = useState({});
   const fileRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
@@ -76,6 +122,7 @@ export default function QuoteScan() {
   }, []);
   const loadPending = () => get('/api/procurement/quote-scan?status=pending').then((r) => setPending(r.scans || [])).catch(() => setPending([]));
   useEffect(() => { if (!scanId) { setScan(null); setForm(null); setResult(null); setDonePo(null); loadPending(); } }, [scanId]);
+  useEffect(() => { if (!prId) { setTarget(null); return; } get(`/api/procurement/requisitions/${prId}`).then(setTarget).catch((e) => toast(e.message, 'error')); }, [prId]);
   useEffect(() => {  // pt.435 — a reopened completed scan still offers to e-mail the PO it created
     if (!scan?.po_id || scan.status === 'pending' || result) { setDonePo(null); return; }
     get(`/api/procurement/purchase-orders/${scan.po_id}`).then(setDonePo).catch(() => setDonePo(null));
@@ -83,7 +130,7 @@ export default function QuoteScan() {
   useEffect(() => {
     if (!scanId) return;
     setBusy(true);
-    get(`/api/procurement/quote-scan/${scanId}`).then((s) => { setScan(s); setForm(toForm(s)); }).catch((e) => { toast(e.message, 'error'); setSp({}); }).finally(() => setBusy(false));
+    get(`/api/procurement/quote-scan/${scanId}${prId ? `?pr_id=${prId}` : ''}`).then((s) => { setScan(s); setForm(toForm(s)); setPrices(attachPrices(s.attach)); }).catch((e) => { toast(e.message, 'error'); go(); }).finally(() => setBusy(false));
   }, [scanId]);
 
   const toForm = (s) => ({
@@ -102,9 +149,9 @@ export default function QuoteScan() {
     if (!file) return;
     setBusy(true);
     try {
-      const s = await upload('/api/procurement/quote-scan/upload?via=web', file);
+      const s = await upload(`/api/procurement/quote-scan/upload?via=web${prId ? `&pr_id=${prId}` : ''}`, file);
       toast(`Read ${s.lines?.length || 0} line(s) from ${s.supplier?.name || 'the document'} — please check every value.`, 'success');
-      setSp({ scan_id: s.scan_id });
+      go({ scan_id: s.scan_id });
     } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
   };
 
@@ -145,26 +192,51 @@ export default function QuoteScan() {
 
   const discard = async () => {
     if (!window.confirm('Discard this scan? Nothing has been created yet.')) return;
-    try { await post(`/api/procurement/quote-scan/${scanId}/discard`); toast('Scan discarded', 'info'); setSp({}); } catch (e) { toast(e.message, 'error'); }
+    try { await post(`/api/procurement/quote-scan/${scanId}/discard`); toast('Scan discarded', 'info'); go(); } catch (e) { toast(e.message, 'error'); }
   };
 
-  if (!caps.quote_scanner) return <Notice tone="warn" testId="qs-forbidden">Quotation scanning is for the procurement team and the named quote scanners (Procurement → Settings).</Notice>;
+  // ── a quotation for an existing request: the request's own lines, each with the price read off the document ──
+  const att = scan?.status === 'pending' ? scan?.attach || null : null;
+  const attNet = att ? att.lines.reduce((a, l) => { const p = Number(prices[l.line_id]); return a + (p > 0 ? (l.price_is_total ? p : Math.round(Number(l.qty || 0) * p * 100) / 100) : 0); }, 0) : 0;
+  const attVat = Math.round(attNet * Number(att?.vat_pct || 0)) / 100;
+  const attTotal = Math.round((attNet + attVat) * 100) / 100;
+  const attAed = !att ? 0 : att.currency === 'AED' ? attTotal : (att.fx_per_aed > 0 ? Math.round(attTotal / att.fx_per_aed * 100) / 100 : 0);
+  const attDiff = att?.approved_total != null ? Math.round((attAed - att.approved_total) * 100) / 100 : null;
+  const attachQuote = async (createPo) => {
+    if (!form.supplier_id && !form.supplier_name.trim()) return toast('Who is the quotation from?', 'error');
+    const lines = att.lines.filter((l) => Number(prices[l.line_id]) > 0).map((l) => (l.price_is_total ? { line_id: l.line_id, unit_price: 0, line_total: Number(prices[l.line_id]) } : { line_id: l.line_id, unit_price: Number(prices[l.line_id]) }));
+    if (!lines.length) return toast('Type the quoted price for at least one item of the request', 'error');
+    setSaving(true);
+    try {
+      const r = await post(`/api/procurement/quote-scan/${scanId}/attach`, {
+        pr_id: att.pr_id, supplier: { supplier_id: form.supplier_id || null, name: form.supplier_name, ...form.sup, payment_terms: form.payment_terms },
+        quote_ref: form.quote_ref, quote_date: form.quote_date || null, valid_until: form.valid_until || null, payment_terms: form.payment_terms,
+        delivery_days: form.delivery_days === '' ? null : Number(form.delivery_days), expected_delivery: form.expected_delivery || null, notes: form.notes, lines, create_po: !!createPo });
+      setResult(r);
+      toast(r.po ? `${r.po.number} created from the quotation` : `Quotation attached to ${r.pr.number}`, 'success');
+    } catch (e) { toast(e.message, 'error'); } finally { setSaving(false); }
+  };
+
+  if (!caps.quote_scanner && !prId) return <Notice tone="warn" testId="qs-forbidden">Quotation scanning is for the procurement team and the named quote scanners (Procurement → Settings).</Notice>;
 
   if (result) {
     const po = result.po, pr = result.pr;
     return (
       <>
-        <PageHeader eyebrow="Ordering" title={po ? `${po.number} created` : `${pr.number} sent for approval`} />
+        <PageHeader eyebrow="Ordering" title={po ? `${po.number} created` : result.mode === 'attached' ? `Quotation attached to ${pr.number}` : `${pr.number} sent for approval`} />
         <Card testId="qs-result">
           <div className="flex items-start gap-3">
             <CheckCircle2 size={28} className="text-moss shrink-0" />
             <div className="text-[13.5px] flex-1">
               {po ? <p>The purchase order to <b>{po.supplier?.name}</b> for <b>{money(po.total)}</b>{Number(po.vat_amount) > 0 ? ' incl. VAT' : ''} is ready — e-mail it to the supplier below, or open it to check the print details first.</p>
+                : result.mode === 'attached' ? <p data-testid="qs-attached-text">The quotation from <b>{result.quote?.supplier_name}</b> for <b>{money(result.quote?.total, result.quote?.currency)}</b> is on request <b>{pr.number}</b> and selected — the request is re-priced from it.{pr.status === 'approved' ? ' Create the purchase order from the request when you are ready.' : ' The purchase order can be raised once the request is fully approved.'}</p>
                 : <p>Request <b>{pr.number}</b> ({money(pr.est_total)}{Number(pr.est_vat) > 0 ? ' incl. VAT' : ''} to <b>{pr.selected_supplier_name}</b>) is now with <b>{result.next_stage}</b>. The purchase order is raised automatically the moment the chain approves — you'll get a message.</p>}
+              {result.variance && result.variance.state !== 'same' && <p className={`mt-2 font-semibold ${result.variance.state === 'over' ? 'text-rust' : 'text-moss'}`} data-testid="qs-result-variance">{result.variance.text}{result.variance.state === 'over' ? ' — allowed; the difference is written on the request and shown to the people who sign the PO.' : '.'}</p>}
+              {result.po_error && <div className="mt-2"><Notice tone="warn" testId="qs-po-error">The quotation is attached, but the purchase order was not created: {result.po_error}</Notice></div>}
               <div className="flex flex-wrap gap-2 mt-4">
                 {po && <button className="btn-primary" onClick={() => nav(`/purchase-orders/${po.po_id}`)} data-testid="qs-open-po">Open {po.number}</button>}
                 <button className="btn-ghost" onClick={() => nav(`/requisitions/${pr.pr_id}`)} data-testid="qs-open-pr">Open request {pr.number}</button>
-                <button className="btn-ghost" onClick={() => { setResult(null); setSp({}); }} data-testid="qs-scan-another"><ScanLine size={14} /> Scan another quotation</button>
+                <button className="btn-ghost" onClick={() => { setResult(null); go(); }} data-testid="qs-scan-another"><ScanLine size={14} /> Scan another quotation</button>
               </div>
             </div>
           </div>
@@ -176,9 +248,14 @@ export default function QuoteScan() {
 
   return (
     <>
-      <PageHeader eyebrow="Ordering" title="Scan quotation → PO" sub={caps.admin ? 'Upload the supplier quotation; check what was read; the purchase order is created at once.' : 'Upload the supplier quotation; check what was read; it goes for approval and the PO is raised automatically when approved.'}
-        actions={scanId ? <button className="btn-ghost" onClick={() => setSp({})} data-testid="qs-back"><ArrowLeft size={14} /> All scans</button> : null} />
+      <PageHeader eyebrow="Ordering" title={prId ? `Quotation for ${target?.number || 'the request'}` : 'Scan quotation → PO'} sub={prId ? 'Upload the supplier quotation; check the prices read for each item of the request; it is attached to the request — and becomes its purchase order once the request is approved.' : caps.admin ? 'Upload the supplier quotation; check what was read; the purchase order is created at once.' : 'Upload the supplier quotation; check what was read; it goes for approval and the PO is raised automatically when approved.'}
+        actions={prId ? <button className="btn-ghost" onClick={() => nav(`/requisitions/${prId}`)} data-testid="qs-back-request"><ArrowLeft size={14} /> Back to {target?.number || 'the request'}</button> : scanId ? <button className="btn-ghost" onClick={() => setSp({})} data-testid="qs-back"><ArrowLeft size={14} /> All scans</button> : null} />
       <input ref={fileRef} type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic" onChange={(e) => pick(e.target.files)} data-testid="qs-file-input" />
+      {!scanId && prId && target && (
+        <div className="mb-4"><Notice tone="info" testId="qs-target">
+          <b className="num">{target.number}</b> · {target.branch}{target.category_name ? ` · ${target.category_name}` : ''} · {target.lines?.length || 0} item(s){target.approved_est_total != null ? <> · approved amount <b className="num">{money(target.approved_est_total)}</b> incl. VAT. A higher quotation is allowed — the difference is shown.</> : <> · still in approval (estimate <b className="num">{money(target.est_total)}</b>).</>}
+        </Notice></div>
+      )}
       {!scanId && (
         <>
           <Card className="rise" testId="qs-dropzone">
@@ -190,11 +267,11 @@ export default function QuoteScan() {
               <button className="btn-primary mt-4" disabled={busy} onClick={() => fileRef.current?.click()} data-testid="qs-pick-btn">{busy ? 'Reading the quotation…' : 'Choose file'}</button>
             </div>
           </Card>
-          <Card title="Scans waiting to become a PO" className="mt-4" testId="qs-pending">
+          {!prId && <Card title="Scans waiting to become a PO" className="mt-4" testId="qs-pending">
             {pending == null ? <Spinner /> : pending.length === 0 ? <Empty title="No scans waiting" hint="Quotations you scan here, in the app or on WhatsApp appear here until you create the PO." /> : (
               <div className="divide-y divide-ink/5">
                 {pending.map((s) => { const I = VIA_ICON[s.via] || Globe; return (
-                  <button key={s.scan_id} className="w-full text-left flex items-center gap-3 py-2.5 hover:bg-paper-2/60 rounded-lg px-2" onClick={() => setSp({ scan_id: s.scan_id })} data-testid={`qs-pending-${s.scan_id}`}>
+                  <button key={s.scan_id} className="w-full text-left flex items-center gap-3 py-2.5 hover:bg-paper-2/60 rounded-lg px-2" onClick={() => setSp(s.for_pr_id ? { scan_id: s.scan_id, pr_id: s.for_pr_id } : { scan_id: s.scan_id })} data-testid={`qs-pending-${s.scan_id}`}>
                     <I size={15} className="text-ink/40 shrink-0" />
                     <div className="flex-1 min-w-0"><div className="font-bold truncate">{s.supplier?.name || 'Supplier not read'} <span className="text-ink/40 font-normal">· {s.ref_no || 'no ref'}</span></div>
                       <div className="text-[11.5px] text-ink/50">{s.lines?.length || 0} line(s) · {s.file?.name} · {fmtDate(s.created_at)}{s.created_by?.name ? ` · ${s.created_by.name}` : ''}</div></div>
@@ -202,18 +279,18 @@ export default function QuoteScan() {
                   </button>); })}
               </div>
             )}
-          </Card>
+          </Card>}
         </>
       )}
       {scanId && scan && scan.status !== 'pending' && !busy && (
         <Card testId="qs-done">
           <Notice tone={scan.status === 'discarded' ? 'warn' : 'success'} testId="qs-done-note">
-            {scan.status === 'discarded' ? <>This scan was discarded — nothing was created from it.</> : <>This quotation has already been turned into <b>{scan.po_number ? `purchase order ${scan.po_number}` : `request ${scan.pr_number}`}</b>{scan.mode === 'sent_for_approval' && !scan.po_number ? ' — it is in the approval chain; the PO is raised automatically when approved.' : '.'}</>}
+            {scan.status === 'discarded' ? <>This scan was discarded — nothing was created from it.</> : scan.mode === 'attached' ? <>This quotation is attached to request <b>{scan.pr_number}</b>.</> : <>This quotation has already been turned into <b>{scan.po_number ? `purchase order ${scan.po_number}` : `request ${scan.pr_number}`}</b>{scan.mode === 'sent_for_approval' && !scan.po_number ? ' — it is in the approval chain; the PO is raised automatically when approved.' : '.'}</>}
           </Notice>
           <div className="flex flex-wrap gap-2 mt-3">
             {scan.po_id && <button className="btn-primary" onClick={() => nav(`/purchase-orders/${scan.po_id}`)} data-testid="qs-done-open-po">Open {scan.po_number}</button>}
             {scan.pr_id && <button className="btn-ghost" onClick={() => nav(`/requisitions/${scan.pr_id}`)} data-testid="qs-done-open-pr">Open request {scan.pr_number}</button>}
-            <button className="btn-ghost" onClick={() => setSp({})} data-testid="qs-done-back"><ScanLine size={14} /> Scan another quotation</button>
+            <button className="btn-ghost" onClick={() => go()} data-testid="qs-done-back"><ScanLine size={14} /> Scan another quotation</button>
           </div>
           {donePo && !donePo.emailed_to && ['draft', 'issued'].includes(donePo.status) && <EmailPoCard po={donePo} onSent={(r) => setDonePo(r.po || donePo)} />}
         </Card>
@@ -236,7 +313,8 @@ export default function QuoteScan() {
                 <Field label="Address" className="sm:col-span-2"><Input value={form.sup.address} onChange={(e) => setForm((f) => ({ ...f, sup: { ...f.sup, address: e.target.value } }))} data-testid="qs-address" /></Field>
               </div>
             </Card>
-            <Card title="Items quoted" right={<button className="btn-ghost btn-sm" onClick={() => setForm((f) => ({ ...f, lines: [...f.lines, blankLine()] }))} data-testid="qs-add-line"><Plus size={14} /> Add line</button>} testId="qs-lines-card">
+            {att && <AttachLines att={att} prices={prices} setPrices={setPrices} net={attNet} vat={attVat} total={attTotal} aed={attAed} diff={attDiff} />}
+            {!att && <Card title="Items quoted" right={<button className="btn-ghost btn-sm" onClick={() => setForm((f) => ({ ...f, lines: [...f.lines, blankLine()] }))} data-testid="qs-add-line"><Plus size={14} /> Add line</button>} testId="qs-lines-card">
               <div className="overflow-x-auto">
                 <table className="w-full text-[13px]" data-testid="qs-lines">
                   <thead><tr><th className="th">Description</th><th className="th">Brand</th><th className="th">Model</th><th className="th text-right">Qty</th><th className="th">Unit</th><th className="th text-right">Price / unit</th><th className="th text-right">Discount</th><th className="th text-right">Net amount</th><th className="th" /></tr></thead>
@@ -271,7 +349,7 @@ export default function QuoteScan() {
               </div>
               {!complete && <Notice tone="info" testId="qs-partial">Partial order — {form.lines.length} of {scan.lines?.length || 0} quoted line(s) kept, so the document's final amount is not compared. Each line's price, discount and amount still has to add up.</Notice>}
               {mismatch && <Notice tone="error" testId="qs-total-mismatch">{finalNum == null ? <>Type the <b>final amount</b> printed on the document (incl. VAT) to continue.</> : <>The lines add up to <b>{money(totalIncl, qcur)}</b>{vat > 0 ? ' incl. VAT' : ''}, but the document's final amount is <b>{money(finalNum, qcur)}</b> (difference {money(totalIncl - finalNum, qcur)}). Check the prices, discounts and VAT against the PDF — the order can't be created until they match.</>}</Notice>}
-            </Card>
+            </Card>}
           </div>
           <div className="space-y-4">
             <Card title="Document" testId="qs-doc-card">
@@ -291,21 +369,29 @@ export default function QuoteScan() {
                 <Field label="Notes"><Textarea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} data-testid="qs-notes" /></Field>
               </div>
             </Card>
-            <Card title="Request" testId="qs-request-card">
+            {att && <Card testId="qs-attach-actions">
+              <Notice tone="info" testId="qs-attach-note">{att.can_create_po ? <>Request <b className="num">{att.number}</b> is fully approved — attach the quotation and raise the purchase order from it in one go, or only attach it.</> : <>Request <b className="num">{att.number}</b> is still in approval — the quotation is attached and selected now; the purchase order is raised once it is approved.</>}</Notice>
+              <div className="flex flex-col gap-2 mt-3">
+                {att.can_create_po && <button className="btn-primary w-full" disabled={saving || !!scan.already_used} onClick={() => attachQuote(true)} data-testid="qs-attach-create-po">{saving ? 'Saving…' : <><CheckCircle2 size={15} /> Attach & create the purchase order</>}</button>}
+                <button className={att.can_create_po ? 'btn-ghost w-full' : 'btn-primary w-full'} disabled={saving || !!scan.already_used} onClick={() => attachQuote(false)} data-testid="qs-attach">{saving ? 'Saving…' : `Attach to ${att.number}`}</button>
+                <button className="btn-ghost w-full" disabled={saving} onClick={discard} data-testid="qs-discard">Discard scan</button>
+              </div>
+            </Card>}
+            {!att && <Card title="Request" testId="qs-request-card">
               <div className="grid gap-3">
                 <Field label="Deliver to (store)"><Select value={form.branch} onChange={(e) => setForm((f) => ({ ...f, branch: e.target.value }))} data-testid="qs-branch">{(lk.branches || []).map((b) => <option key={b} value={b}>{b}</option>)}{!lk.branches?.includes(form.branch) && <option value={form.branch}>{form.branch}</option>}</Select></Field>
                 <Field label="Category" hint={scan.category_suggest ? 'Suggested from the items' : ''}><Select value={form.category_id} onChange={(e) => setForm((f) => ({ ...f, category_id: e.target.value }))} data-testid="qs-category"><option value="">Auto-detect</option>{(lk.categories || []).map((c) => <option key={c.category_id} value={c.category_id}>{c.name}</option>)}</Select></Field>
                 <Field label="Needed by"><DateInput value={form.needed_by} onChange={(e) => setForm((f) => ({ ...f, needed_by: e.target.value }))} data-testid="qs-needed-by" /></Field>
                 <Field label="Why / justification"><Textarea value={form.justification} placeholder="Optional — defaults to 'Supplier quotation … (scanned)'" onChange={(e) => setForm((f) => ({ ...f, justification: e.target.value }))} data-testid="qs-justification" /></Field>
               </div>
-            </Card>
-            <Card testId="qs-actions">
+            </Card>}
+            {!att && <Card testId="qs-actions">
               <Notice tone={caps.admin ? 'success' : 'info'} testId="qs-mode-note">{caps.admin ? <><b>Admin</b> — the purchase order is created immediately, no approval needed.</> : <><Clock3 size={13} className="inline -mt-0.5" /> Goes through the normal approval chain; the PO is raised automatically once approved.</>}</Notice>
               <div className="flex flex-col gap-2 mt-3">
                 <button className="btn-primary w-full" disabled={saving || !!scan.already_used || mismatch || !!badLine} onClick={create} data-testid="qs-create">{saving ? 'Creating…' : caps.admin ? <><CheckCircle2 size={15} /> Create purchase order</> : <><Send size={15} /> Create & send for approval</>}</button>
                 <button className="btn-ghost w-full" disabled={saving} onClick={discard} data-testid="qs-discard">Discard scan</button>
               </div>
-            </Card>
+            </Card>}
           </div>
         </div>
       ))}

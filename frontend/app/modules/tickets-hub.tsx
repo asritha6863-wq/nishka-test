@@ -286,6 +286,12 @@ export default function TicketsHubPage() {
           )}
         </View>
         
+        {!!(ticket as any).proc_todo && (
+          <View style={styles.loopLine} testID={`ticket-proc-todo-${ticket.ticket_id}`}>
+            <Ionicons name="document-text-outline" size={13} color="#0F766E" />
+            <Text style={[styles.loopText, { color: '#0F766E' }]}>{(ticket as any).linked_pr?.number || 'Purchase'} approved — raise the purchase order</Text>
+          </View>
+        )}
         {!!(ticket as any).looped_in?.length && (() => {  // pt.539 — at a glance: who was looped in and whether they answered
           const lp = (ticket as any).looped_in as { name: string; done_at?: string }[];
           const done = lp.filter((x) => x.done_at).length;

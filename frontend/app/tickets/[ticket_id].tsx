@@ -31,6 +31,7 @@ import { TicketAlerts } from '../../components/tickets/TicketAlerts';
 import { HandoffModal, LoopedInList, Looped } from '../../components/tickets/HandoffModal';
 import { TrainingPanel } from '../../components/tickets/TrainingPanel';
 import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectionCard';
+import { ProcActionCard } from '../../components/tickets/ProcActionCard';
 import { SimPackageCard } from '../../components/tickets/SimPackageCard';
 import { RatingStrip } from '../../components/tickets/RatingStrip';
 import { LowRatingFollowUp } from '../../components/tickets/LowRatingFollowUp';
@@ -785,6 +786,8 @@ export default function TicketDetailPage() {
 
             {/* pt.341 — "Where is my request?" — ticket hops + Procurement steps + delivery in one strip */}
             <RequestTimeline timeline={(ticket as any).timeline} />
+            {/* the purchase behind this ticket is approved and I raise its PO → the next step, right here */}
+            <ProcActionCard action={(ticket as any).proc_action} />
 
             {/* pt.329 — payment-mode correction details + the owner's "Corrected in JewelStep" action */}
             {isPm && <PaymentCorrectionCard ticket={ticket} employeeId={user?.employee_id || ''} isAdmin={isAdminLike} onDone={loadTicket} />}
@@ -858,7 +861,7 @@ export default function TicketDetailPage() {
             {canResolve && !['closed', 'rejected', 'cancelled'].includes(ticket.status) && (
               <TouchableOpacity style={styles.handoffBtn} onPress={() => setShowHandoff(true)} testID="handoff-open">
                 <Ionicons name="people-circle-outline" size={18} color={Colors.primary} />
-                <Text style={styles.handoffText}>Loop in or hand over to another department</Text>
+                <Text style={styles.handoffText}>{ticket.fixed_owner ? 'Loop in another department' : 'Transfer to a colleague, loop in or hand over'}</Text>
                 <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
               </TouchableOpacity>
             )}
@@ -1020,6 +1023,7 @@ export default function TicketDetailPage() {
                         : 'The item is in — complete the setup / hand-over and resolve this ticket.')
                       : ticket.status === 'closed' ? 'Delivered — this ticket is closed.'
                       : ['cancelled', 'rejected'].includes(ticket.linked_pr.status) ? 'Back with IT — resolve it here, or send to Procurement again if a purchase is still needed.'
+                      : ticket.linked_pr.status === 'approved' && !ticket.linked_pr.po_number ? 'Fully approved — the purchase order is being raised; the ticket closes automatically once the item is delivered.'
                       : 'Procurement is handling this request; the ticket closes automatically once the item is delivered.'}
                   </Text>
                 </View>

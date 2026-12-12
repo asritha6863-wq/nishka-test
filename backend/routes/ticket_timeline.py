@@ -1,5 +1,6 @@
-"""pt.341 — "Where is my request?" — one timeline on the ticket: ticket hops (raised → manager approval → with IT → IT decision),
-every Procurement step (who / when), PO → goods received → ready for collection → received / closed."""
+"""pt.341 — "Where is my request?" — one timeline on the ticket: ticket hops (raised → manager approval → with IT → repair or buy),
+every Procurement step (who / when), PO → goods received → ready for collection → received / closed.
+An IT setup ticket (device / software of a purchase) shows its own steps instead: Setup → Handed over → Received · closed."""
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -100,28 +101,29 @@ async def build_timeline(t: dict) -> dict:
         steps.append(_step("started", "Work started", st, t.get("started_at"), who, det))
     elif status in ("open", "approved", "assigned", "escalated") and t.get("assigned_to") and not device_t:
         steps.append(_step("started", "Waiting to start", "current", None, "", f"{_first(who) or 'The team'} has it and will start soon"))
-    # IT decision (hardware) — spare reserved / handed, repair, buy
+    # Repair or buy (hardware) — spare reserved / handed, repair, buy. Never on a setup ticket: its purchase is already decided.
     pr_open = bool(lp.get("pr_id")) and lp.get("status") not in ("cancelled", "rejected")
+    setup = bool(t.get("setup_for_pr"))
     dec_raw = t.get("hardware_decision") or {}
     preset = dec_raw.get("by") == "system" and not pr_open  # device requests arrive with "buy" pre-set — IT has not decided yet
     dec = {} if preset else dec_raw
     reserved = None
     device = bool(dec_raw) or bool(lp.get("pr_id")) or t.get("type_code") in ("ITH018", "ITH020") or bool(t.get("device_kind"))
-    if hw and device:
+    if hw and device and not setup:
         if not dec and status in ACTIVE:
             reserved = await db.it_assets.find_one({"reservation.ticket_id": t["ticket_id"], "status": "in_stock"}, {"_id": 0, "tag": 1, "brand": 1, "model": 1, "reservation": 1})
         if dec:
-            steps.append(_step("decision", "IT decision", "done", dec.get("at"), dec.get("by_name"), (dec.get("label") or "") + (f" — {dec.get('note')}" if dec.get("note") and dec.get("by") != "system" else "")))
+            steps.append(_step("decision", "Repair or buy — decided", "done", dec.get("at"), dec.get("by_name"), (dec.get("label") or "") + (f" — {dec.get('note')}" if dec.get("note") and dec.get("by") != "system" else "")))
         elif reserved:
-            steps.append(_step("decision", "IT decision", "current", (reserved.get("reservation") or {}).get("at"), (reserved.get("reservation") or {}).get("by_name"),
+            steps.append(_step("decision", "Spare from stock — being prepared", "current", (reserved.get("reservation") or {}).get("at"), (reserved.get("reservation") or {}).get("by_name"),
                                f"Spare {reserved.get('tag')} ({reserved.get('brand')} {reserved.get('model')}) set aside for you — being prepared"))
         elif status in ACTIVE and t.get("assigned_to"):
-            steps.append(_step("decision", "IT decision", "current", None, "", "IT is checking spares in stock, repair or purchase" + (" (new device pre-set)" if preset else "")))
+            steps.append(_step("decision", "Repair or buy — IT is checking", "current", None, "", "IT is checking spares in stock, repair or purchase" + (" (new device pre-set)" if preset else "")))
         else:
-            steps.append(_step("decision", "IT decision", "todo" if status in ("pending_approval", "open", "approved") else "skipped"))
+            steps.append(_step("decision", "Repair or buy", "todo" if status in ("pending_approval", "open", "approved") else "skipped"))
     # procurement
     if lp.get("pr_id"):
-        pr = await db.proc_requisitions.find_one({"pr_id": lp["pr_id"]}, {"_id": 0, "status": 1, "stages": 1, "skipped_stages": 1, "approvals": 1, "history": 1, "request_type": 1, "category_owner_ids": 1,
+        pr = await db.proc_requisitions.find_one({"pr_id": lp["pr_id"]}, {"_id": 0, "status": 1, "stages": 1, "skipped_stages": 1, "approvals": 1, "history": 1, "request_type": 1, "category_owner_ids": 1, "category_id": 1,
                                                                             "category_head_label": 1, "submitted_at": 1, "po_number": 1, "po_id": 1, "number": 1, "requested_by": 1, "invoice": 1, "stage_entered_at": 1})
         if pr:
             steps += await _pr_steps(pr, lp)
@@ -131,7 +133,9 @@ async def build_timeline(t: dict) -> dict:
     lap = t.get("linked_asset_pending") or {}
     la = t.get("linked_asset") or {}
     end_label = "Received · closed" if (hw and device) else "Closed"
-    if status == "ready_for_collection":
+    if setup and status not in ("rejected", "cancelled"):
+        steps += _setup_steps(t)
+    elif status == "ready_for_collection":
         steps.append(_step("ready", "Ready for collection", "current", t.get("ready_at"), "", (f"{lap.get('type_label') or 'Device'} {lap.get('tag')} handed to {(lap.get('to') or {}).get('name')} — tap Received under My Assets" if lap.get("tag") else "Collect it from IT and confirm receipt")))
         steps.append(_step("closed", end_label, "todo"))
     elif status in ("closed", "resolved", "pending_confirmation"):
@@ -154,8 +158,30 @@ async def build_timeline(t: dict) -> dict:
     return {"steps": steps, "now": now, "done": done, "total": len(steps), "headline": head, "sentence": sentence}
 
 
+def _setup_steps(t: dict) -> list:
+    """An IT setup ticket: the tick-list → the hand-over → the person it is for confirms receipt → closed (nobody else closes it)."""
+    status, items, meta = t.get("status"), t.get("setup_checklist") or [], t.get("handover_meta") or {}
+    rc = t.get("receipt_confirmed") or {}
+    n = sum(1 for i in items if i.get("done"))
+    ticked = n == len(items)
+    who = _first(t.get("created_by_name")) or "the person it is for"
+    closed, sent, working = status == "closed", bool(meta.get("sent_at")), status in ACTIVE and bool(t.get("assigned_to"))
+    last = max((str(i.get("done_at") or "") for i in items), default="")
+    left = f"{n} of {len(items)} setup steps done" if items else ""
+    out = [_step("setup", "Setup", "done" if closed or sent or (ticked and items) else "current" if working else "todo", last if ticked else None, "",
+                 left + (f" · {who} already confirmed receipt — the ticket closes with the last tick" if rc and not ticked and not closed else ""))]
+    out.append(_step("handover", "Handed over", "done" if closed or sent else "current" if working and ticked else "todo", meta.get("sent_at"), meta.get("by_name"),
+                     "" if closed or sent else f"Every setup step is done — IT hands it over to {who}" if working and ticked else ""))
+    waiting = status in ("pending_confirmation", "resolved")
+    out.append(_step("closed", "Received · closed", "done" if closed else "current" if waiting else "todo", (t.get("closed_at") or rc.get("at") or meta.get("received_at")) if closed else None,
+                     t.get("store_confirmed_by_name") or rc.get("by_name") or "" if closed else "",
+                     "Receipt confirmed" if closed else f"Waiting for {who} to confirm receipt — the ticket closes when they do" if waiting else ""))
+    return out
+
+
 async def _pr_steps(pr: dict, lp: dict) -> list:
     from routes.procurement import _pr_steps as chain_steps, get_settings, _STEP_LABELS
+    from routes import procurement_alerts as alerts
     settings = await get_settings()
     chain = chain_steps(pr, settings)
     by_stage = {}
@@ -187,7 +213,9 @@ async def _pr_steps(pr: dict, lp: dict) -> list:
             else:
                 out.append(_step(k, f"{label} approval", "todo"))
         elif k == "approved":
-            out.append(_step("pr_approved", "Fully approved", st if st != "current" else "current", (by_stage.get(chain[chain.index(s) - 1]["key"]) or {}).get("at") if st != "todo" else None, "", "Procurement raises the purchase order" if st == "current" else ""))
+            raisers = " / ".join(_first(p.get("name")) for p in (await alerts.po_team(pr, settings))[:3] if p.get("name")) if st == "current" else ""
+            out.append(_step("pr_approved", "Fully approved", st if st != "current" else "current", (by_stage.get(chain[chain.index(s) - 1]["key"]) or {}).get("at") if st != "todo" else None, "",
+                             f"Waiting for {raisers or 'Procurement'} to raise the purchase order" if st == "current" else ""))
         elif k == "po_created":
             out.append(_step("po", f"Purchase order{(' ' + pr['po_number']) if pr.get('po_number') else ''} created", st, (po_h or {}).get("at") if st != "todo" else None, ((po_h or {}).get("by") or {}).get("name"), "Waiting for the supplier to deliver" if st == "current" else ""))
         elif k == "goods_received":

@@ -17,6 +17,7 @@ import { PoDateSheet } from '../../components/procurement/PoDateSheet';
 import { ResendApprovalCard } from '../../components/procurement/ResendApprovalCard';
 import { BudgetMoveCard, BudgetChoice, BudgetMoved } from '../../components/procurement/BudgetMoveCard';  // pt.630
 import { ApproverTold } from '../../components/tickets/ApproverTold';  // pt.626 — what the approvers of this step were sent
+import { QuoteToPoCard } from '../../components/procurement/QuoteToPoCard';
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
 type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null; price_is_total?: boolean; gross_weight?: number | null; net_weight?: number | null; brand?: string; model?: string; ornament_text?: string; list_price?: number | null; discount?: number | null };
@@ -25,7 +26,8 @@ type PR = {
   pr_id: string; number: string; branch: string; department?: string; for_department?: string; status: string; status_label: string; stage_label: string; type_label: string; request_type?: string;
   requested_by: { name: string; employee_id: string }; for_employee?: string | { name?: string; employee_id?: string } | null; needed_by?: string | null; priority?: string; justification?: string; lines: Line[]; est_total: number;
   approvals: Approval[]; steps: Step[]; can_act: boolean; acting_on_behalf?: boolean; is_owner: boolean; waiting_on: { name: string }[]; category_name?: string; category_owners?: { name: string }[];
-  budget?: { headline?: string; over?: boolean } | null; attachments?: { file_id: string; name: string; size?: number }[]; quotations?: { quote_id: string; supplier_name?: string; total?: number; selected?: boolean }[];
+  budget?: { headline?: string; over?: boolean } | null; attachments?: { file_id: string; name: string; size?: number }[]; quotations?: { quote_id: string; supplier_name?: string; total?: number; currency?: string; quote_ref?: string; selected?: boolean; is_selected?: boolean; vs_approved?: { state: string; text: string } | null }[];
+  can_scan_quote?: boolean; po_ready?: boolean; approved_est_total?: number | null;
   po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string; version?: number; po_date_resend?: boolean; po_date_limit?: { days?: number; from?: string; earliest?: string; note?: string }; approval_wait?: { name: string; label: string; can_resend: boolean; resent?: { at?: string; by_name?: string } | null } | null; approval_resent?: { at?: string; by_name?: string } | null } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
   invoice?: { inv_number?: string; status?: string; total?: number } | null; ticket_number?: string | null; ticket_id?: string | null; setup_tickets?: { ticket_id: string; ticket_number: string; kind_label?: string }[];
   is_aging?: boolean; aging_days?: number; over_budget?: boolean; submitted_at?: string; created_at?: string; po_issuers?: { name: string }[]; post_approval?: Record<string, boolean>;
@@ -146,6 +148,8 @@ export default function RequisitionDetail() {
             {!!pr.quotations?.length && <DhText style={styles.sub} testID="pr-detail-quotes" text={`${pr.quotations.length} supplier quote${pr.quotations.length === 1 ? '' : 's'}${pr.quotations.some((q) => q.selected) ? ` · selected: ${pr.quotations.filter((q) => q.selected).map((q) => `${q.supplier_name || 'supplier'} ${money(q.total || 0, cur)}`).join(', ')}` : ''}`} />}
             {!!pr.attachments?.length && <Text style={styles.sub} testID="pr-detail-attachments">{pr.attachments.length} attachment{pr.attachments.length === 1 ? '' : 's'}: {pr.attachments.map((a) => a.name).join(', ')}</Text>}
           </View>
+
+          {!!pr.can_scan_quote && <QuoteToPoCard pr={pr} cur={cur} onDone={load} />}
 
           {(pr.po || pr.external_po || pr.invoice) && (
             <View style={styles.card} testID="pr-detail-po">

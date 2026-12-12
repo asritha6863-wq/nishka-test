@@ -228,6 +228,9 @@ async def tick_item(ticket_id: str, item_id: str, body: TickIn, request: Request
     p = progress(items)
     await db.ticket_activity.insert_one(_activity(ticket_id, "checklist_ticked" if body.done else "checklist_unticked", actor,
                                                   f"{'✓' if body.done else '↺'} {hit['label']} — {p['done']}/{p['total']} done"))
+    if p["done"] == p["total"] and body.done and t.get("receipt_confirmed") and t.get("status") in RESOLVABLE:   # the receiver already confirmed the device under My Assets → the last tick closes it
+        await _close_received(t, t["receipt_confirmed"])
+        return {"success": True, "setup_checklist": items, "progress": p, "status": "closed"}
     if p["done"] == p["total"] and body.done and t.get("created_by"):
         try:
             from helpers.notifications import create_notification
@@ -236,6 +239,51 @@ async def tick_item(ticket_id: str, item_id: str, body: TickIn, request: Request
         except Exception as e:  # noqa: BLE001
             logger.warning("[ticket-setup] checklist-complete note failed: %s", e)
     return {"success": True, "setup_checklist": items, "progress": p}
+
+
+# ───────────────────────────── receipt confirmed under My Assets ─────────────────────────────
+async def _close_received(t: dict, rc: dict) -> None:
+    """The person the setup is for has the device and every setup step is ticked → the ticket closes (same closing as the app's Confirm)."""
+    from routes.tickets import close_confirmed
+    now = _now()
+    sets = {"receipt_confirmed": rc, "updated_at": now}
+    if not t.get("resolved_at"):
+        sets.update({"resolved_at": now, "resolved_by": str(t.get("assigned_to") or rc.get("by") or ""), "resolved_by_name": t.get("assigned_to_name") or "",
+                     "resolution_notes": t.get("resolution_notes") or f"Setup done — {rc.get('what') or 'the device'} received by {rc.get('by_name') or rc.get('by')}"})
+    if t.get("handover_meta") and not (t["handover_meta"] or {}).get("received_at"):
+        sets["handover_meta.received_at"] = rc.get("at")
+    await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": sets})
+    await close_confirmed({**t, **{k: v for k, v in sets.items() if "." not in k}}, str(rc.get("by") or ""), rc.get("by_name") or str(rc.get("by") or ""),
+                          f"{rc.get('what') or 'Device'} received — confirmed under My Assets", None, via="assets")
+
+
+async def receipt_confirmed(pr_id: Optional[str], eid: str, name: str, what: str) -> list:
+    """The receiver confirmed a device of this purchase under My Assets → the device setup ticket raised for them closes too.
+    Every setup step must still be ticked: with steps left the confirmation is kept and the last tick closes the ticket."""
+    out = []
+    if not pr_id or not eid:
+        return out
+    if await db.it_assets.count_documents({"pr_id": pr_id, "status": "pending_receipt", "pending_handover.to.employee_id": eid}):
+        return out   # more devices of this purchase still wait for this person — the ticket closes with the last one
+    q = {"setup_for_pr.pr_id": pr_id, "setup_for_pr.kind": {"$in": ["hardware", "mixed"]}, "created_by": eid, "status": {"$nin": ["closed", "rejected", "cancelled"]}}
+    async for t in db.tickets.find(q, {"_id": 0, "attachments": 0}):
+        rc = {"at": _now().isoformat(), "by": eid, "by_name": name, "what": what}
+        left = unticked(t)
+        if not left:
+            await _close_received(t, rc)
+        else:
+            await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": {"receipt_confirmed": rc, "updated_at": _now()}})
+            await db.ticket_activity.insert_one(_activity(t["ticket_id"], "receipt_confirmed", {"employee_id": eid, "name": name},
+                                                          f"{name} confirmed receipt of {what} — {left} setup step{'s' if left != 1 else ''} still unticked; the ticket closes when the last one is ticked"))
+            if t.get("assigned_to"):
+                try:
+                    from helpers.notifications import create_notification
+                    await create_notification(title=f"{t['ticket_id']} · {name.split(' ')[0]} has the device", message=f"{name} confirmed receipt of {what}. Tick the remaining {left} setup step{'s' if left != 1 else ''} — the ticket then closes by itself.",
+                                              notification_type="ticket", recipient_employee_id=str(t["assigned_to"]), reference_type="ticket", reference_id=t["ticket_id"])
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("[ticket-setup] receipt note failed: %s", e)
+        out.append({"ticket_id": t["ticket_id"], "closed": not left, "left": left})
+    return out
 
 
 # ───────────────────────────── hand-over ─────────────────────────────
