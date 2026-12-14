@@ -2103,6 +2103,13 @@ async def create_requisition(body: RequisitionIn, request: Request):
         allowed = {str(b).upper() for b in [actor.get("branch_id")] + list(actor.get("assigned_branches") or []) if b}
         if branch not in allowed:
             raise HTTPException(status_code=403, detail=f"You can only raise requisitions for your own store ({', '.join(sorted(allowed)) or 'none'})")
+    return await create_pr(body, actor, settings)
+
+
+async def create_pr(body: RequisitionIn, actor: dict, settings: dict, by: Optional[dict] = None, extra: Optional[dict] = None, note: str = "") -> dict:
+    """The request itself: numbered, saved and — with submit — sent into its approval chain. actor = the requester; by = who made
+    it when that is not the requester (pt.645 — a subscription's monthly bill, raised by itself or with one tap)."""
+    branch = (body.branch or "").strip().upper()
     req = await _request_fields(body, actor, settings)
     lines, total = req["lines"], req["est_total"]
     doc = {
@@ -2111,8 +2118,8 @@ async def create_requisition(body: RequisitionIn, request: Request):
         "requested_by": _who(actor), "needed_by": body.needed_by, "priority": (body.priority or "normal").lower(),
         "justification": body.justification or "", "lines": lines, "est_total": total,
         "status": "draft", "approvals": [], "selected_quotation_id": None, "po_id": None, "po_number": None,
-        "created_at": _now(), "updated_at": _now(), "history": [_hist(actor, "created")],
-        **{k: v for k, v in req.items() if k not in ("lines", "est_total")},
+        "created_at": _now(), "updated_at": _now(), "history": [_hist(by or actor, "created", note)],
+        **{k: v for k, v in req.items() if k not in ("lines", "est_total")}, **(extra or {}),
     }
     doc["attachments"] = await catalog.claim_attachments(body.attachment_ids or [], doc["pr_id"], actor)
     if doc["attachments"]:
@@ -2124,14 +2131,14 @@ async def create_requisition(body: RequisitionIn, request: Request):
     if doc["reorder_hold_warnings"]:
         doc["history"].append(_hist({"employee_id": "system", "name": "Nishka One"}, "reorder_hold_flagged", "; ".join(f"{w['category']} on hold — {w['note'] or 'no note'} ({w['by_name']})" for w in doc["reorder_hold_warnings"])))
     if body.submit:
-        upd, hist = await _submit_fields(doc, actor)
+        upd, hist = await _submit_fields(doc, by or actor, settings)
         doc.update(upd)
         doc["history"].extend(hist)
     await db.proc_requisitions.insert_one(doc)
-    await _audit(actor, "pr_submitted" if body.submit else "pr_created", "requisition", doc["pr_id"], doc["number"], f"{doc['type_label']} · {branch} · {fx.pr_money(doc)}", branch)
+    await _audit(by or actor, "pr_submitted" if body.submit else "pr_created", "requisition", doc["pr_id"], doc["number"], f"{doc['type_label']} · {branch} · {fx.pr_money(doc)}" + (f" · {note}" if note else ""), branch)
     doc = _clean(doc)
     if body.submit:
-        alerts.kick(_after_submit(doc, actor, settings))
+        alerts.kick(_after_submit(doc, by or actor, settings))
     return doc
 
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { GitMerge, ChevronDown, Pencil, ArrowLeftRight } from 'lucide-react';
+import { GitMerge, ChevronDown, Pencil, ArrowLeftRight, Repeat } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { get, post } from '../api';
 import { Card, Modal, Notice, Select, useToast } from '../ui';
 import { fmtDate } from '../format';
@@ -101,6 +102,7 @@ function Group({ g, canMerge, onMerge, onNotSame }) {
 
 export function SupplierDuplicates({ suppliers, onEdit, onChanged }) {
   const toast = useToast();
+  const nav = useNavigate();
   const [d, setD] = useState(null);
   const [open, setOpen] = useState(true);
   const [merge, setMerge] = useState(null);
@@ -128,6 +130,8 @@ export function SupplierDuplicates({ suppliers, onEdit, onChanged }) {
             <div className="font-bold">“{s.name}” is not a supplier <span className="text-[11px] text-ink/45 num font-normal">{s.code}</span></div>
             <div className="text-[12px] text-ink/60">Rename this card to the company you are buying from. No PO can be raised or issued to it until then{s.pos.length ? ` — waiting: ${s.pos.map((p) => `${p.number} (${p.status})`).join(', ')}` : ''}.</div>
           </div>
+          <button className="btn-ghost btn-sm" title="A monthly app / service charge is listed under Subscriptions, with the company it is paid to" data-testid={`sup-fake-subscription-${s.supplier_id}`}
+            onClick={() => nav(`/subscriptions?new=1${s.pos[0]?.total ? `&amount=${s.pos[0].total}&currency=${s.pos[0].currency || 'AED'}` : ''}&notes=${encodeURIComponent(`Was on the supplier card “${s.name}” (${s.code})${s.pos.length ? ` — ${s.pos.map((p) => p.number).join(', ')}` : ''}`)}`)}><Repeat size={13} /> It is a monthly subscription</button>
           {d.can_edit && <button className="btn-primary btn-sm" onClick={() => onEdit(s.supplier_id)} data-testid={`sup-fake-rename-${s.supplier_id}`}><Pencil size={13} /> Rename</button>}
         </div>))}
       {open && d.groups.map((g) => <Group key={g.key} g={g} canMerge={d.can_merge} onMerge={setMerge} onNotSame={notSame} />)}

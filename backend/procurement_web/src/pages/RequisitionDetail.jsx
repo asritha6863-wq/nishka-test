@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight, Paperclip, PackageCheck, Receipt, Image as ImageIcon, ExternalLink, ScanLine } from 'lucide-react';
+import { Check, X, Undo2, Ban, Pencil, FileText, Plus, Trophy, Send, ArrowRight, Paperclip, PackageCheck, Receipt, Image as ImageIcon, ExternalLink, ScanLine, Repeat } from 'lucide-react';
 import { get, post, upload, openFile } from '../api';
 import { DhText, CurName } from '../components/Money';
 import { useAuth } from '../auth';
@@ -153,7 +153,7 @@ export default function RequisitionDetail() {
 
   return (
     <>
-      <PageHeader eyebrow={<span className="inline-flex items-center gap-2">Requisition · {pr.branch} <span className={`pill ${typeOf(rtype).cls}`} data-testid="pr-type-badge">{typeOf(rtype).label}</span>{pr.category_name && <span className="pill bg-paper-2 text-ink/70" data-testid="pr-category-badge">{pr.category_name}</span>}</span>} title={<span className="num">{pr.number}</span>} sub={<Chain pr={pr} />}
+      <PageHeader eyebrow={<span className="inline-flex items-center gap-2">Requisition · {pr.branch} <span className={`pill ${typeOf(rtype).cls}`} data-testid="pr-type-badge">{typeOf(rtype).label}</span>{pr.category_name && <span className="pill bg-paper-2 text-ink/70" data-testid="pr-category-badge">{pr.category_name}</span>}{pr.subscription_number && <button type="button" className="pill bg-brand-soft text-brand" title="Raised from the Subscriptions list" onClick={() => nav('/subscriptions')} data-testid="pr-subscription-badge"><Repeat size={11} /> {pr.subscription_name} · {pr.subscription_number}</button>}</span>} title={<span className="num">{pr.number}</span>} sub={<Chain pr={pr} />}
         actions={<>
           {pr.status === 'draft' && pr.is_owner && <button className="btn-primary" onClick={() => act(`/api/procurement/requisitions/${id}/submit`, {}, 'Submitted for approval')} data-testid="pr-submit-btn"><Send size={15} /> Submit</button>}
           {editable && <button className="btn-ghost" onClick={() => nav(`/requisitions/${id}/edit`)} data-testid="pr-edit-btn"><Pencil size={15} /> Edit</button>}

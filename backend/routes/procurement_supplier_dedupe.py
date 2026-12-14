@@ -53,7 +53,7 @@ async def _stats() -> dict:
     async for a in db.proc_purchase_orders.aggregate([{"$match": {"status": {"$ne": "cancelled"}}}, {"$sort": {"created_at": -1}},
                                                       {"$group": {"_id": "$supplier_id", "po_count": {"$sum": 1}, "last_po_at": {"$max": "$created_at"},
                                                                   "open_pos": {"$sum": {"$cond": [{"$in": ["$status", OPEN_PO]}, 1, 0]}},
-                                                                  "pos": {"$push": {"number": "$number", "status": "$status", "po_id": "$po_id"}}}}]):
+                                                                  "pos": {"$push": {"number": "$number", "status": "$status", "po_id": "$po_id", "total": "$total", "currency": "$currency"}}}}]):
         out[a["_id"]] = {"po_count": a["po_count"], "open_pos": a["open_pos"], "last_po_at": a["last_po_at"], "pos": a["pos"][:5]}
     for coll, key in (("proc_quotations", "quotes"), ("proc_invoices", "bills")):
         async for a in db[coll].aggregate([{"$group": {"_id": "$supplier_id", "n": {"$sum": 1}}}]):

@@ -45,9 +45,13 @@ async def templates_for(employee_id: Optional[str], month: Optional[str] = None)
     latest: dict = {}
     async for pr in db.proc_requisitions.find(q, {"_id": 0, "history": 0, "approvals": 0, "attachments": 0}).sort("created_at", -1):
         latest.setdefault(_key(pr), pr)
+    from routes import procurement_subscriptions as subs   # pt.645 — a bill now listed under Subscriptions is raised / reminded from there
+    covered = await subs.covered_keys()
     out = []
     for key, last in latest.items():
         b = last.get("bill") or {}
+        if subs._key(b.get("supplier_name"), last.get("category_id"), last.get("branch")) in covered:
+            continue
         rq = {"request_type": "bill", "status": LIVE, "created_at": {"$regex": f"^{month}"}, "branch": last.get("branch"), "category_id": last.get("category_id"),
               "$or": [{"bill.supplier_id": b.get("supplier_id")}] if b.get("supplier_id") else [{"bill.supplier_name": {"$regex": f"^{_re_escape(b.get('supplier_name') or '')}$", "$options": "i"}}]}
         raised = await db.proc_requisitions.find_one(rq, {"_id": 0, "pr_id": 1, "number": 1, "status": 1})

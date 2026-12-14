@@ -284,6 +284,8 @@ from routes import procurement_po_docs  # pt.343 — PO logo, signature readines
 app.include_router(procurement_po_docs.router)
 from routes import procurement_supplier_dedupe  # pt.643 — one company, one supplier card (same-company check, merge, 'not a supplier' names)
 app.include_router(procurement_supplier_dedupe.router)
+from routes import procurement_subscriptions  # pt.645 — subscriptions: listed once, the monthly bill raised by itself or with one tap
+app.include_router(procurement_subscriptions.router)
 from routes import procurement_po_signed  # pt.554 — supplier's signed & stamped PO copy (kept on record; counts as acceptance)
 app.include_router(procurement_po_signed.router)
 from routes import procurement_bankcheck, procurement_topups, procurement_import_dash  # pt.556 — bank check on bills · budget top-ups · import PO dashboard
