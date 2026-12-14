@@ -20,6 +20,7 @@ import { PoApprovals, PoToApprove } from '../../components/procurement/PoApprova
 import { PaymentApprovals, PayReq } from '../../components/procurement/PaymentApprovals';
 import { DraftPoDates } from '../../components/procurement/DraftPoDates';
 import { ApproveAllBar } from '../../components/procurement/ApproveAllBar';
+import { SubscriptionsCard } from '../../components/procurement/SubscriptionsCard';
 
 type Tab = 'overview' | 'requests' | 'approvals';
 const FILTERS: [string, string][] = [['open', 'Open'], ['pending', 'Awaiting approval'], ['done', 'Approved & ordered'], ['draft', 'Drafts'], ['closed', 'Rejected / closed'], ['mine', 'Mine'], ['all', 'All']];
@@ -81,6 +82,7 @@ export default function ProcurementHome() {
       {tab === 'overview' && (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
           <MyRequisitionsCard />
+          <SubscriptionsCard />
           {summary?.can_payment_board && (
             <TouchableOpacity style={[styles.card, { borderColor: '#A7F3D0', backgroundColor: '#ECFDF5' }]} onPress={() => router.push('/procurement/payment-board')} testID="procurement-payment-board">
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>

@@ -4721,3 +4721,10 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Store mistakes report Tuesday 10:00 (e-mail + WhatsApp); all Monday messages to store heads held to Tuesday 10:00 on both channels
 - Fines report store-wise / employee-wise + Excel (portal Ticketing Dashboard)
 - Tests: t605.py 52/52, iteration_643, ui605_report.py
+
+## pt.646 — 2026-12-14
+- Set Targets: Guest Relations staff in a store are on the target list by themselves (Ellaine / Barsha); a store's manager can add a person of the own store who is hidden by job title ('Someone from your store missing?') and take them off again
+- Subscriptions billed monthly, every 3 months or yearly; renewal reminder a week before for the last two
+- Seller's invoice forwarded by e-mail (person responsible, Procurement, Finance) attaches itself to the bill — kept until the bill is raised, or raising it, per subscription
+- Spend by month chart with the year's total (portal + app); Subscriptions list with one-tap raise in the phone app
+- Tests: tests/t646_subs_freq_invoice_roster.py (37/37), tests/ui646_subs_app_roster.py (16/16), t645 34/34, ui645 13/13

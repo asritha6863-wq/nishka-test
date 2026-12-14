@@ -17,6 +17,7 @@ import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { NameMismatchCard } from '../../components/sales/NameMismatchCard';
+import { AddStoreStaffCard } from '../../components/sales/AddStoreStaffCard';
 import { TargetSaveReceipt, Receipt, receiptFromSave } from '../../components/sales/TargetSaveReceipt';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
@@ -668,10 +669,12 @@ export default function EmployeeSalesTargets() {
             <View style={styles.eligibilityNote} testID="sales-target-eligibility-note">
               <Ionicons name="information-circle-outline" size={16} color="#92400E" style={{ marginTop: 1 }} />
               <Text style={styles.eligibilityNoteText}>
-                Only in-store <Text style={styles.eligibilityNoteStrong}>SALES</Text> department/section staff appear here.
+                In-store <Text style={styles.eligibilityNoteStrong}>SALES</Text> and <Text style={styles.eligibilityNoteStrong}>Guest Relations</Text> staff appear here.
                 Head-Office staff (IT, Barcoding, Marketing) and Store Directors are excluded.
               </Text>
             </View>
+            {/* pt.646 — a person of the manager's own store who is hidden by the job-title rule */}
+            <AddStoreStaffCard onChanged={load} />
 
             {/* v213.161 — Targets-set coverage chip */}
             {targetsCoverage.total > 0 && (

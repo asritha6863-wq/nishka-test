@@ -56,16 +56,18 @@ DEFAULT_TARGET_SLABS = [
 # pt.302 — roles that manage / administer, never sell (any role containing "director" too).
 MANAGEMENT_ROLES = {"director", "zonal_director", "chairman", "coo", "md", "hr", "superadmin"}
 # pt.302 — designations that are NOT selling roles even when the department is RETAIL SALES
-# (Guest Relations, Store Director, cashier / back-office …). Word-bounded so "IT" / "HR" /
-# "GRE" never match inside another word.
+# (Store Director, cashier / back-office …). Word-bounded so "IT" / "HR" never match inside another word.
+# pt.646 (owner: "All Guest Relations staff get targets") — Guest Relations is no longer in this list: Guest Relations
+# staff posted in a store carry a target like sales staff, whatever their department says.
+GUEST_RELATIONS_RE = re.compile(r"\b(GUEST\s*RELATIONS?\w*|GRE)\b")
 _NON_SELLING_DESIG_RE = re.compile(
-    r"\b(DIRECTOR|GUEST\s*RELATIONS?\w*|GRE|RECEPTION\w*|CASHIER|ACCOUNTS?\w*|FINANCE|HR|HUMAN\s*RESOURCES?"
+    r"\b(DIRECTOR|RECEPTION\w*|CASHIER|ACCOUNTS?\w*|FINANCE|HR|HUMAN\s*RESOURCES?"
     r"|IT|BARCOD\w*|SECURITY|DRIVER|HOUSEKEEP\w*|OFFICE\s*BOY|STORE\s*KEEPER|PURCHASE\w*|PROCUREMENT)\b"
 )
 
 
 def non_selling_designation(desig: str) -> Optional[str]:
-    """The matched non-selling keyword in a designation (e.g. 'GUEST RELATIONS'), else None."""
+    """The matched non-selling keyword in a designation (e.g. 'CASHIER'), else None."""
     m = _NON_SELLING_DESIG_RE.search((desig or "").upper())
     return m.group(1) if m else None
 
@@ -80,8 +82,10 @@ def _is_sales_target_eligible(u: Dict) -> bool:
     Barcoding, Marketing…) are excluded since they're not in a store.
 
     pt.302 (per user) — directors of ANY role (director / zonal_director / …)
-    and non-selling designations (Guest Relations, cashier, back-office …) are
-    OFF the roster unless HR ticks "Always include in Sales Targets". HR can
+    and non-selling designations (cashier, back-office …) are OFF the roster
+    unless "Always include in Sales Targets" is on (HR in Employees, or the store's
+    manager from Set Targets — pt.646). Guest Relations staff in a store are ON
+    the roster by themselves (pt.646). HR can
     also tick "Exclude from Sales Targets" for someone whose title says SALES
     but who doesn't sell. Exclude wins over include.
     """
@@ -109,7 +113,7 @@ def _is_sales_target_eligible(u: Dict) -> bool:
         return False
     dept = (u.get("department") or "").upper()
     section = (u.get("section") or "").upper()
-    return ("SALES" in dept) or ("SALES" in section) or ("SALES" in desig)
+    return ("SALES" in dept) or ("SALES" in section) or ("SALES" in desig) or bool(GUEST_RELATIONS_RE.search(desig))
 
 
 def roster_override_reason(u: Dict) -> Optional[str]:
