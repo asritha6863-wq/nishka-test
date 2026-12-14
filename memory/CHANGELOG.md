@@ -1,3 +1,10 @@
+## pt.642 — 2026-12-14
+- **Code e-mails name the employee**: every code e-mail (code after the password, OTP sign-in, Forgot password, account unlock) now has the full name and Employee ID in the subject ('Sign-in code for BIMAL KALARICKAL CHANDY (Employee ID 081)') and a highlighted line 'This code is for …' above the code. Made for mail IDs shared by several people (accounts@ today; SCM or any other works by itself).
+- Where the code goes is unchanged (owner's choice: shared mail only). WhatsApp code texts unchanged.
+- Live check (read-only): codes for 081 / 140 / 192 all go to accounts@ and were accepted by the mail server; nothing failed on the server side.
+- Tests: t642_code_mail_names_owner (9) · regression _t636_independent. A real e-mail arriving in the mailbox cannot be checked in the preview.
+
+
 ## pt.641 — 2026-12-12
 - **Quotation on an existing request → purchase order**: scan or type the supplier's quotation on a request; its prices are matched to the request's own lines, the request is re-priced, and the difference against the approved amount is shown (above / below / same) on the request, the comparison, the PO window and the history. A higher quotation is allowed, never blocked. 'Create PO' from a chosen quotation carries its supplier and prices; the supplier's missing phone / TRN / address / contact are filled from the quotation (an e-mail on file is kept).
 - **IT purchase orders**: Prepared by = the person who raises the PO → Checked and Verified by = IT Head → Approved by = Operations Head, in that order; the preparer cannot approve his own PO. Older POs keep their boxes.
