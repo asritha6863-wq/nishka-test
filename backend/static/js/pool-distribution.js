@@ -134,6 +134,7 @@ function _renderPoolUI(c) {
   if (_poolBranches.length === 0) {
     html += '<p style="color:#999">No active stores found.</p>';
   }
+  html += _poolGuestRelationsNote();   // pt.647 — Guest Relations staff who are not on their store's pool list
   _poolBranches.forEach((br, i) => {
     const cands = _poolCfg.store_candidates[br] || [];
     const selectedCount = ((_poolCfg.store_recipients || {})[br] || []).length;
@@ -287,6 +288,44 @@ function _poolRecipientRow(group, gid, branch, p, saved) {
 
 // Escape double-quotes for safe HTML attribute embedding.
 function _poolAttr(s) { return (s || '').replace(/"/g, '&quot;'); }
+
+// pt.647 — Guest Relations staff earn on their own target AND may share the store pool: the ones not on their store's list yet,
+// each with an Add button (ticks them in that store — HR types the % and presses Save; nobody's share changes before that).
+const _poolEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+function _poolGuestRelationsNote() {
+  const miss = _poolCfg.guest_relations_missing || {};
+  const rows = [];
+  _poolBranches.forEach((br, i) => (miss[br] || []).forEach(p => rows.push({br, i, p})));
+  if (!rows.length) return '';
+  const esc = _poolEsc;
+  let h = '<div data-testid="pool-gr-missing" style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:10px 14px;margin-bottom:12px">'
+    + '<div style="font-size:13px;font-weight:700;color:#92400E">Guest Relations not in the store pool · ' + rows.length + '</div>'
+    + '<div style="font-size:12px;color:#78716C;margin:2px 0 8px">They earn incentive on their own target. To give them a share of their store\'s pool as well, press Add, type the % and Save — nobody\'s share changes until you save.</div>';
+  rows.forEach(r => {
+    h += '<div id="pool-gr-row-' + esc(r.p.employee_id) + '" data-testid="pool-gr-row-' + esc(r.p.employee_id) + '" style="display:flex;align-items:center;gap:10px;padding:5px 0;border-top:1px solid #FEF3C7">'
+      + '<div style="flex:1;min-width:0;font-size:13px;color:#333"><b>' + esc(r.p.name) + '</b> <span style="color:#999;font-size:11px">(' + esc(r.p.employee_id) + ')</span>'
+      + '<span style="color:#78716C;font-size:12px"> · ' + esc(r.p.designation) + ' · ' + esc(r.br) + '</span></div>'
+      + (_poolCfg.can_edit === false ? '' : '<button class="btn btn-outline btn-sm" onclick="_poolAddGuestRelations(' + r.i + ', \'' + esc(r.p.employee_id) + '\')" data-testid="pool-gr-add-' + esc(r.p.employee_id) + '">Add to ' + esc(r.br) + ' pool</button>')
+      + '</div>';
+  });
+  return h + '</div>';
+}
+
+function _poolAddGuestRelations(i, empId) {
+  const row = _poolGroupRows('store', i).find(r => r.dataset.emp === String(empId));
+  if (!row) return;
+  const body = document.getElementById('pool-branch-body-' + i);
+  if (body && body.style.display === 'none') _poolToggleBranch(i);
+  const chk = row.querySelector('.pool-chk'), pct = row.querySelector('.pool-pct');
+  if (chk) chk.checked = true;
+  _poolRecalcGroup('store', i);
+  row.style.background = '#FFFBEB';
+  if (row.scrollIntoView) row.scrollIntoView({block: 'center'});
+  if (pct) pct.focus();
+  const note = document.getElementById('pool-gr-row-' + empId);
+  const p = ((_poolCfg.guest_relations_missing || {})[_poolBranches[i]] || []).find(x => String(x.employee_id) === String(empId)) || {};
+  if (note) note.innerHTML = '<div style="font-size:12.5px;color:#166534;font-weight:700" data-testid="pool-gr-added-' + _poolEsc(empId) + '">' + _poolEsc(p.name || empId) + ' is ticked in ' + _poolEsc(_poolBranches[i]) + ' — type the % and press “Save Pool Distribution”.</div>';
+}
 
 function _poolToggleBranch(i) {
   const body = document.getElementById('pool-branch-body-' + i);

@@ -301,15 +301,31 @@ export default function IncentiveAuditPage() {
     ['superadmin', 'hr'].includes(String(user?.role || '').toLowerCase()) || !!(user as any)?.is_admin
   );
 
+  // pt.647 — Guest Relations staff HR is adding to the pool of the store being edited (saved with the %s, not before)
+  const [addedRecips, setAddedRecips] = useState<any[]>([]);
+  const poolRows = (st: any) => [...(st.recipients || []), ...(editStore === st.branch ? addedRecips : [])];
+
   const startEditStore = (st: any) => {
     const pcts: Record<string, string> = {};
     for (const r of st.recipients || []) pcts[String(r.employee_id)] = String(r.pct ?? '');
     setEditPcts(pcts);
+    setAddedRecips([]);
     setEditStore(st.branch);
   };
 
+  const addGuestRelations = (st: any, p: any) => {
+    const row = { employee_id: p.employee_id, name: p.name, pct: null, amount: 0, added: true };
+    if (editStore !== st.branch) {
+      startEditStore(st);
+      setAddedRecips([row]);
+    } else {
+      setAddedRecips((a) => (a.some((x) => String(x.employee_id) === String(p.employee_id)) ? a : [...a, row]));
+    }
+    setEditPcts((prev) => ({ ...prev, [String(p.employee_id)]: '' }));
+  };
+
   const savePoolPcts = async (st: any) => {
-    const recipients = (st.recipients || []).map((r: any) => {
+    const recipients = poolRows(st).map((r: any) => {
       const raw = editPcts[String(r.employee_id)];
       const num = raw === '' || raw == null ? null : Number(raw);
       return {
@@ -325,6 +341,7 @@ export default function IncentiveAuditPage() {
         params: { employee_id: user?.employee_id },
       });
       setEditStore(null);
+      setAddedRecips([]);
       await loadPoolRecips();
       await load();
       const w = res.data?.warning;
@@ -567,6 +584,13 @@ export default function IncentiveAuditPage() {
             <Ionicons name="checkmark-circle" size={48} color="#10B981" />
             <Text style={styles.emptyText}>{data?.books_closed ? `Nothing to be paid for ${MONTHS[month - 1]} ${year}` : `No top-up owed for ${MONTHS[month - 1]} ${year}`}</Text>
             <Text style={styles.emptySubtext}>{data?.books_closed ? `Incentives through ${data.books_closed.through_label} were settled in full with payroll.` : 'All salespeople already credited correctly'}</Text>
+            {/* pt.647 — the pool list stays reachable in a month with nothing owed (HR adds Guest Relations staff there) */}
+            {(poolRecips?.stores || []).length > 0 || poolRecips?.ho ? (
+              <TouchableOpacity onPress={() => setPoolPanelOpen(true)} style={[styles.settleGhostBtn, { marginTop: 14 }]} testID="audit-pool-recipients-btn">
+                <Ionicons name="people-outline" size={14} color={Colors.textPrimary} />
+                <Text style={styles.settleGhostText}>Pool recipients</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
           )
         ) : (
@@ -943,9 +967,9 @@ export default function IncentiveAuditPage() {
                         </TouchableOpacity>
                       ) : null}
                     </View>
-                    {(st.recipients || []).map((r: any) => (
-                      <View key={r.employee_id} style={styles.poolRecipRow}>
-                        <Text style={styles.poolRecipName} numberOfLines={1}>{r.name}</Text>
+                    {poolRows(st).map((r: any) => (
+                      <View key={r.employee_id} style={styles.poolRecipRow} testID={`audit-pool-recip-${st.branch}-${r.employee_id}`}>
+                        <Text style={styles.poolRecipName} numberOfLines={1}>{r.name}{r.added ? ' · new' : ''}</Text>
                         {editing ? (
                           <View style={styles.poolPctEditWrap}>
                             <TextInput
@@ -970,7 +994,7 @@ export default function IncentiveAuditPage() {
                           Total {editTotal.toFixed(2)}%{editTotal > 100.001 ? ' — over 100%!' : (Math.abs(editTotal - 100) < 0.01 ? '' : ' (leftover unallocated)')}
                         </Text>
                         <View style={{ flexDirection: 'row', gap: 8 }}>
-                          <TouchableOpacity onPress={() => setEditStore(null)} style={[styles.modalBtn, styles.modalBtnGhost]} disabled={savingPool}>
+                          <TouchableOpacity onPress={() => { setEditStore(null); setAddedRecips([]); }} style={[styles.modalBtn, styles.modalBtnGhost]} disabled={savingPool} testID={`audit-pool-cancel-${st.branch}`}>
                             <Text style={styles.modalBtnGhostText}>Cancel</Text>
                           </TouchableOpacity>
                           <TouchableOpacity onPress={() => savePoolPcts(st)} style={[styles.modalBtn, styles.modalBtnPrimary, (savingPool || editTotal > 100.001) && { opacity: 0.5 }]} disabled={savingPool || editTotal > 100.001} testID={`audit-pool-save-${st.branch}`}>
@@ -979,6 +1003,19 @@ export default function IncentiveAuditPage() {
                         </View>
                       </View>
                     ) : null}
+                    {/* pt.647 — Guest Relations of this store who are not in its pool: HR adds them and types the % */}
+                    {(st.missing_guest_relations || []).filter((p: any) => !(editing && addedRecips.some((x) => String(x.employee_id) === String(p.employee_id)))).map((p: any) => (
+                      <View key={p.employee_id} style={styles.poolMissingRow} testID={`audit-pool-missing-${st.branch}-${p.employee_id}`}>
+                        <Ionicons name="alert-circle-outline" size={13} color="#B45309" />
+                        <Text style={styles.poolMissingText} numberOfLines={2}>{p.name} · Guest Relations — earns on own target, not in this pool</Text>
+                        {canEditPool ? (
+                          <TouchableOpacity onPress={() => addGuestRelations(st, p)} style={styles.poolEditBtn} testID={`audit-pool-add-${st.branch}-${p.employee_id}`}>
+                            <Ionicons name="add" size={13} color={Colors.primary} />
+                            <Text style={styles.poolEditText}>Add</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    ))}
                     {canEditPool && !editing ? (
                       <View style={styles.poolAuditRow} testID={`audit-pool-lastedit-${st.branch}`}>
                         <Ionicons name="time-outline" size={11} color="#94A3B8" />
@@ -1304,6 +1341,8 @@ const styles = StyleSheet.create({
   poolStoreHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   poolEditBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, borderWidth: 1, borderColor: Colors.primary },
   poolEditText: { fontSize: 11, fontWeight: '700', color: Colors.primary },
+  poolMissingRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#FDE68A' },
+  poolMissingText: { flex: 1, fontSize: 11, color: '#92400E' },
   poolPctEditWrap: { width: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   poolPctInput: { width: 40, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 6, paddingVertical: 3, paddingHorizontal: 5, fontSize: 12, textAlign: 'right', color: Colors.textPrimary, backgroundColor: '#FFF' },
   poolPctPct: { fontSize: 12, color: Colors.textSecondary, marginLeft: 2 },

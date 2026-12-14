@@ -1,12 +1,12 @@
 /**
  * pt.646 — Subscriptions in the app: the list, the one-tap bill, and what each one cost month by month.
- * Adding and editing a subscription stays in the Procurement portal.
+ * pt.647 — add / edit on the phone too (subscription-form.tsx); pausing and ending stay in the Procurement portal.
  */
 import React, { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { DhText } from '../../components/Dirham';
@@ -18,7 +18,7 @@ interface Bill { pr_id: string; number: string; status: string }
 interface Sub {
   sub_id: string; number: string; name: string; supplier_name?: string; amount_incl_vat: number; currency: string; branch?: string; bill_day: number; mode: string; mode_label: string;
   frequency: string; frequency_label: string; per: string; state: string; month_label: string; period_label: string; bill?: Bill | null; due_date: string; next_date: string;
-  first_month_label: string; ended_at?: string | null; owner?: { name?: string }; invoices_waiting?: number; can_raise: boolean;
+  first_month_label: string; ended_at?: string | null; owner?: { name?: string }; invoices_waiting?: number; can_raise: boolean; can_edit?: boolean;
 }
 interface Data { month_label: string; subscriptions: Sub[]; can_manage_all: boolean; invoice_mailbox?: string; totals: { running: number; monthly_aed: number; yearly_aed: number; due: number; seller_missing: number } }
 
@@ -30,7 +30,7 @@ const what = (s: Sub) => (s.frequency === 'monthly' ? `${s.month_label.split(' '
 function stateLine(s: Sub): { text: string; color: string } {
   switch (s.state) {
     case 'ended': return { text: `Ended ${dmy(s.ended_at)}`, color: '#64748B' };
-    case 'seller_missing': return { text: 'No bill is raised until the seller is added — add it in the Procurement portal', color: '#B45309' };
+    case 'seller_missing': return { text: 'No bill is raised until the seller is added — tap Edit and add the company it is paid to', color: '#B45309' };
     case 'paused': return { text: 'Paused — no bill is raised', color: '#64748B' };
     case 'raised': return { text: `${what(s)} raised · next bill ${dmy(s.next_date)}`, color: '#047857' };
     case 'retry': return { text: `${what(s)} was ${words(s.bill?.status)} — raise it again if it is still to be paid`, color: '#B91C1C' };
@@ -40,7 +40,7 @@ function stateLine(s: Sub): { text: string; color: string } {
   }
 }
 
-function SubCard({ s, busy, onRaise }: { s: Sub; busy: boolean; onRaise: (s: Sub) => void }) {
+function SubCard({ s, busy, onRaise, onEdit }: { s: Sub; busy: boolean; onRaise: (s: Sub) => void; onEdit: (s: Sub) => void }) {
   const line = stateLine(s);
   const urgent = s.state === 'due' || s.state === 'retry';
   return (
@@ -66,6 +66,11 @@ function SubCard({ s, busy, onRaise }: { s: Sub; busy: boolean; onRaise: (s: Sub
       <Text style={[styles.state, { color: line.color }]} testID={`sub-state-${s.sub_id}`}>{line.text}</Text>
       {!!s.invoices_waiting && <Text style={styles.waiting} testID={`sub-waiting-${s.sub_id}`}>{s.invoices_waiting} forwarded invoice{s.invoices_waiting === 1 ? '' : 's'} kept — attached by itself when the bill is raised</Text>}
       <View style={styles.actions}>
+        {!!s.can_edit && !s.ended_at && (
+          <TouchableOpacity style={styles.billBtn} onPress={() => onEdit(s)} testID={`sub-edit-${s.sub_id}`}>
+            <Ionicons name="create-outline" size={14} color="#475569" /><Text style={[styles.billTxt, { color: '#475569' }]}>Edit</Text>
+          </TouchableOpacity>
+        )}
         {!!s.bill && (
           <TouchableOpacity style={styles.billBtn} onPress={() => openRequest(s.bill!.pr_id)} testID={`sub-bill-${s.sub_id}`}>
             <Ionicons name="document-text-outline" size={14} color={Colors.primary} /><Text style={styles.billTxt}>{s.bill.number} · {words(s.bill.status)}</Text>
@@ -84,6 +89,7 @@ function SubCard({ s, busy, onRaise }: { s: Sub; busy: boolean; onRaise: (s: Sub
 }
 
 export default function SubscriptionsScreen() {
+  const router = useRouter();
   const [tab, setTab] = useState<'list' | 'spend'>('list');
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState('');
@@ -111,6 +117,9 @@ export default function SubscriptionsScreen() {
       <View style={styles.header}>
         <BackButton testID="subscriptions-back" />
         <View style={{ flex: 1 }}><Text style={styles.headerTitle}>Subscriptions</Text><Text style={styles.headerSub}>Apps and services paid regularly · raise the bill with one tap</Text></View>
+        <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/procurement/subscription-form' as any)} testID="subscriptions-add">
+          <Ionicons name="add" size={16} color="#fff" /><Text style={styles.addTxt}>Add</Text>
+        </TouchableOpacity>
       </View>
       <View style={styles.tabs}>
         {([['list', 'Subscriptions'], ['spend', 'Spend by month']] as ['list' | 'spend', string][]).map(([k, lbl]) => (
@@ -140,15 +149,15 @@ export default function SubscriptionsScreen() {
                 <Ionicons name={msg.ok ? 'checkmark-circle' : 'alert-circle'} size={16} color={msg.ok ? '#047857' : '#B91C1C'} /><Text style={[styles.msgTxt, !msg.ok && { color: '#B91C1C' }]}>{msg.text}</Text>
               </TouchableOpacity>
             )}
-            {!d.subscriptions.length && <Text style={styles.empty} testID="subscriptions-empty">No subscriptions yet. Add each app or service once in the Procurement portal → Subscriptions.</Text>}
-            {d.subscriptions.map((s) => <SubCard key={s.sub_id} s={s} busy={busy === s.sub_id} onRaise={raise} />)}
+            {!d.subscriptions.length && <Text style={styles.empty} testID="subscriptions-empty">No subscriptions yet. Tap Add and list each app or service once — Canva, ChatGPT, Zoom, a domain.</Text>}
+            {d.subscriptions.map((s) => <SubCard key={s.sub_id} s={s} busy={busy === s.sub_id} onRaise={raise} onEdit={(x) => router.push(`/procurement/subscription-form?id=${x.sub_id}` as any)} />)}
             {!!d.invoice_mailbox && !!d.subscriptions.length && (
               <View style={styles.hint} testID="subscriptions-invoice-hint">
                 <Ionicons name="mail-outline" size={16} color="#0F6E9E" />
                 <Text style={styles.hintTxt}>Got the seller's invoice by e-mail? Forward it to <Text style={{ fontWeight: '800' }}>{d.invoice_mailbox}</Text> with the subscription's number in the subject — it attaches itself to the bill.</Text>
               </View>
             )}
-            <Text style={styles.note}>Add, edit, pause or end a subscription in the Procurement portal → Subscriptions.</Text>
+            <Text style={styles.note}>To pause or end a subscription, use the Procurement portal → Subscriptions.</Text>
           </>
         )}
       </ScrollView>
@@ -161,6 +170,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderBottomWidth: 1, borderBottomColor: Colors.border, backgroundColor: Colors.cardBackground },
   headerTitle: { fontSize: 17, fontWeight: '800', color: Colors.textPrimary },
   headerSub: { fontSize: 11, color: Colors.textSecondary, marginTop: 1 },
+  addBtn: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#0F766E', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
+  addTxt: { color: '#fff', fontSize: 12.5, fontWeight: '800' },
   tabs: { flexDirection: 'row', backgroundColor: Colors.cardBackground, borderBottomWidth: 1, borderBottomColor: Colors.border },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 11, borderBottomWidth: 2, borderBottomColor: 'transparent' },
   tabOn: { borderBottomColor: '#0F766E' },

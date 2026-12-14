@@ -101,11 +101,29 @@ async def _candidates():
     return store, ho
 
 
+async def _guest_relations_missing(dist: dict, show_test: bool = False) -> Dict[str, list]:
+    """pt.647 — Guest Relations staff posted in a store who are NOT on that store's pool list. They earn on their own target
+    like sales staff (pt.646); the pool share on top is HR's decision — 'Add' + a % on the pool screen. Nobody's share moves
+    by itself. {branch: [{employee_id, name, designation}]}; test accounts only for a test-account caller."""
+    from routes.sales_dashboard.core import GUEST_RELATIONS_RE
+    cfg = dist.get("store_recipients") or {}
+    out: Dict[str, list] = {}
+    async for u in db.users.find({"status": {"$ne": "inactive"}, "is_active": {"$ne": False}},
+                                 {"_id": 0, "employee_id": 1, "name": 1, "designation": 1, "branch_id": 1, "is_test_account": 1}).sort("name", 1):
+        if not GUEST_RELATIONS_RE.search((u.get("designation") or "").upper()) or (u.get("is_test_account") and not show_test):
+            continue
+        br = normalize_branch(u.get("branch_id") or "")
+        if not br or br.upper() in HO_BRANCH_KEYS or any(str(r.get("employee_id")) == str(u.get("employee_id")) for r in cfg.get(br) or []):
+            continue
+        out.setdefault(br, []).append({"employee_id": u.get("employee_id"), "name": u.get("name"), "designation": u.get("designation") or ""})
+    return out
+
+
 @router.get("/config")
 async def get_pool_config(employee_id: str = Query(...)):
     # pt.361 — Finance ledger viewers (107 / finance_ids) may open the page read-only to reach the Payout Sheet + adjustments
     from helpers.incentive_ledger import can_view_ledger
-    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "is_admin": 1})
+    u = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "role": 1, "is_admin": 1, "is_test_account": 1})
     if not u:
         raise HTTPException(404, "User not found")
     can_edit = u.get("role") in ALLOWED_ROLES or bool(u.get("is_admin"))
@@ -129,6 +147,7 @@ async def get_pool_config(employee_id: str = Query(...)):
         "ho_recipients": dist.get("ho_recipients", []),         # [{employee_id, pct}]
         "store_candidates": store_candidates,                   # {branch: [{employee_id, name, designation}]}
         "ho_candidates": ho_candidates,
+        "guest_relations_missing": await _guest_relations_missing(dist, bool(u.get("is_test_account"))),   # pt.647
         "payout_email_recipients": dist.get("payout_email_recipients", []),
         "updated_at": dist.get("updated_at"),
         "updated_by": dist.get("updated_by"),
@@ -440,6 +459,10 @@ async def pool_recipients(year: int = Query(...), month: int = Query(..., ge=1, 
     data = await _build_payout_data_cached(year, month)
     dist = await db[DIST_COLLECTION].find_one({"_id": DIST_ID}) or {}
     meta_all = dist.get("store_recipients_meta") or {}
+    missing: Dict[str, list] = {}
+    if allowed_norm is None:   # pt.647 — HQ sees the Guest Relations staff who are not on their store's pool list (HR adds them)
+        me = await db.users.find_one({"employee_id": employee_id}, {"_id": 0, "is_test_account": 1}) or {}
+        missing = await _guest_relations_missing(dist, bool(me.get("is_test_account")))
 
     stores = []
     for st in data.get("stores", []):
@@ -447,7 +470,8 @@ async def pool_recipients(year: int = Query(...), month: int = Query(..., ge=1, 
         if allowed_norm is not None and brn not in allowed_norm:
             continue
         recips = st.get("recipients") or []
-        if not recips:
+        gr = missing.pop(st.get("branch") or "", [])
+        if not recips and not gr:
             continue
         m = meta_all.get(st.get("branch") or "")
         stores.append({
@@ -455,7 +479,10 @@ async def pool_recipients(year: int = Query(...), month: int = Query(..., ge=1, 
             "pool_total": round(float(st.get("store_pool") or 0), 2),
             "recipients": recips,
             "last_edited": ({"by_name": m.get("by_name"), "at": m.get("at")} if (m and allowed_norm is None) else None),
+            "missing_guest_relations": gr,
         })
+    for br, gr in missing.items():   # a store with no incentive earned yet this month
+        stores.append({"branch": br, "pool_total": 0.0, "recipients": [], "last_edited": None, "missing_guest_relations": gr})
     stores.sort(key=lambda x: (x.get("branch") or ""))
 
     ho = None

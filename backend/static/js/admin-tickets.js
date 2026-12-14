@@ -885,7 +885,7 @@ async function ebRun(job, dry) {
 async function renderTicketDashboard(c) {
   try {
     const [ticketsRes, usersRes, deptsRes] = await Promise.all([
-      fetch(API+'/tickets'), fetch(API+'/users?light=true'), fetch(API+'/departments')
+      fetch(API+'/tickets?fields=dash&limit=5000'), fetch(API+'/users?light=true'), fetch(API+'/departments')
     ]);
     if (!ticketsRes.ok) throw new Error('Tickets API failed (HTTP '+ticketsRes.status+'): ' + await ticketsRes.text().catch(()=>''));
     if (!usersRes.ok) throw new Error('Users API failed (HTTP '+usersRes.status+'): ' + await usersRes.text().catch(()=>''));
@@ -923,39 +923,21 @@ async function renderTicketDashboard(c) {
     const pill = (v, bg, col) => '<td><span style="background:'+bg+';color:'+col+';padding:2px 8px;border-radius:4px;font-size:12px">'+v+'</span></td>';
     Object.keys(byDept).sort().forEach(dept => {
       const d = byDept[dept];
-      html += '<tr><td><strong>'+_ebEsc(dept)+'</strong></td><td>'+d.total+'</td>'+pill(d.approval,'#FEF3C7','#92400E')+pill(d.team,'#DBEAFE','#1D4ED8')+pill(d.store,'#CCFBF1','#115E59')+pill(d.done,'#D1FAE5','#065F46')+'</tr>';
+      html += '<tr style="cursor:pointer" title="Show these tickets" onclick="tkListPick(\'dept\','+_catArg(dept)+')" data-testid="tk-dept-row-'+_tkSlug(dept)+'"><td><strong>'+_ebEsc(dept)+'</strong></td><td>'+d.total+'</td>'+pill(d.approval,'#FEF3C7','#92400E')+pill(d.team,'#DBEAFE','#1D4ED8')+pill(d.store,'#CCFBF1','#115E59')+pill(d.done,'#D1FAE5','#065F46')+'</tr>';
     });
     html += '</table>';
     
-    // Recent tickets
-    html += '<h4 style="color:#C04365;margin:16px 0 8px">All Tickets</h4>';
+    // pt.647 — counts per store and per employee (tap a row to filter), then the searchable, sortable list of every ticket
+    window._tkData = {tickets: tkListPrep(tickets, users), meId: String((typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || ''), canDel: _tkCanDelete()};
+    window._tkSel = new Set();   // pt.586 — tick 1 to 5 tickets (no "select all"), then Delete selected
+    html += tkCountsHtml();
+    html += '<h4 id="tk-list-anchor" style="color:#C04365;margin:20px 0 8px">All Tickets</h4>';
     if(tickets.length === 0) {
       html += '<p style="text-align:center;padding:20px;color:#999">No tickets found.</p>';
     } else {
-      const meId = String((typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '');
-      const canDel = _tkCanDelete();   // pt.585 — SuperAdmin / 007
-      window._tkSel = new Set();   // pt.586 — tick 1 to 5 tickets (no "select all"), then Delete selected
-      if(canDel) html += '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;position:sticky;top:0;z-index:5;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count" data-testid="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button> <button class="btn" style="padding:4px 10px;font-size:12px" data-testid="tk-bulk-clear" onclick="tkSelClear()">Untick all</button></div>';
-      html += '<table data-testid="tk-all-table"><tr>'+(canDel?'<th style="width:28px"></th>':'')+'<th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Now with</th>'+(canDel?'<th></th>':'')+'</tr>';
-      const priorityColors = {critical:'#EF4444',high:'#F97316',medium:'#F59E0B',low:'#10B981'};
-      const statusColors = TK_STATUS_COL;
-      tickets.sort((a,b) => new Date(b.created_at||0) - new Date(a.created_at||0)).forEach(t => {
-        const creator = users.find(u=>u.employee_id===t.created_by);
-        const creatorName = creator ? creator.name : (t.created_by||'-');
-        const ts = t.created_at ? fmtDate(t.created_at) : '-';
-        const pColor = priorityColors[t.priority] || '#999';
-        const sColor = statusColors[t.status] || '#999';
-        html += '<tr data-testid="tk-row-'+_ebEsc(t.ticket_id)+'">'+(canDel?'<td>'+_tkSelBox(t.ticket_id)+'</td>':'')+'<td><a href="#" onclick="tkOpen('+_catArg(t.ticket_id)+');return false;" data-testid="tk-open-'+_ebEsc(t.ticket_id)+'" style="font-weight:800;color:#C04365;text-decoration:underline">'+_ebEsc(t.ticket_id||'-')+'</a></td>';
-        html += '<td>'+(t.subject||t.title||'-')+'</td>';
-        html += '<td style="font-size:12px">'+creatorName+'</td>';
-        html += '<td>'+(t.department||'-')+'</td>';
-        html += '<td><span style="background:'+pColor+'20;color:'+pColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.priority||'medium').toUpperCase()+'</span></td>';
-        html += '<td><span style="background:'+sColor+'20;color:'+sColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.status||'open').replace(/_/g,' ').toUpperCase()+'</span></td>';
-        html += '<td style="font-size:12px">'+ts+'</td><td style="font-size:12px;min-width:170px">'+(t.status === 'pending_approval' && tkResendCell(t, meId) ? tkResendCell(t, meId) : tkWaitCell(t))+'</td>';
-        if(canDel) html += '<td><button class="btn" style="background:#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5;padding:3px 10px;font-size:11px" data-testid="tk-delete-'+t.ticket_id+'" onclick="tkDeleteTicket('+_catArg(t.ticket_id)+')">Delete</button></td>';
-        html += '</tr>';
-      });
-      html += '</table>';
+      html += '<div id="tk-list-bar" data-testid="tk-list-bar"></div>';
+      if(_tkCanDelete()) html += '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;position:sticky;top:0;z-index:5;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count" data-testid="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button> <button class="btn" style="padding:4px 10px;font-size:12px" data-testid="tk-bulk-clear" onclick="tkSelClear()">Untick all</button></div>';
+      html += '<div id="tk-list-box" data-testid="tk-list-box"></div>';
     }
     html += '</div>';
     html += '<div class="card" id="tk-gal-card" data-testid="tk-gal-card" style="margin-top:16px;display:none"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="flex:1;margin:0;color:var(--primary)">Before / after photos · last 20 fixes per store</h3><select id="tk-gal-store" data-testid="tk-gal-store" onchange="tkGallery()" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"></select></div><div id="tk-gal"></div></div>';
@@ -967,6 +949,7 @@ async function renderTicketDashboard(c) {
     const fineMonth = (document.getElementById('tk-fine-month')||{}).value || '';
     const galStore = (document.getElementById('tk-gal-store')||{}).value || '';
     c.innerHTML = html;
+    tkEmpRender(); tkListRender(true);
     window._tkDashC = c; _tkDashTimer();
     if (lbMonth) document.getElementById('tk-lb-month').value = lbMonth;
     if (fineMonth) document.getElementById('tk-fine-month').value = fineMonth;
@@ -1307,7 +1290,8 @@ function _tkDashTimer() {
 function tkDashRefresh(force) {
   const c = window._tkDashC;
   if (!c || !c.isConnected || !c.querySelector('[data-testid="tk-dash"]')) return;
-  const busy = document.getElementById('tk-desk-modal') || (window._tkSel && window._tkSel.size) || c.querySelector('.tk-pick:checked');
+  const ae = document.activeElement;   // pt.647 — never redraw under someone typing in the search boxes
+  const busy = document.getElementById('tk-desk-modal') || (window._tkSel && window._tkSel.size) || c.querySelector('.tk-pick:checked') || (ae && ae.closest && ae.closest('#tk-list-bar, #tk-emp-find'));
   if (!force && (busy || document.visibilityState !== 'visible')) return;
   renderTicketDashboard(c);
 }
@@ -1550,4 +1534,155 @@ async function tkGallery(pick) {
     });
     out.innerHTML = h + '</div>';
   } catch (e) { card.style.display = ''; out.innerHTML = '<p style="color:#B91C1C" data-testid="tk-gal-error">' + _ebEsc(e.message) + '</p>'; }
+}
+
+
+// ===== pt.647 — All Tickets: search · store / employee / department / status / priority filters · sortable columns · counts per store and per employee =====
+const TK_PRI_RANK = {critical: 0, high: 1, medium: 2, low: 3};
+const TK_PRI_COL = {critical:'#EF4444', high:'#F97316', medium:'#F59E0B', low:'#10B981'};
+const TK_BUCKET_LABEL = {open: 'Open (not finished)', approval: 'Waiting approval', team: 'With the team', store: 'Waiting store confirmation', done: 'Resolved / closed', other: 'Rejected / cancelled'};
+const TK_LIST_COLS = [['id', 'Ticket ID'], ['subject', 'Subject'], ['raised', 'Created By'], ['store', 'Store'], ['dept', 'Department'], ['priority', 'Priority'], ['status', 'Status'], ['created', 'Created'], ['with', 'Now with']];
+const _tkSlug = v => String(v == null ? '' : v).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'none';
+function _tkBucket(st) { return st === 'pending_approval' ? 'approval' : TK_WITH_TEAM.includes(st) ? 'team' : st === 'pending_confirmation' ? 'store' : (st === 'resolved' || st === 'closed') ? 'done' : 'other'; }
+function _tkIsOpen(t) { return t._bucket !== 'done' && t._bucket !== 'other'; }
+function _tkListState() { return window._tkList || (window._tkList = {q: '', store: '', raised: '', handler: '', dept: '', bucket: '', priority: '', sort: 'created', dir: -1, shown: 100, empQ: '', empAll: false}); }
+
+// who raised it · who handles it (the person it is assigned to, and whoever must approve it right now) · the words the search looks through
+function tkListPrep(tickets, users) {
+  const nameOf = {};
+  (users || []).forEach(u => { nameOf[String(u.employee_id)] = u.name; });
+  tickets.forEach(t => {
+    t._store = String(t.store_name || t.store_id || '').trim().toUpperCase() || 'NO STORE';
+    t._dept = t.department || t.routed_to_department || 'Unassigned';
+    t._raisedId = String(t.created_by || '');
+    t._raised = nameOf[t._raisedId] || t.created_by_name || t._raisedId || '-';
+    const h = [];
+    const add = (id, name) => { id = String(id || ''); if (id && !h.some(x => x[0] === id)) h.push([id, nameOf[id] || name || id]); };
+    add(t.assigned_to, t.assigned_to_name);
+    if (t.status === 'pending_approval') { add(t.pending_approval_by, t.pending_approval_by_name); (t.pending_approval_ids || []).forEach(id => add(id)); }
+    t._handlers = h;
+    t._bucket = _tkBucket(t.status);
+    t._subject = t.subject || t.title || '-';
+    t._hay = [t.ticket_id, t._subject, t.type_name, t._raised, t._raisedId, t._store, t._dept, String(t.status || '').replace(/_/g, ' '), t.priority, (t.waiting || {}).name].concat(h.map(x => x[0] + ' ' + x[1])).join(' ').toLowerCase();
+  });
+  return tickets;
+}
+
+function tkCountsHtml() {
+  const d = window._tkData;
+  const pill = (v, bg, col) => '<td><span style="background:' + bg + ';color:' + col + ';padding:2px 8px;border-radius:4px;font-size:12px">' + v + '</span></td>';
+  const byStore = {};
+  d.tickets.forEach(t => { const r = byStore[t._store] || (byStore[t._store] = {approval: 0, team: 0, store: 0, done: 0, other: 0, total: 0}); r.total++; r[t._bucket]++; });
+  let html = '<h4 style="color:#C04365;margin:20px 0 4px">By Store</h4><p style="font-size:12px;color:#6B7280;margin:0 0 8px">Tap a store, an employee or a department to see only those tickets in the list below.</p>';
+  html += '<table data-testid="tk-store-table"><tr><th>Store</th><th>Total</th><th>Waiting approval</th><th>With the team</th><th>Waiting store</th><th>Resolved / closed</th></tr>';
+  Object.keys(byStore).sort((a, b) => byStore[b].total - byStore[a].total || a.localeCompare(b)).forEach(k => {
+    const r = byStore[k];
+    html += '<tr style="cursor:pointer" title="Show these tickets" onclick="tkListPick(\'store\',' + _catArg(k) + ')" data-testid="tk-store-row-' + _tkSlug(k) + '"><td><strong>' + _ebEsc(k) + '</strong></td><td data-testid="tk-store-total-' + _tkSlug(k) + '">' + r.total + '</td>'
+      + pill(r.approval, '#FEF3C7', '#92400E') + pill(r.team, '#DBEAFE', '#1D4ED8') + pill(r.store, '#CCFBF1', '#115E59') + pill(r.done, '#D1FAE5', '#065F46') + '</tr>';
+  });
+  html += '</table>';
+  html += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:20px 0 8px"><h4 style="color:#C04365;margin:0;flex:1">By Employee</h4>'
+    + '<input id="tk-emp-find" data-testid="tk-emp-find" placeholder="Find an employee — name or ID" value="' + _attr(_tkListState().empQ) + '" oninput="tkEmpFind(this.value)" style="padding:7px 10px;border:1px solid #E5E7EB;border-radius:8px;font-size:13px;width:260px;max-width:100%"></div>';
+  html += '<div id="tk-emp-box" data-testid="tk-emp-box"></div>';
+  return html;
+}
+
+function tkEmpFind(v) { const s = _tkListState(); s.empQ = v; tkEmpRender(); }
+function tkEmpAll() { const s = _tkListState(); s.empAll = !s.empAll; tkEmpRender(); }
+function tkEmpRender() {
+  const box = document.getElementById('tk-emp-box'), d = window._tkData, s = _tkListState();
+  if (!box || !d) return;
+  const raised = {}, handled = {};
+  const bump = (map, id, name, t, extra) => { const r = map[id] || (map[id] = Object.assign({id, name, total: 0, open: 0, done: 0}, extra || {})); r.total++; if (_tkIsOpen(t)) r.open++; else if (t._bucket === 'done') r.done++; };
+  d.tickets.forEach(t => {
+    if (t._raisedId) bump(raised, t._raisedId, t._raised, t, {store: t._store});
+    t._handlers.forEach(h => bump(handled, h[0], h[1], t));
+  });
+  const q = s.empQ.trim().toLowerCase();
+  const rows = map => Object.values(map).filter(r => !q || (r.name + ' ' + r.id).toLowerCase().includes(q)).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  const num = (v, col) => '<td style="text-align:center' + (col && v ? ';font-weight:800;color:' + col : '') + '">' + v + '</td>';
+  const table = (key, title, hint, list, storeCol) => {
+    const shown = s.empAll || q ? list : list.slice(0, 10);
+    let h = '<div style="flex:1;min-width:320px"><div style="font-size:13px;font-weight:800;color:#374151;margin-bottom:2px">' + title + ' <span style="font-weight:600;color:#9CA3AF" data-testid="tk-' + key + '-people">· ' + list.length + (list.length === 1 ? ' person' : ' people') + '</span></div><div style="font-size:11.5px;color:#6B7280;margin-bottom:6px">' + hint + '</div>';
+    if (!list.length) return h + '<p style="color:#999;font-size:13px" data-testid="tk-' + key + '-empty">Nobody found.</p></div>';
+    h += '<table data-testid="tk-' + key + '-table"><tr><th>Employee</th>' + (storeCol ? '<th>Store</th>' : '') + '<th style="text-align:center">Tickets</th><th style="text-align:center">Open now</th><th style="text-align:center">Resolved / closed</th></tr>';
+    shown.forEach(r => {
+      const on = s[key] === r.id;
+      h += '<tr style="cursor:pointer' + (on ? ';background:#FDF2F5' : '') + '" title="Show these tickets" onclick="tkListPick(\'' + key + '\',' + _catArg(r.id) + ')" data-testid="tk-' + key + '-row-' + _tkSlug(r.id) + '"><td><strong>' + _ebEsc(r.name) + '</strong> <span style="color:#9CA3AF;font-size:11px">' + _ebEsc(r.id) + '</span></td>'
+        + (storeCol ? '<td style="font-size:12px">' + _ebEsc(r.store || '') + '</td>' : '') + '<td style="text-align:center;font-weight:800" data-testid="tk-' + key + '-total-' + _tkSlug(r.id) + '">' + r.total + '</td>' + num(r.open, '#B45309') + num(r.done, '#047857') + '</tr>';
+    });
+    h += '</table>';
+    if (!q && list.length > 10) h += '<button class="btn" onclick="tkEmpAll()" data-testid="tk-' + key + '-all" style="margin-top:6px;padding:4px 12px;font-size:12px">' + (s.empAll ? 'Show the top 10' : 'Show all ' + list.length) + '</button>';
+    return h + '</div>';
+  };
+  box.innerHTML = '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">'
+    + table('raised', 'Raised by', 'Who created the ticket', rows(raised), true)
+    + table('handler', 'Handled by', 'Who it is assigned to, or who must approve it now', rows(handled), false) + '</div>';
+}
+
+// tap a count row (or tap it again to undo): the list below shows only those tickets
+function tkListPick(key, value) {
+  const s = _tkListState();
+  s[key] = s[key] === value ? '' : value; s.shown = 100;
+  tkEmpRender(); tkListRender(true);
+  const a = document.getElementById('tk-list-anchor'); if (a && a.scrollIntoView) a.scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+function tkListSet(key, value) { const s = _tkListState(); s[key] = value; s.shown = 100; if (key !== 'q') tkEmpRender(); tkListRender(key !== 'q'); }
+function tkListClear() { const s = _tkListState(); Object.assign(s, {q: '', store: '', raised: '', handler: '', dept: '', bucket: '', priority: '', shown: 100}); tkEmpRender(); tkListRender(true); }
+function tkListSort(col) { const s = _tkListState(); if (s.sort === col) s.dir = -s.dir; else { s.sort = col; s.dir = (col === 'created') ? -1 : 1; } tkListRender(false); }
+function tkListMore() { _tkListState().shown += 100; tkListRender(false); }
+
+function _tkListRows() {
+  const d = window._tkData, s = _tkListState();
+  const words = s.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = d.tickets.filter(t => (!s.store || t._store === s.store) && (!s.raised || t._raisedId === s.raised) && (!s.handler || t._handlers.some(h => h[0] === s.handler)) && (!s.dept || t._dept === s.dept)
+    && (!s.bucket || (s.bucket === 'open' ? _tkIsOpen(t) : t._bucket === s.bucket)) && (!s.priority || (t.priority || 'medium') === s.priority) && words.every(w => t._hay.includes(w)));
+  const txt = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, {numeric: true, sensitivity: 'base'});
+  const cmp = {id: (a, b) => txt(a.ticket_id, b.ticket_id), subject: (a, b) => txt(a._subject, b._subject), raised: (a, b) => txt(a._raised, b._raised), store: (a, b) => txt(a._store, b._store), dept: (a, b) => txt(a._dept, b._dept),
+    priority: (a, b) => (TK_PRI_RANK[a.priority || 'medium'] ?? 9) - (TK_PRI_RANK[b.priority || 'medium'] ?? 9), status: (a, b) => txt(a.status, b.status),
+    created: (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0), with: (a, b) => txt((a.waiting || {}).name || '\uffff', (b.waiting || {}).name || '\uffff')}[s.sort] || (() => 0);
+  return rows.sort((a, b) => s.dir * cmp(a, b) || new Date(b.created_at || 0) - new Date(a.created_at || 0));
+}
+
+function _tkListBarHtml() {
+  const d = window._tkData, s = _tkListState();
+  const uniq = (pairs) => { const m = {}; pairs.forEach(([v, label]) => { if (v) (m[v] = m[v] || {v, label, n: 0}).n++; }); return Object.values(m).sort((a, b) => a.label.localeCompare(b.label)); };
+  const sel = (key, all, opts) => '<select data-testid="tk-list-' + key + '" onchange="tkListSet(\'' + key + '\', this.value)" style="padding:7px 8px;border:1px solid ' + (s[key] ? '#C04365' : '#E5E7EB') + ';border-radius:8px;font-size:12.5px;max-width:210px;background:' + (s[key] ? '#FDF2F5' : '#fff') + '">'
+    + '<option value="">' + all + '</option>' + opts.map(o => '<option value="' + _attr(o.v) + '"' + (s[key] === o.v ? ' selected' : '') + '>' + _ebEsc(o.label) + (o.n != null ? ' (' + o.n + ')' : '') + '</option>').join('') + '</select>';
+  const handlers = []; d.tickets.forEach(t => t._handlers.forEach(h => handlers.push([h[0], h[1]])));
+  return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">'
+    + '<input id="tk-list-search" data-testid="tk-list-search" placeholder="Search — ticket number, subject, employee name or ID, store" value="' + _attr(s.q) + '" oninput="tkListSet(\'q\', this.value)" style="flex:1;min-width:260px;padding:8px 11px;border:1px solid #E5E7EB;border-radius:8px;font-size:13px">'
+    + sel('store', 'All stores', uniq(d.tickets.map(t => [t._store, t._store])))
+    + sel('raised', 'Raised by — anyone', uniq(d.tickets.map(t => [t._raisedId, t._raised])))
+    + sel('handler', 'Handled by — anyone', uniq(handlers))
+    + sel('dept', 'All departments', uniq(d.tickets.map(t => [t._dept, t._dept])))
+    + sel('bucket', 'Any status', Object.keys(TK_BUCKET_LABEL).map(k => ({v: k, label: TK_BUCKET_LABEL[k]})))
+    + sel('priority', 'Any priority', ['critical', 'high', 'medium', 'low'].map(k => ({v: k, label: k.charAt(0).toUpperCase() + k.slice(1)})))
+    + '<button class="btn" onclick="tkListClear()" data-testid="tk-list-clear" style="padding:6px 12px;font-size:12px">Clear</button>'
+    + '<span id="tk-list-count" data-testid="tk-list-count" style="font-size:12.5px;color:#6B7280;font-weight:700"></span></div>';
+}
+
+function tkListRender(withBar) {
+  const d = window._tkData, s = _tkListState(), box = document.getElementById('tk-list-box');
+  if (!d || !box) return;
+  const bar = document.getElementById('tk-list-bar');
+  if (withBar && bar) bar.innerHTML = _tkListBarHtml();
+  const rows = _tkListRows(), cnt = document.getElementById('tk-list-count');
+  if (cnt) cnt.textContent = rows.length === d.tickets.length ? d.tickets.length + ' tickets' : rows.length + ' of ' + d.tickets.length + ' tickets';
+  if (!rows.length) { box.innerHTML = '<p style="text-align:center;padding:20px;color:#999" data-testid="tk-list-empty">No ticket matches — change the search or the filters, or press Clear.</p>'; return; }
+  const arrow = col => s.sort === col ? (s.dir > 0 ? ' ▲' : ' ▼') : '';
+  let html = '<table data-testid="tk-all-table"><tr>' + (d.canDel ? '<th style="width:28px"></th>' : '')
+    + TK_LIST_COLS.map(([k, label]) => '<th style="cursor:pointer;user-select:none;white-space:nowrap' + (s.sort === k ? ';color:#C04365' : '') + '" title="Sort" onclick="tkListSort(\'' + k + '\')" data-testid="tk-sort-' + k + '">' + label + arrow(k) + '</th>').join('') + (d.canDel ? '<th></th>' : '') + '</tr>';
+  rows.slice(0, s.shown).forEach(t => {
+    const pColor = TK_PRI_COL[t.priority] || '#999', sColor = TK_STATUS_COL[t.status] || '#999', id = _ebEsc(t.ticket_id);
+    html += '<tr data-testid="tk-row-' + id + '">' + (d.canDel ? '<td>' + _tkSelBox(t.ticket_id) + '</td>' : '') + '<td><a href="#" onclick="tkOpen(' + _catArg(t.ticket_id) + ');return false;" data-testid="tk-open-' + id + '" style="font-weight:800;color:#C04365;text-decoration:underline">' + _ebEsc(t.ticket_id || '-') + '</a></td>'
+      + '<td>' + _ebEsc(t._subject) + '</td><td style="font-size:12px">' + _ebEsc(t._raised) + '</td><td style="font-size:12px" data-testid="tk-cell-store-' + id + '">' + _ebEsc(t._store) + '</td><td>' + _ebEsc(t.department || '-') + '</td>'
+      + '<td><span style="background:' + pColor + '20;color:' + pColor + ';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">' + _ebEsc((t.priority || 'medium').toUpperCase()) + '</span></td>'
+      + '<td><span style="background:' + sColor + '20;color:' + sColor + ';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">' + _ebEsc((t.status || 'open').replace(/_/g, ' ').toUpperCase()) + '</span></td>'
+      + '<td style="font-size:12px">' + (t.created_at ? fmtDate(t.created_at) : '-') + '</td><td style="font-size:12px;min-width:170px">' + (t.status === 'pending_approval' && tkResendCell(t, d.meId) ? tkResendCell(t, d.meId) : tkWaitCell(t)) + '</td>'
+      + (d.canDel ? '<td><button class="btn" style="background:#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5;padding:3px 10px;font-size:11px" data-testid="tk-delete-' + id + '" onclick="tkDeleteTicket(' + _catArg(t.ticket_id) + ')">Delete</button></td>' : '') + '</tr>';
+  });
+  html += '</table>';
+  if (rows.length > s.shown) html += '<div style="text-align:center;margin-top:10px"><button class="btn" onclick="tkListMore()" data-testid="tk-list-more" style="padding:6px 16px;font-size:12.5px">Show 100 more (' + (rows.length - s.shown) + ' left)</button></div>';
+  box.innerHTML = html;
 }

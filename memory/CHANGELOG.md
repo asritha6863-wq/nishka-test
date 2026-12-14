@@ -4728,3 +4728,9 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Seller's invoice forwarded by e-mail (person responsible, Procurement, Finance) attaches itself to the bill — kept until the bill is raised, or raising it, per subscription
 - Spend by month chart with the year's total (portal + app); Subscriptions list with one-tap raise in the phone app
 - Tests: tests/t646_subs_freq_invoice_roster.py (37/37), tests/ui646_subs_app_roster.py (16/16), t645 34/34, ui645 13/13
+
+## pt.647 — 2026-12-14
+- Guest Relations: own-target incentive (pt.646) plus a store-pool share that HR adds — 'Guest Relations not in the store pool' with Add on the portal Pool Distribution page and in the app's Pool recipients panel; nobody's share changes until HR saves
+- Ticketing Dashboard: every ticket loaded (was the newest 50), search, Store / Raised by / Handled by / Department / Status / Priority filters, sortable columns, By Store and By Employee count tables that filter the list on tap
+- Add / edit a subscription on the phone (Procurement → Subscriptions → Add / Edit)
+- Tests: tests/t647_gr_pool_tickets.py (13/13), tests/ui647_tickets_pool_subform.py (19/19), ui646 16/16

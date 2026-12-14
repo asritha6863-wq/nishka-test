@@ -1360,6 +1360,7 @@ async def get_tickets(
     limit: int = 50,
     skip: int = 0,
     worklist: bool = False,
+    fields: Optional[str] = None,
 ):
     """Get tickets with filters + role-based visibility when viewer_id is provided"""
     query = {}
@@ -1404,8 +1405,14 @@ async def get_tickets(
     from routes.ticket_desk import waiting_with   # pt.594 — who has it now, since when (portal dashboard)
     for t in tickets:
         t["waiting"] = waiting_with(t)
+    if fields == "dash":   # pt.647 — the portal dashboard lists EVERY ticket (search / store-wise / employee-wise): only what its tables show
+        tickets = [{k: t.get(k) for k in DASH_FIELDS} for t in tickets]
     
     return {"tickets": tickets, "total": total, "limit": limit, "skip": skip}
+
+
+DASH_FIELDS = ("ticket_id", "title", "subject", "type_name", "created_by", "created_by_name", "store_id", "store_name", "department", "routed_to_department", "priority", "status",
+               "created_at", "assigned_to", "assigned_to_name", "pending_approval_by", "pending_approval_by_name", "pending_approval_ids", "approval_resent", "is_test", "waiting")
 
 
 async def _build_visibility_query(viewer_id: str) -> dict:
