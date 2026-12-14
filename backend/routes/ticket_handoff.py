@@ -190,7 +190,8 @@ async def hand_over(ticket_id: str, body: HandoffIn, request: Request):
     old = str(t.get("assigned_to") or "")
     if old and old not in (actor["employee_id"], p["employee_id"]):
         rows.append(await _ping(old, f"Ticket handed over · {ticket_id}", f"{actor.get('name')} handed {ticket_id} over to {p['name']} ({dep['name']}).", "", "ticket_handed_over", ticket_id, whatsapp=False))
-    return {"success": True, "assigned_to": p["employee_id"], "assigned_to_name": p["name"], "department": dep["name"], "notified": rows}
+    return {"success": True, "assigned_to": p["employee_id"], "assigned_to_name": p["name"], "department": dep["name"], "notified": rows,
+            "message": f"Handed over to {p['name']} ({dep['name']}) — they have been told"}
 
 
 @router.post("/{ticket_id}/loop-in/done")

@@ -4740,3 +4740,7 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Ticketing Dashboard: 'Download Excel' saves the list as shown (search + filters + period, on-screen order, every row) with an About sheet; POST /api/tickets/export.xlsx, portal-dashboard holders only
 - Created column shows the UAE day (was the UTC date)
 - Tests: tests/t648_ticket_export.py (9/9), tests/ui648_ticket_period_excel.py (15/15)
+
+## pt.649 — 2026-12-15
+- Ticketing Dashboard → ticket panel → Actions: 'Hand over to another department…' (department's Level 1 / Level 2 people) for admins and Mr. Javeed — same hand-over as the app (ticket moves under that department, new handler / raiser / old handler told)
+- Tests: tests/t649_portal_hand_over.py (14/14)

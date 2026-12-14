@@ -896,7 +896,7 @@ async function renderTicketDashboard(c) {
     const depts = await deptsRes.json();
     
     let html = '<div class="card" data-testid="tk-dash"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="flex:1;margin:0">Ticketing Dashboard</h3><span style="font-size:12px;color:#6B7280" data-testid="tk-dash-updated">Updated '+new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})+' · refreshes every minute</span><button class="btn btn-secondary" style="font-size:12px;padding:5px 12px" onclick="tkDashRefresh(true)" data-testid="tk-dash-refresh">↻ Refresh</button></div>';
-    html += '<p style="font-size:12.5px;color:#6B7280;margin:6px 0 14px">Click a ticket ID to see its full progress, who it is waiting with and — for admins and Mr. Javeed — remind, escalate, approve on behalf or reassign.</p>';
+    html += '<p style="font-size:12.5px;color:#6B7280;margin:6px 0 14px">Click a ticket ID to see its full progress, who it is waiting with and — for admins and Mr. Javeed — remind, escalate, approve on behalf, reassign or hand over to another department.</p>';
     html += '<div id="tk-pending-box" data-testid="tk-pending-box"></div>';   // pt.572 — tickets waiting for MY approval (tick + Approve all)
     // pt.647 — counts per store and per employee (tap a row to filter), then the searchable, sortable list of every ticket
     // pt.648 — a period (a month, or from – to, by the day the ticket was created) limits the tiles, the count tables and the list
@@ -1343,7 +1343,7 @@ function _tkDeskHtml(t, act, s, note) {
     };
     const who = (w && w.name) || '';
     const remindLabel = t.status === 'pending_confirmation' ? 'Re-send the confirmation e-mail to the store' : t.status === 'pending_approval' ? 'Send reminder to ' + _ebEsc(who) + ' (fresh approval link)' : 'Send reminder to ' + _ebEsc(who || 'the owner');
-    let body = '<textarea id="tk-desk-note" data-testid="tk-desk-note" rows="2" placeholder="Optional note — goes with the reminder / escalation / reassignment" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin-bottom:10px"></textarea>';
+    let body = '<textarea id="tk-desk-note" data-testid="tk-desk-note" rows="2" placeholder="Optional note — goes with the reminder / escalation / reassignment / hand-over" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin-bottom:10px"></textarea>';
     body += btn('remind', '⏰ ' + remindLabel, '#B45309');
     body += btn('escalate', '⚠ Escalate now' + ((a.escalate || {}).to ? ' → Level ' + a.escalate.level + ' · ' + _ebEsc(a.escalate.to) : ''), '#B91C1C');
     body += btn('approve', '✔ Approve on behalf of ' + _ebEsc(t.pending_approval_by_name || t.pending_approval_by || 'the approver'), '#047857');
@@ -1352,8 +1352,16 @@ function _tkDeskHtml(t, act, s, note) {
         + (s.it_people || []).filter(p => p.employee_id !== t.assigned_to).map(p => '<option value="' + _ebEsc(p.employee_id) + '">' + _ebEsc(p.name) + ' (' + _ebEsc(p.employee_id) + ')' + (p.designation ? ' · ' + _ebEsc(p.designation) : '') + '</option>').join('')
         + '</select><button class="btn" data-testid="tk-desk-reassign" onclick="tkDeskAct(' + _catArg(id) + ',\'reassign\')" style="background:#1D4ED8;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px">Reassign</button></div>';
     } else body += '<div style="font-size:11.5px;color:#9CA3AF" data-testid="tk-desk-reassign-why">Reassign: ' + _ebEsc((a.reassign || {}).why || '') + '</div>';
+    // pt.649 — another department takes the ticket (the app's 'Hand over'): its Level 1 / Level 2 people, department by department
+    if ((a.hand_over || {}).ok && (s.departments || []).length) {
+      body += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><select id="tk-desk-ho" data-testid="tk-desk-ho" style="padding:7px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;min-width:240px"><option value="">Hand over to another department…</option>'
+        + s.departments.map(d => '<optgroup label="' + _attr(d.name) + '">' + d.people.map(p => '<option value="' + _attr(p.employee_id) + '" data-cat="' + _attr(d.category) + '" data-dept="' + _attr(d.name) + '" data-name="' + _attr(p.name) + '">'
+          + _ebEsc(p.name) + ' (' + _ebEsc(p.employee_id) + ') · Level ' + _ebEsc(p.level) + '</option>').join('') + '</optgroup>').join('')
+        + '</select><button class="btn" data-testid="tk-desk-hand-over" onclick="tkDeskHandOver(' + _catArg(id) + ')" style="background:#7C3AED;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px">Hand over</button></div>'
+        + '<div style="font-size:11.5px;color:#6B7280;margin-top:5px" data-testid="tk-desk-hand-over-hint">Hand over = the ticket was raised under the wrong department. That department becomes the owner: the ticket shows under it and escalates by its levels. The new handler, the store and the present handler are told.</div>';
+    } else if (!(a.hand_over || {}).ok) body += '<div style="font-size:11.5px;color:#9CA3AF;margin-top:6px" data-testid="tk-desk-hand-over-why">Hand over: ' + _ebEsc((a.hand_over || {}).why || '') + '</div>';
     h += sec('Actions · admins and Mr. Javeed', body, 'tk-desk-actions');
-  } else h += '<p style="font-size:12px;color:#6B7280;margin-top:10px" data-testid="tk-desk-readonly">Only admins and Mr. Javeed can remind, escalate, approve on behalf or reassign from here.</p>';
+  } else h += '<p style="font-size:12px;color:#6B7280;margin-top:10px" data-testid="tk-desk-readonly">Only admins and Mr. Javeed can remind, escalate, approve on behalf, reassign or hand over from here.</p>';
   // pt.595/596 — IT (Mr. Mansoor) asks one or several leaders (once per ticket, everyone must approve); back to the same IT person
   const ex = t.extra_approval && t.extra_approval.state === 'waiting' ? t.extra_approval : null;
   const ppl = x => (x.approvers && x.approvers.length) ? x.approvers : [{employee_id: x.approver_id, name: x.approver_name, state: x.state === 'waiting' ? 'waiting' : x.state, by_name: x.decided_by_name, at: x.decided_at, reason: x.reason}];
@@ -1414,6 +1422,21 @@ async function tkDeskAct(id, kind) {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
     await tkOpen(id, {ok: true, text: d.message || 'Done'});
+  } catch (e) { await tkOpen(id, {ok: false, text: e.message}); }
+}
+
+// pt.649 — hand the ticket over to another department's person (same rule and messages as 'Hand over' in the app)
+async function tkDeskHandOver(id) {
+  const sel = document.getElementById('tk-desk-ho'), o = sel && sel.selectedOptions[0];
+  if (!o || !o.value) return tkOpen(id, {ok: false, text: 'Pick the department and the person who should take the ticket'});
+  if (!confirm('Hand this ticket over to ' + o.dataset.name + ' (' + o.dataset.dept + ')?\n\nThat department becomes the owner of the ticket. ' + o.dataset.name.split(' ')[0] + ' is told now and must press Start Work.')) return;
+  const body = {target_id: o.value, category: o.dataset.cat, note: (document.getElementById('tk-desk-note') || {}).value || ''};
+  document.querySelectorAll('#tk-desk-panel button').forEach(b => { b.disabled = true; });
+  try {
+    const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/hand-over', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    await tkOpen(id, {ok: true, text: d.message || 'Handed over'});
   } catch (e) { await tkOpen(id, {ok: false, text: e.message}); }
 }
 

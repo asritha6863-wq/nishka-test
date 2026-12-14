@@ -524,3 +524,5 @@ and grep for the new code string to confirm freshness.
 > **pt.647 (14/12/2026):** No new login accounts. `tests/t647_gr_pool_tickets.py` / `tests/ui647_tickets_pool_subform.py` use QA 9001 (superadmin) and 9011 (HAMDAN manager). Fixture people 9024 (Guest Relations, HAMDAN) and 9025 (Guest Relations, store 'QA647' — not a real store) are `is_test_account`, have no password, are re-created per run and switched off at the end.
 
 > **pt.648 (14/12/2026):** No new accounts. `tests/t648_ticket_export.py` / `tests/ui648_ticket_period_excel.py` are read-only and use QA 9001 (superadmin — may download), 9011 and 9013 (refused).
+
+> **pt.649 (15/12/2026):** No new accounts. `tests/t649_portal_hand_over.py` uses QA 9001 (superadmin), 9011, 9012, 9013 and QA tickets TKT-QA649-A…D (closed after each run).
