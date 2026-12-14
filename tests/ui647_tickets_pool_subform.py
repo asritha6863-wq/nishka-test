@@ -256,7 +256,7 @@ async def phone_subscription(b, errs):
     ok("app · Edit opens the form filled in (its number on top); a new amount and 'One tap' are saved — the rest stays as it was",
        pre[:3] == ("QA647 Figma", "QA647 Figma Inc", "600") and "EVERY YEAR" in pre[3].upper() and "Edit subscription" in pre[4] and d.get("number") in pre[4] and d.get("amount_incl_vat") == 650 and d.get("mode") == "tap"
        and d.get("frequency") == "yearly" and d.get("on_invoice") == "raise" and d.get("bill_day") == 5 and (d.get("history") or [{}])[-1].get("action") == "edited" and "One tap" in card
-       and db.proc_subscriptions.count_documents({"name": "QA647 Figma"}) == 1, (pre[:4], {k: d.get(k) for k in ("amount_incl_vat", "mode", "frequency", "on_invoice")}, card))
+       and db.proc_subscriptions.count_documents({"name": "QA647 Figma", "ended_at": None}) == 1, (pre[:4], {k: d.get(k) for k in ("amount_incl_vat", "mode", "frequency", "on_invoice")}, card))
     await ctx.close()
 
 

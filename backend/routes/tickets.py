@@ -1415,6 +1415,78 @@ DASH_FIELDS = ("ticket_id", "title", "subject", "type_name", "created_by", "crea
                "created_at", "assigned_to", "assigned_to_name", "pending_approval_by", "pending_approval_by_name", "pending_approval_ids", "approval_resent", "is_test", "waiting")
 
 
+# ── pt.648 — the dashboard's ticket list as an Excel sheet ──
+EXPORT_HEADS = ("Ticket ID", "Subject", "Type", "Created by", "Employee ID", "Store", "Department", "Priority", "Status", "Created (UAE)", "Now with", "Waiting since (UAE)", "Assigned to",
+                "Resolved (UAE)", "Closed (UAE)")
+EXPORT_MAX = 20000
+
+
+class TicketExportIn(BaseModel):
+    ticket_ids: List[str]
+    filters: Optional[str] = ""   # what the list was narrowed to, in words (written on the About sheet)
+
+
+def tickets_excel(rows: list, about: list) -> bytes:
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Tickets"
+    ws.append(list(EXPORT_HEADS))
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="7F1D1D")
+    info = wb.create_sheet("About")
+    for sheet, lines in ((ws, rows), (info, about)):
+        for line in lines:
+            sheet.append(list(line))
+            for c in sheet[sheet.max_row]:
+                if isinstance(c.value, str) and c.value.startswith("="):
+                    c.data_type = "s"   # text somebody typed — never a formula
+    for i, h in enumerate(EXPORT_HEADS, 1):
+        ws.column_dimensions[get_column_letter(i)].width = max(12, min(48, max([len(h)] + [len(str(r[i - 1] or "")) for r in rows]) + 2))
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    info.column_dimensions["A"].width = 24
+    info.column_dimensions["B"].width = 100
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@router.post("/tickets/export.xlsx")
+async def export_tickets(body: TicketExportIn, request: Request):
+    """The tickets of the portal dashboard's list — after its search, filters and period, in its order — as an Excel sheet.
+    For whoever may open the Ticketing Dashboard; managers / employees are refused by the download rule (pt.576) anyway."""
+    from fastapi.responses import Response
+    from helpers.session_auth import require_admin
+    from routes.ticket_desk import waiting_with
+    from routes.ticket_escalation import _ddmm
+    actor = await require_admin(request, "ticket-dashboard")
+    ids = list(dict.fromkeys(str(i) for i in body.ticket_ids if i))[:EXPORT_MAX]
+    if not ids:
+        raise HTTPException(status_code=400, detail="No tickets to download — change the search, the filters or the period")
+    found = {t["ticket_id"]: t async for t in db.tickets.find({"ticket_id": {"$in": ids}, "is_test": {"$ne": True}}, {"_id": 0, "attachments": 0, "description": 0, "setup_checklist": 0})}
+    docs = [found[i] for i in ids if i in found]   # the order on screen
+    people = [str(t.get("created_by") or "") for t in docs] + [str(actor.get("employee_id") or "")]
+    names = {u["employee_id"]: u.get("name") or "" async for u in db.users.find({"employee_id": {"$in": list(set(people))}}, {"_id": 0, "employee_id": 1, "name": 1})}
+    rows = []
+    for t in docs:
+        w, by = waiting_with(t) or {}, str(t.get("created_by") or "")
+        rows.append([t["ticket_id"], t.get("subject") or t.get("title") or "", t.get("type_name") or "", names.get(by) or t.get("created_by_name") or by, by,
+                     str(t.get("store_name") or t.get("store_id") or "").strip().upper() or "NO STORE", t.get("department") or t.get("routed_to_department") or "",
+                     str(t.get("priority") or "medium").capitalize(), str(t.get("status") or "open").replace("_", " ").capitalize(), _ddmm(t.get("created_at")),
+                     w.get("name") or "", w.get("since_ddmm") or "", t.get("assigned_to_name") or "", _ddmm(t.get("resolved_at")), _ddmm(t.get("closed_at"))])
+    me = str(actor.get("employee_id") or "")
+    about = [("Tickets in this file", len(rows)), ("Shown on the dashboard as", (body.filters or "All tickets").strip()[:600]), ("Downloaded (UAE)", _ddmm(datetime.now(timezone.utc))),
+             ("Downloaded by", f"{names.get(me) or actor.get('name') or ''} ({me})")]
+    day = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime("%Y-%m-%d")
+    return Response(content=tickets_excel(rows, about), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="tickets-{day}.xlsx"'})
+
+
 async def _build_visibility_query(viewer_id: str) -> dict:
     """Build MongoDB query filter based on viewer's role and ticket visibility settings."""
     viewer = await db.users.find_one({"employee_id": viewer_id}, {"_id": 0})

@@ -895,42 +895,15 @@ async function renderTicketDashboard(c) {
     const users = await usersRes.json();
     const depts = await deptsRes.json();
     
-    // pt.594 — every status lands in the right bucket (pending approvals were counted as "Resolved" before)
-    const bucket = s => s==='pending_approval' ? 'approval' : TK_WITH_TEAM.includes(s) ? 'team' : s==='pending_confirmation' ? 'store' : (s==='resolved'||s==='closed') ? 'done' : 'other';
-    const total = tickets.length;
-    const n = k => tickets.filter(t=>bucket(t.status)===k).length;
-    const critical = tickets.filter(t=>(t.priority==='critical'||t.priority==='high') && !['resolved','closed','rejected','cancelled'].includes(t.status)).length;
-    const byDept = {};
-    tickets.forEach(t => {
-      const dept = t.department || t.routed_to_department || 'Unassigned';
-      if(!byDept[dept]) byDept[dept] = {approval:0,team:0,store:0,done:0,other:0,total:0};
-      byDept[dept].total++; byDept[dept][bucket(t.status)]++;
-    });
-    
     let html = '<div class="card" data-testid="tk-dash"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="flex:1;margin:0">Ticketing Dashboard</h3><span style="font-size:12px;color:#6B7280" data-testid="tk-dash-updated">Updated '+new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})+' · refreshes every minute</span><button class="btn btn-secondary" style="font-size:12px;padding:5px 12px" onclick="tkDashRefresh(true)" data-testid="tk-dash-refresh">↻ Refresh</button></div>';
     html += '<p style="font-size:12.5px;color:#6B7280;margin:6px 0 14px">Click a ticket ID to see its full progress, who it is waiting with and — for admins and Mr. Javeed — remind, escalate, approve on behalf or reassign.</p>';
     html += '<div id="tk-pending-box" data-testid="tk-pending-box"></div>';   // pt.572 — tickets waiting for MY approval (tick + Approve all)
-    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:20px">';
-    [['Total tickets', total, '#3B82F6', '#F0F9FF', 'total'], ['Waiting approval', n('approval'), '#B45309', '#FEF3C7', 'approval'], ['With the team', n('team'), '#2563EB', '#DBEAFE', 'team'],
-     ['Waiting store confirmation', n('store'), '#0F766E', '#CCFBF1', 'store'], ['Resolved / closed', n('done'), '#10B981', '#D1FAE5', 'done'], ['High priority open', critical, '#EF4444', '#FEE2E2', 'high']].forEach(([l, v, col, bg, k]) => {
-      html += '<div style="text-align:center;padding:16px;background:'+bg+';border-radius:8px" data-testid="tk-stat-'+k+'"><h2 style="color:'+col+';margin:0">'+v+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">'+l+'</p></div>';
-    });
-    html += '</div>';
-    
-    // Department breakdown
-    html += '<h4 style="color:#C04365;margin:16px 0 8px">By Department</h4>';
-    html += '<table data-testid="tk-dept-table"><tr><th>Department</th><th>Total</th><th>Waiting approval</th><th>With the team</th><th>Waiting store</th><th>Resolved / closed</th></tr>';
-    const pill = (v, bg, col) => '<td><span style="background:'+bg+';color:'+col+';padding:2px 8px;border-radius:4px;font-size:12px">'+v+'</span></td>';
-    Object.keys(byDept).sort().forEach(dept => {
-      const d = byDept[dept];
-      html += '<tr style="cursor:pointer" title="Show these tickets" onclick="tkListPick(\'dept\','+_catArg(dept)+')" data-testid="tk-dept-row-'+_tkSlug(dept)+'"><td><strong>'+_ebEsc(dept)+'</strong></td><td>'+d.total+'</td>'+pill(d.approval,'#FEF3C7','#92400E')+pill(d.team,'#DBEAFE','#1D4ED8')+pill(d.store,'#CCFBF1','#115E59')+pill(d.done,'#D1FAE5','#065F46')+'</tr>';
-    });
-    html += '</table>';
-    
     // pt.647 — counts per store and per employee (tap a row to filter), then the searchable, sortable list of every ticket
+    // pt.648 — a period (a month, or from – to, by the day the ticket was created) limits the tiles, the count tables and the list
     window._tkData = {tickets: tkListPrep(tickets, users), meId: String((typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || ''), canDel: _tkCanDelete()};
     window._tkSel = new Set();   // pt.586 — tick 1 to 5 tickets (no "select all"), then Delete selected
-    html += tkCountsHtml();
+    html += tkPeriodBarHtml();
+    html += '<div id="tk-stats-box"></div><div id="tk-dept-box"></div><div id="tk-store-box"></div>' + tkEmpHeadHtml();
     html += '<h4 id="tk-list-anchor" style="color:#C04365;margin:20px 0 8px">All Tickets</h4>';
     if(tickets.length === 0) {
       html += '<p style="text-align:center;padding:20px;color:#999">No tickets found.</p>';
@@ -949,7 +922,7 @@ async function renderTicketDashboard(c) {
     const fineMonth = (document.getElementById('tk-fine-month')||{}).value || '';
     const galStore = (document.getElementById('tk-gal-store')||{}).value || '';
     c.innerHTML = html;
-    tkEmpRender(); tkListRender(true);
+    tkPeriodSync(); tkStatsRender(); tkEmpRender(); tkListRender(true);
     window._tkDashC = c; _tkDashTimer();
     if (lbMonth) document.getElementById('tk-lb-month').value = lbMonth;
     if (fineMonth) document.getElementById('tk-fine-month').value = fineMonth;
@@ -1291,7 +1264,7 @@ function tkDashRefresh(force) {
   const c = window._tkDashC;
   if (!c || !c.isConnected || !c.querySelector('[data-testid="tk-dash"]')) return;
   const ae = document.activeElement;   // pt.647 — never redraw under someone typing in the search boxes
-  const busy = document.getElementById('tk-desk-modal') || (window._tkSel && window._tkSel.size) || c.querySelector('.tk-pick:checked') || (ae && ae.closest && ae.closest('#tk-list-bar, #tk-emp-find'));
+  const busy = document.getElementById('tk-desk-modal') || (window._tkSel && window._tkSel.size) || c.querySelector('.tk-pick:checked') || (ae && ae.closest && ae.closest('#tk-list-bar, #tk-emp-find')) || _tkPeriodTyping();
   if (!force && (busy || document.visibilityState !== 'visible')) return;
   renderTicketDashboard(c);
 }
@@ -1545,7 +1518,7 @@ const TK_LIST_COLS = [['id', 'Ticket ID'], ['subject', 'Subject'], ['raised', 'C
 const _tkSlug = v => String(v == null ? '' : v).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'none';
 function _tkBucket(st) { return st === 'pending_approval' ? 'approval' : TK_WITH_TEAM.includes(st) ? 'team' : st === 'pending_confirmation' ? 'store' : (st === 'resolved' || st === 'closed') ? 'done' : 'other'; }
 function _tkIsOpen(t) { return t._bucket !== 'done' && t._bucket !== 'other'; }
-function _tkListState() { return window._tkList || (window._tkList = {q: '', store: '', raised: '', handler: '', dept: '', bucket: '', priority: '', sort: 'created', dir: -1, shown: 100, empQ: '', empAll: false}); }
+function _tkListState() { return window._tkList || (window._tkList = {q: '', store: '', raised: '', handler: '', dept: '', bucket: '', priority: '', from: '', to: '', sort: 'created', dir: -1, shown: 100, empQ: '', empAll: false}); }
 
 // who raised it · who handles it (the person it is assigned to, and whoever must approve it right now) · the words the search looks through
 function tkListPrep(tickets, users) {
@@ -1562,29 +1535,47 @@ function tkListPrep(tickets, users) {
     if (t.status === 'pending_approval') { add(t.pending_approval_by, t.pending_approval_by_name); (t.pending_approval_ids || []).forEach(id => add(id)); }
     t._handlers = h;
     t._bucket = _tkBucket(t.status);
+    t._day = _tkDay(t.created_at);   // the day it was created, UAE time
     t._subject = t.subject || t.title || '-';
     t._hay = [t.ticket_id, t._subject, t.type_name, t._raised, t._raisedId, t._store, t._dept, String(t.status || '').replace(/_/g, ' '), t.priority, (t.waiting || {}).name].concat(h.map(x => x[0] + ' ' + x[1])).join(' ').toLowerCase();
   });
   return tickets;
 }
 
-function tkCountsHtml() {
+// the tiles on top, By Department and By Store — of the tickets created in the chosen period
+function tkStatsRender() {
   const d = window._tkData;
-  const pill = (v, bg, col) => '<td><span style="background:' + bg + ';color:' + col + ';padding:2px 8px;border-radius:4px;font-size:12px">' + v + '</span></td>';
-  const byStore = {};
-  d.tickets.forEach(t => { const r = byStore[t._store] || (byStore[t._store] = {approval: 0, team: 0, store: 0, done: 0, other: 0, total: 0}); r.total++; r[t._bucket]++; });
-  let html = '<h4 style="color:#C04365;margin:20px 0 4px">By Store</h4><p style="font-size:12px;color:#6B7280;margin:0 0 8px">Tap a store, an employee or a department to see only those tickets in the list below.</p>';
-  html += '<table data-testid="tk-store-table"><tr><th>Store</th><th>Total</th><th>Waiting approval</th><th>With the team</th><th>Waiting store</th><th>Resolved / closed</th></tr>';
-  Object.keys(byStore).sort((a, b) => byStore[b].total - byStore[a].total || a.localeCompare(b)).forEach(k => {
-    const r = byStore[k];
-    html += '<tr style="cursor:pointer" title="Show these tickets" onclick="tkListPick(\'store\',' + _catArg(k) + ')" data-testid="tk-store-row-' + _tkSlug(k) + '"><td><strong>' + _ebEsc(k) + '</strong></td><td data-testid="tk-store-total-' + _tkSlug(k) + '">' + r.total + '</td>'
-      + pill(r.approval, '#FEF3C7', '#92400E') + pill(r.team, '#DBEAFE', '#1D4ED8') + pill(r.store, '#CCFBF1', '#115E59') + pill(r.done, '#D1FAE5', '#065F46') + '</tr>';
+  if (!d) return;
+  const rows = _tkPeriodRows(), n = k => rows.filter(t => t._bucket === k).length, put = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+  const critical = rows.filter(t => (t.priority === 'critical' || t.priority === 'high') && !['resolved', 'closed', 'rejected', 'cancelled'].includes(t.status)).length;
+  let html = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:20px">';
+  [['Total tickets', rows.length, '#3B82F6', '#F0F9FF', 'total'], ['Waiting approval', n('approval'), '#B45309', '#FEF3C7', 'approval'], ['With the team', n('team'), '#2563EB', '#DBEAFE', 'team'],
+   ['Waiting store confirmation', n('store'), '#0F766E', '#CCFBF1', 'store'], ['Resolved / closed', n('done'), '#10B981', '#D1FAE5', 'done'], ['High priority open', critical, '#EF4444', '#FEE2E2', 'high']].forEach(([l, v, col, bg, k]) => {
+    html += '<div style="text-align:center;padding:16px;background:' + bg + ';border-radius:8px" data-testid="tk-stat-' + k + '"><h2 style="color:' + col + ';margin:0">' + v + '</h2><p style="color:#666;font-size:12px;margin:4px 0 0">' + l + '</p></div>';
   });
-  html += '</table>';
-  html += '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:20px 0 8px"><h4 style="color:#C04365;margin:0;flex:1">By Employee</h4>'
-    + '<input id="tk-emp-find" data-testid="tk-emp-find" placeholder="Find an employee — name or ID" value="' + _attr(_tkListState().empQ) + '" oninput="tkEmpFind(this.value)" style="padding:7px 10px;border:1px solid #E5E7EB;border-radius:8px;font-size:13px;width:260px;max-width:100%"></div>';
-  html += '<div id="tk-emp-box" data-testid="tk-emp-box"></div>';
-  return html;
+  put('tk-stats-box', html + '</div>');
+  const pill = (v, bg, col) => '<td><span style="background:' + bg + ';color:' + col + ';padding:2px 8px;border-radius:4px;font-size:12px">' + v + '</span></td>';
+  const table = (key, field, head, byTotal) => {
+    const m = {};
+    rows.forEach(t => { const r = m[t[field]] || (m[t[field]] = {approval: 0, team: 0, store: 0, done: 0, other: 0, total: 0}); r.total++; r[t._bucket]++; });
+    const keys = Object.keys(m).sort((a, b) => (byTotal ? m[b].total - m[a].total : 0) || a.localeCompare(b));
+    if (!keys.length) return '<p style="color:#999;font-size:13px" data-testid="tk-' + key + '-none">No tickets in this period.</p>';
+    let h = '<table data-testid="tk-' + key + '-table"><tr><th>' + head + '</th><th>Total</th><th>Waiting approval</th><th>With the team</th><th>Waiting store</th><th>Resolved / closed</th></tr>';
+    keys.forEach(k => {
+      const r = m[k];
+      h += '<tr style="cursor:pointer" title="Show these tickets" onclick="tkListPick(\'' + key + '\',' + _catArg(k) + ')" data-testid="tk-' + key + '-row-' + _tkSlug(k) + '"><td><strong>' + _ebEsc(k) + '</strong></td><td data-testid="tk-' + key + '-total-' + _tkSlug(k) + '">' + r.total + '</td>'
+        + pill(r.approval, '#FEF3C7', '#92400E') + pill(r.team, '#DBEAFE', '#1D4ED8') + pill(r.store, '#CCFBF1', '#115E59') + pill(r.done, '#D1FAE5', '#065F46') + '</tr>';
+    });
+    return h + '</table>';
+  };
+  put('tk-dept-box', '<h4 style="color:#C04365;margin:16px 0 8px">By Department</h4>' + table('dept', '_dept', 'Department', false));
+  put('tk-store-box', '<h4 style="color:#C04365;margin:20px 0 4px">By Store</h4><p style="font-size:12px;color:#6B7280;margin:0 0 8px">Tap a store, an employee or a department to see only those tickets in the list below.</p>' + table('store', '_store', 'Store', true));
+}
+
+function tkEmpHeadHtml() {
+  return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:20px 0 8px"><h4 style="color:#C04365;margin:0;flex:1">By Employee</h4>'
+    + '<input id="tk-emp-find" data-testid="tk-emp-find" placeholder="Find an employee — name or ID" value="' + _attr(_tkListState().empQ) + '" oninput="tkEmpFind(this.value)" style="padding:7px 10px;border:1px solid #E5E7EB;border-radius:8px;font-size:13px;width:260px;max-width:100%"></div>'
+    + '<div id="tk-emp-box" data-testid="tk-emp-box"></div>';
 }
 
 function tkEmpFind(v) { const s = _tkListState(); s.empQ = v; tkEmpRender(); }
@@ -1594,7 +1585,7 @@ function tkEmpRender() {
   if (!box || !d) return;
   const raised = {}, handled = {};
   const bump = (map, id, name, t, extra) => { const r = map[id] || (map[id] = Object.assign({id, name, total: 0, open: 0, done: 0}, extra || {})); r.total++; if (_tkIsOpen(t)) r.open++; else if (t._bucket === 'done') r.done++; };
-  d.tickets.forEach(t => {
+  _tkPeriodRows().forEach(t => {
     if (t._raisedId) bump(raised, t._raisedId, t._raised, t, {store: t._store});
     t._handlers.forEach(h => bump(handled, h[0], h[1], t));
   });
@@ -1635,7 +1626,7 @@ function tkListMore() { _tkListState().shown += 100; tkListRender(false); }
 function _tkListRows() {
   const d = window._tkData, s = _tkListState();
   const words = s.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = d.tickets.filter(t => (!s.store || t._store === s.store) && (!s.raised || t._raisedId === s.raised) && (!s.handler || t._handlers.some(h => h[0] === s.handler)) && (!s.dept || t._dept === s.dept)
+  const rows = _tkPeriodRows().filter(t => (!s.store || t._store === s.store) && (!s.raised || t._raisedId === s.raised) && (!s.handler || t._handlers.some(h => h[0] === s.handler)) && (!s.dept || t._dept === s.dept)
     && (!s.bucket || (s.bucket === 'open' ? _tkIsOpen(t) : t._bucket === s.bucket)) && (!s.priority || (t.priority || 'medium') === s.priority) && words.every(w => t._hay.includes(w)));
   const txt = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, {numeric: true, sensitivity: 'base'});
   const cmp = {id: (a, b) => txt(a.ticket_id, b.ticket_id), subject: (a, b) => txt(a._subject, b._subject), raised: (a, b) => txt(a._raised, b._raised), store: (a, b) => txt(a._store, b._store), dept: (a, b) => txt(a._dept, b._dept),
@@ -1644,21 +1635,30 @@ function _tkListRows() {
   return rows.sort((a, b) => s.dir * cmp(a, b) || new Date(b.created_at || 0) - new Date(a.created_at || 0));
 }
 
+// the name behind a chosen filter value (also when no ticket of the period carries it)
+function _tkLabel(key, v) {
+  const d = window._tkData;
+  if (key === 'raised') return (d.tickets.find(t => t._raisedId === v) || {})._raised || v;
+  if (key === 'handler') { let nm = v; d.tickets.some(t => t._handlers.some(h => h[0] === v && ((nm = h[1]) || true))); return nm; }
+  return key === 'bucket' ? TK_BUCKET_LABEL[v] || v : key === 'priority' ? v.charAt(0).toUpperCase() + v.slice(1) : v;
+}
+
 function _tkListBarHtml() {
-  const d = window._tkData, s = _tkListState();
-  const uniq = (pairs) => { const m = {}; pairs.forEach(([v, label]) => { if (v) (m[v] = m[v] || {v, label, n: 0}).n++; }); return Object.values(m).sort((a, b) => a.label.localeCompare(b.label)); };
+  const s = _tkListState(), rows = _tkPeriodRows();
+  const uniq = (key, pairs) => { const m = {}; pairs.forEach(([v, label]) => { if (v) (m[v] = m[v] || {v, label, n: 0}).n++; }); if (s[key] && !m[s[key]]) m[s[key]] = {v: s[key], label: _tkLabel(key, s[key]), n: 0}; return Object.values(m).sort((a, b) => a.label.localeCompare(b.label)); };
   const sel = (key, all, opts) => '<select data-testid="tk-list-' + key + '" onchange="tkListSet(\'' + key + '\', this.value)" style="padding:7px 8px;border:1px solid ' + (s[key] ? '#C04365' : '#E5E7EB') + ';border-radius:8px;font-size:12.5px;max-width:210px;background:' + (s[key] ? '#FDF2F5' : '#fff') + '">'
     + '<option value="">' + all + '</option>' + opts.map(o => '<option value="' + _attr(o.v) + '"' + (s[key] === o.v ? ' selected' : '') + '>' + _ebEsc(o.label) + (o.n != null ? ' (' + o.n + ')' : '') + '</option>').join('') + '</select>';
-  const handlers = []; d.tickets.forEach(t => t._handlers.forEach(h => handlers.push([h[0], h[1]])));
+  const handlers = []; rows.forEach(t => t._handlers.forEach(h => handlers.push([h[0], h[1]])));
   return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">'
     + '<input id="tk-list-search" data-testid="tk-list-search" placeholder="Search — ticket number, subject, employee name or ID, store" value="' + _attr(s.q) + '" oninput="tkListSet(\'q\', this.value)" style="flex:1;min-width:260px;padding:8px 11px;border:1px solid #E5E7EB;border-radius:8px;font-size:13px">'
-    + sel('store', 'All stores', uniq(d.tickets.map(t => [t._store, t._store])))
-    + sel('raised', 'Raised by — anyone', uniq(d.tickets.map(t => [t._raisedId, t._raised])))
-    + sel('handler', 'Handled by — anyone', uniq(handlers))
-    + sel('dept', 'All departments', uniq(d.tickets.map(t => [t._dept, t._dept])))
+    + sel('store', 'All stores', uniq('store', rows.map(t => [t._store, t._store])))
+    + sel('raised', 'Raised by — anyone', uniq('raised', rows.map(t => [t._raisedId, t._raised])))
+    + sel('handler', 'Handled by — anyone', uniq('handler', handlers))
+    + sel('dept', 'All departments', uniq('dept', rows.map(t => [t._dept, t._dept])))
     + sel('bucket', 'Any status', Object.keys(TK_BUCKET_LABEL).map(k => ({v: k, label: TK_BUCKET_LABEL[k]})))
     + sel('priority', 'Any priority', ['critical', 'high', 'medium', 'low'].map(k => ({v: k, label: k.charAt(0).toUpperCase() + k.slice(1)})))
     + '<button class="btn" onclick="tkListClear()" data-testid="tk-list-clear" style="padding:6px 12px;font-size:12px">Clear</button>'
+    + '<button class="btn" onclick="tkListExcel(this)" data-testid="tk-list-excel" title="Download the tickets of this list — after the search, the filters and the period — as an Excel sheet" style="padding:6px 12px;font-size:12px;background:#166534;color:#fff">⬇ Download Excel</button>'
     + '<span id="tk-list-count" data-testid="tk-list-count" style="font-size:12.5px;color:#6B7280;font-weight:700"></span></div>';
 }
 
@@ -1669,7 +1669,9 @@ function tkListRender(withBar) {
   if (withBar && bar) bar.innerHTML = _tkListBarHtml();
   const rows = _tkListRows(), cnt = document.getElementById('tk-list-count');
   if (cnt) cnt.textContent = rows.length === d.tickets.length ? d.tickets.length + ' tickets' : rows.length + ' of ' + d.tickets.length + ' tickets';
-  if (!rows.length) { box.innerHTML = '<p style="text-align:center;padding:20px;color:#999" data-testid="tk-list-empty">No ticket matches — change the search or the filters, or press Clear.</p>'; return; }
+  const xl = document.querySelector('[data-testid="tk-list-excel"]');
+  if (xl) { xl.disabled = !rows.length; xl.style.opacity = rows.length ? '1' : '.45'; }
+  if (!rows.length) { box.innerHTML = '<p style="text-align:center;padding:20px;color:#999" data-testid="tk-list-empty">No ticket matches — change the search or the filters, or press Clear' + (_tkPeriodWords() ? '. Only tickets ' + _tkPeriodWords() + ' are looked at — press “All time” for every ticket.' : '.') + '</p>'; return; }
   const arrow = col => s.sort === col ? (s.dir > 0 ? ' ▲' : ' ▼') : '';
   let html = '<table data-testid="tk-all-table"><tr>' + (d.canDel ? '<th style="width:28px"></th>' : '')
     + TK_LIST_COLS.map(([k, label]) => '<th style="cursor:pointer;user-select:none;white-space:nowrap' + (s.sort === k ? ';color:#C04365' : '') + '" title="Sort" onclick="tkListSort(\'' + k + '\')" data-testid="tk-sort-' + k + '">' + label + arrow(k) + '</th>').join('') + (d.canDel ? '<th></th>' : '') + '</tr>';
@@ -1679,10 +1681,87 @@ function tkListRender(withBar) {
       + '<td>' + _ebEsc(t._subject) + '</td><td style="font-size:12px">' + _ebEsc(t._raised) + '</td><td style="font-size:12px" data-testid="tk-cell-store-' + id + '">' + _ebEsc(t._store) + '</td><td>' + _ebEsc(t.department || '-') + '</td>'
       + '<td><span style="background:' + pColor + '20;color:' + pColor + ';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">' + _ebEsc((t.priority || 'medium').toUpperCase()) + '</span></td>'
       + '<td><span style="background:' + sColor + '20;color:' + sColor + ';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">' + _ebEsc((t.status || 'open').replace(/_/g, ' ').toUpperCase()) + '</span></td>'
-      + '<td style="font-size:12px">' + (t.created_at ? fmtDate(t.created_at) : '-') + '</td><td style="font-size:12px;min-width:170px">' + (t.status === 'pending_approval' && tkResendCell(t, d.meId) ? tkResendCell(t, d.meId) : tkWaitCell(t)) + '</td>'
+      + '<td style="font-size:12px" data-testid="tk-cell-created-' + id + '">' + (t._day ? fmtDate(t._day) : '-') + '</td><td style="font-size:12px;min-width:170px">' + (t.status === 'pending_approval' && tkResendCell(t, d.meId) ? tkResendCell(t, d.meId) : tkWaitCell(t)) + '</td>'
       + (d.canDel ? '<td><button class="btn" style="background:#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5;padding:3px 10px;font-size:11px" data-testid="tk-delete-' + id + '" onclick="tkDeleteTicket(' + _catArg(t.ticket_id) + ')">Delete</button></td>' : '') + '</tr>';
   });
   html += '</table>';
   if (rows.length > s.shown) html += '<div style="text-align:center;margin-top:10px"><button class="btn" onclick="tkListMore()" data-testid="tk-list-more" style="padding:6px 16px;font-size:12.5px">Show 100 more (' + (rows.length - s.shown) + ' left)</button></div>';
   box.innerHTML = html;
+}
+
+
+// ===== pt.648 — the period (by the day the ticket was created, UAE time) and the Excel sheet of the list =====
+function _tkDay(v) {
+  if (!v) return '';
+  const str = String(v), d = new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(str) ? str : str + 'Z');   // stored in UTC
+  return isNaN(d) ? str.slice(0, 10) : new Date(d.getTime() + 4 * 3600000).toISOString().slice(0, 10);
+}
+function _tkThisMonth(back) { const t = new Date(Date.now() + 4 * 3600000); return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() - (back || 0), 1)).toISOString().slice(0, 7); }
+function _tkMonthRange(ym) { const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return [ym + '-01', ym + '-' + String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')]; }
+function _tkPeriod() { const s = _tkListState(); let a = s.from || '', b = s.to || ''; if (a && b && a > b) [a, b] = [b, a]; return [a, b]; }
+function _tkWholeMonth() { const [a, b] = _tkPeriod(), r = a ? _tkMonthRange(a.slice(0, 7)) : []; return a && a === r[0] && b === r[1] ? a.slice(0, 7) : ''; }
+function _tkPeriodRows() { const [a, b] = _tkPeriod(), d = window._tkData; return !a && !b ? d.tickets : d.tickets.filter(t => t._day && (!a || t._day >= a) && (!b || t._day <= b)); }
+function _tkPeriodWords() { const [a, b] = _tkPeriod(); return !a && !b ? '' : a && b ? (a === b ? 'created on ' + fmtDate(a) : 'created ' + fmtDate(a) + ' – ' + fmtDate(b)) : a ? 'created from ' + fmtDate(a) : 'created up to ' + fmtDate(b); }
+// someone is in the middle of typing a date: the minute refresh waits
+function _tkPeriodTyping() {
+  const ae = document.activeElement, s = _tkListState();
+  if (!ae || !ae.matches || !ae.matches('#tk-period-bar input')) return false;
+  return (ae.validity && ae.validity.badInput) || ae.value !== ({'tk-period-from': s.from, 'tk-period-to': s.to, 'tk-period-month': _tkWholeMonth()}[ae.id] || '');
+}
+
+function tkPeriodBarHtml() {
+  const inp = 'padding:6px 8px;border:1px solid #E5E7EB;border-radius:8px;font-size:12.5px;margin-left:4px', lab = 'font-size:12px;color:#475569;white-space:nowrap';
+  const chip = (k, label) => '<button class="btn" data-period="' + k + '" data-testid="tk-period-' + k + '" onclick="tkPeriodQuick(\'' + k + '\')" style="padding:5px 12px;font-size:12px;border-radius:999px">' + label + '</button>';
+  return '<div id="tk-period-bar" data-testid="tk-period-bar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:10px;padding:9px 12px;margin-bottom:14px">'
+    + '<b style="font-size:12.5px;color:#374151">Tickets created</b>' + chip('all', 'All time') + chip('this', 'This month') + chip('last', 'Last month')
+    + '<label style="' + lab + '">Month<input type="month" id="tk-period-month" data-testid="tk-period-month" onchange="tkPeriodMonth(this.value)" style="' + inp + '"></label>'
+    + '<label style="' + lab + '">From<input type="date" id="tk-period-from" data-testid="tk-period-from" onchange="tkPeriodSet(\'from\', this.value)" style="' + inp + '"></label>'
+    + '<label style="' + lab + '">To<input type="date" id="tk-period-to" data-testid="tk-period-to" onchange="tkPeriodSet(\'to\', this.value)" style="' + inp + '"></label>'
+    + '<span id="tk-period-note" data-testid="tk-period-note" style="font-size:12.5px;font-weight:700;color:#C04365"></span></div>';
+}
+function tkPeriodQuick(k) { const s = _tkListState(); [s.from, s.to] = k === 'all' ? ['', ''] : _tkMonthRange(_tkThisMonth(k === 'last' ? 1 : 0)); tkPeriodApply(); }
+function tkPeriodMonth(v) { const s = _tkListState(); [s.from, s.to] = /^20\d\d-\d\d$/.test(v) ? _tkMonthRange(v) : ['', '']; tkPeriodApply(); }
+function tkPeriodSet(key, v) {
+  if (v && !/^20\d\d-\d\d-\d\d$/.test(v)) return;   // the year is still being typed
+  _tkListState()[key] = v; tkPeriodApply();
+}
+function tkPeriodApply() { _tkListState().shown = 100; tkPeriodSync(); tkStatsRender(); tkEmpRender(); tkListRender(true); }
+// the three boxes, the buttons and the note show the same period (the box being typed in is left alone)
+function tkPeriodSync() {
+  const s = _tkListState(), [a, b] = _tkPeriod(), whole = _tkWholeMonth(), ae = document.activeElement, d = window._tkData;
+  const on = !a && !b ? 'all' : whole === _tkThisMonth() ? 'this' : whole === _tkThisMonth(1) ? 'last' : '';
+  const set = (id, v) => { const el = document.getElementById(id); if (el && el !== ae && el.value !== v) el.value = v; };
+  set('tk-period-month', whole); set('tk-period-from', s.from || ''); set('tk-period-to', s.to || '');
+  document.querySelectorAll('#tk-period-bar [data-period]').forEach(el => {
+    const act = el.getAttribute('data-period') === on;
+    el.style.background = act ? '#C04365' : '#fff'; el.style.color = act ? '#fff' : '#374151'; el.style.border = '1px solid ' + (act ? '#C04365' : '#E5E7EB');
+    el.setAttribute('aria-pressed', act ? 'true' : 'false');
+  });
+  const note = document.getElementById('tk-period-note');
+  if (note && d) note.textContent = !a && !b ? '' : _tkPeriodRows().length + ' of ' + d.tickets.length + ' tickets ' + _tkPeriodWords();
+}
+
+// what the list is narrowed to, in words — written into the Excel file
+function _tkFilterWords() {
+  const s = _tkListState(), p = _tkPeriodWords(), bits = p ? [p.charAt(0).toUpperCase() + p.slice(1)] : [];
+  [['store', 'Store'], ['raised', 'Raised by'], ['handler', 'Handled by'], ['dept', 'Department'], ['bucket', 'Status'], ['priority', 'Priority']].forEach(([k, label]) => { if (s[k]) bits.push(label + ': ' + _tkLabel(k, s[k])); });
+  if (s.q.trim()) bits.push('Search: “' + s.q.trim() + '”');
+  return bits.join(' · ') || 'All tickets';
+}
+
+// every ticket of the list (not only the 100 on screen), in the order on screen
+async function tkListExcel(btn) {
+  const rows = _tkListRows();
+  if (!rows.length) return;
+  const was = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Preparing…';
+  try {
+    const r = await fetch(API + '/tickets/export.xlsx', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ticket_ids: rows.map(t => t.ticket_id), filters: _tkFilterWords()})});
+    if (!r.ok) { let e = {}; try { e = await r.json(); } catch (x) { /* not JSON */ } throw new Error(e.detail || 'Could not download (HTTP ' + r.status + ')'); }
+    const m = /filename="?([^";]+)"?/i.exec(r.headers.get('content-disposition') || ''), a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob()); a.download = (m && m[1]) || 'tickets.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (e) { alert(e.message); }
+  btn.disabled = false; btn.textContent = was;
 }

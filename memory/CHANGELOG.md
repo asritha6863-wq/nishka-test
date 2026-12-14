@@ -4734,3 +4734,9 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Ticketing Dashboard: every ticket loaded (was the newest 50), search, Store / Raised by / Handled by / Department / Status / Priority filters, sortable columns, By Store and By Employee count tables that filter the list on tap
 - Add / edit a subscription on the phone (Procurement → Subscriptions → Add / Edit)
 - Tests: tests/t647_gr_pool_tickets.py (13/13), tests/ui647_tickets_pool_subform.py (19/19), ui646 16/16
+
+## pt.648 — 2026-12-14
+- Ticketing Dashboard: period bar (All time / This month / Last month / Month / From – To, by the UAE day the ticket was created) limits the tiles, By Department, By Store, By Employee and the list
+- Ticketing Dashboard: 'Download Excel' saves the list as shown (search + filters + period, on-screen order, every row) with an About sheet; POST /api/tickets/export.xlsx, portal-dashboard holders only
+- Created column shows the UAE day (was the UTC date)
+- Tests: tests/t648_ticket_export.py (9/9), tests/ui648_ticket_period_excel.py (15/15)
