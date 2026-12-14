@@ -1758,8 +1758,9 @@ async def _after_submit(pr: dict, actor: dict, settings: dict, reason: str = "su
         await alerts.notify_store_head_fyi(pr, actor, settings)
 
 
-async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None) -> tuple:
-    """($set fields, extra history rows) for moving a draft into the chain."""
+async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None, again: bool = False) -> tuple:
+    """($set fields, extra history rows) for moving a draft into the chain. again=True (pt.644): the same for a request that is
+    already waiting — the Line Manager(s) fixed when it was submitted stay."""
     heads = await alerts.branch_heads()
     settings = settings or await get_settings()
     # pt.283 — Category Head owners are read fresh from the category at submit time
@@ -1768,7 +1769,7 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
     validators = [str(x) for x in ((cat or {}).get("validator_ids") or []) if str(x) not in owners]  # pt.313 — technical validation before the Category Head
     # pt.305 — Line Manager / HOD approves the requester's NEED first (plain employees only)
     requester_id = str((pr.get("requested_by") or {}).get("employee_id") or "")
-    lm_ids = await _line_manager_ids(requester_id)
+    lm_ids = [str(x) for x in pr["line_manager_ids"]] if again and pr.get("line_manager_ids") is not None else await _line_manager_ids(requester_id)
     # pt.284 — Department Head rule: a request tagged "for department X" is also approved by X's HOD
     dept_head = None
     extra_notes = []
@@ -1799,6 +1800,92 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None)
     for n in notes:
         hist.append({"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "stage_skipped", "note": n})
     return upd, hist
+
+
+ROUTE_KEYS = ("request_type", "category_id", "for_department", "branch", "est_total")   # what decides who approves and which steps a request takes
+_SYSTEM = {"employee_id": "system", "name": "Nishka One"}
+
+
+def _route_changed(pr: dict, upd: dict) -> bool:
+    norm = lambda k, v: _r2(v) if k == "est_total" else (v or "purchase") if k == "request_type" else str(v or "").strip().upper() if k in ("for_department", "branch") else (v or "")   # noqa: E731
+    return any(k in upd and norm(k, upd[k]) != norm(k, pr.get(k)) for k in ROUTE_KEYS)
+
+
+def _pr_stage_label(pr: dict, stage: Optional[str] = None) -> str:
+    """pt.644 — the Category Head step by its own name on this request ('Administration Dept Head approval')."""
+    st = stage or pr.get("status")
+    if st == "pending_category_head" and pr.get("category_head_label"):
+        return f"{pr['category_head_label']} approval"
+    return _stage_label(st)
+
+
+async def _reroute(pr: dict, was: dict, actor: dict, settings: dict, why: str = "Changed while it waits for approval") -> tuple:
+    """pt.644 — a WAITING request was changed (pr = as it is now, was = as it was): who approves it and which steps it takes are
+    worked out again for what it is now — a store issue turned into a bill no longer goes to the HO store, and the department head
+    stays on the Category Head step. Steps approved since it was submitted stay approved; it waits at the first step still to
+    be given. → ($set fields, history rows, True when the people of the step it now waits at must be told)."""
+    s_upd, _ = await _submit_fields(pr, actor, settings, again=True)
+    stages = s_upd["stages"]
+    since = str(was.get("submitted_at") or "")
+    done = {LEGACY_STAGE_MAP.get(a.get("stage"), a.get("stage")) for a in was.get("approvals") or [] if a.get("action") == "approved" and str(a.get("at") or "") >= since}
+    status = next((s for s in stages if s not in done), stages[-1])
+    upd = {k: v for k, v in s_upd.items() if k not in ("status", "submitted_at", "stage_entered_at", "updated_at")}
+    now = {**pr, **upd, "status": status}
+    ids = lambda people: {str(x.get("employee_id")) for x in people if x.get("employee_id")}   # noqa: E731
+    before, after = await asyncio.gather(alerts.stage_approvers(was.get("status"), settings, was), alerts.stage_approvers(status, settings, now))
+    moved = status != was.get("status")
+    if moved:
+        upd.update({"status": status, "stage_entered_at": _now()})
+    if not (moved or stages != list(was.get("stages") or []) or ids(before) != ids(after)):
+        return upd, [], False
+    names = ", ".join(p.get("name") or str(p.get("employee_id")) for p in after[:4])
+    steps = " → ".join(_pr_stage_label(now, s).replace(" approval", "").replace(" / HOD", "") for s in stages)
+    note = f"{why} — approval steps now: {steps}. Waiting at {_pr_stage_label(now).replace(' approval', '')}" + (f" ({names})" if names else "")
+    return upd, [{"at": _now(), "by": _SYSTEM, "action": "approval_steps_updated", "note": note}], bool(moved or ids(after) - ids(before))
+
+
+async def repair_routes() -> list:
+    """pt.644 — requests changed while they waited, before the route was re-built on every such change: a bill / purchase still on
+    the store-issue chain (or the other way round), or waiting at the Category Head step with nobody on it. Each is put right
+    once (nothing matches afterwards) and the people of the step it waits at are told. → the request numbers put right."""
+    settings, fixed = await get_settings(), []
+    stuck = {"status": {"$in": list(PR_STAGES)}, "stages.0": {"$exists": True}, "$or": [
+        {"request_type": "issue", "stages": {"$ne": "pending_issue"}}, {"request_type": {"$ne": "issue"}, "stages": "pending_issue"},
+        {"status": "pending_category_head", "category_owner_ids.0": {"$exists": False}}]}
+    async for pr in db.proc_requisitions.find(stuck, {"_id": 0}):
+        try:
+            upd, rows, _ = await _reroute(pr, pr, _SYSTEM, settings, why="This request was changed while it waited")
+            res = await db.proc_requisitions.update_one({"pr_id": pr["pr_id"], "status": pr["status"], "stages": pr["stages"]}, {"$set": {**upd, "updated_at": _now()}, "$push": {"history": {"$each": rows}}})
+            if not res.modified_count:
+                continue   # another worker did it
+            fresh = await db.proc_requisitions.find_one({"pr_id": pr["pr_id"]}, {"_id": 0})
+            await _audit(_SYSTEM, "pr_rerouted", "requisition", pr["pr_id"], pr.get("number"), (rows[0]["note"] if rows else "")[:300], pr.get("branch"))
+            alerts.kick(alerts.notify_stage(fresh, fresh["status"], None, settings, reason="resubmitted"))
+            fixed.append(pr.get("number"))
+        except Exception as e:  # noqa: BLE001 — one odd request never stops the rest
+            logger.warning(f"[procurement] route repair skipped {pr.get('number')}: {e}")
+    if fixed:
+        logger.info(f"[procurement] approval route re-built for {', '.join(str(n) for n in fixed)}")
+    return fixed
+
+
+async def _head_step(pr: dict) -> Optional[dict]:
+    """pt.644 — the Category Head step of THIS request in plain words: who it is, and where each of them is set."""
+    cat = (await catalog.get_category(pr.get("category_id")) if pr.get("category_id") else None) or {}
+    dept, head_id = str(pr.get("for_department") or "").strip().upper(), str(pr.get("dept_head_id") or "")
+    ids = [str(x) for x in cat.get("owner_ids") or []]
+    by = {u["employee_id"]: u.get("name") or u["employee_id"] async for u in db.users.find({"employee_id": {"$in": [*ids, head_id]}}, {"_id": 0, "employee_id": 1, "name": 1})} if (ids or head_id) else {}
+    who = lambda i: {"employee_id": i, "name": by.get(i) or i}   # noqa: E731
+    cname = cat.get("name") or pr.get("category_name") or "this category"
+    text = []
+    if dept and head_id:
+        text.append(f"{who(head_id)['name']} ({head_id}) is the head of {dept} — this request is for that department. Change it in the portal: Masters → Departments → {dept} → HOD.")
+    elif dept:
+        text.append(f"{dept} has no separate head on this request (none is set, or the head is the requester or already approved as Line Manager). Set it in the portal: Masters → Departments → {dept} → HOD.")
+    text.append((f"Category Head of {cname}: " + ", ".join(f"{who(i)['name']} ({i})" for i in ids) + "." if ids else f"{cname} has no Category Head.")
+                + f" Change it in Procurement → Settings → Request categories → {cname}.")
+    return {"label": pr.get("category_head_label") or "Category Head", "department": dept or None, "dept_head": who(head_id) if head_id else None, "category": cname,
+            "category_heads": [who(i) for i in ids], "text": text, "where": " ".join(text)}
 
 
 @router.get("/requisitions")
@@ -1841,7 +1928,7 @@ async def list_requisitions(request: Request, status: Optional[str] = None, bran
         r["po_supplier"] = po_sup.get(r.get("po_id") or "", "")
         r["can_act"] = _can_act(r, caps, actor, heads)
         r["acting_on_behalf"] = bool(r["can_act"] and caps["admin"] and not _can_act(r, caps, actor, heads, own=True))  # pt.314
-        r["stage_label"] = _stage_label(r["status"])
+        r["stage_label"] = _pr_stage_label(r)
         r["type_label"] = TYPE_LABELS.get(r.get("request_type") or "purchase", "Purchase")
         r.update(alerts.aging_info(r, settings))
         # pt.424 — in-app Requests list: status wording, chain dots, one-line summary, mine flag
@@ -2090,7 +2177,8 @@ async def get_requisition(pr_id: str, request: Request):
     pr["po_pay"] = await payreq.pr_hint(pr, actor, caps, settings)   # pt.566 — PO issued → ask Accounts for the payment on the PO
     pr["post_approval"] = _post_approval_caps(pr, caps, actor)  # pt.313 — PO / goods / invoice / bill steps in the same request
     pr["can_set_supply_kind"] = await _can_set_supply_kind(pr, actor, caps)   # pt.590
-    pr["stage_label"] = _stage_label(pr["status"])
+    pr["stage_label"] = _pr_stage_label(pr)
+    pr["head_step"] = await _head_step(pr) if pr["status"] == "pending_category_head" else None   # pt.644 — who that step is, and where it is set
     pr["status_label"] = _pr_status_label(pr)  # pt.424 — in-app detail
     pr["is_owner"] = pr["requested_by"]["employee_id"] == str(actor.get("employee_id"))
     from routes.procurement_handover import can_hand_over   # pt.624 — the person it is under, or an admin
@@ -2171,15 +2259,26 @@ async def update_requisition(pr_id: str, body: RequisitionIn, request: Request):
     if new_files:
         upd["attachments"] = [*(pr.get("attachments") or []), *new_files]
         hist.append(_hist(actor, "attachment_added", ", ".join(a["name"] for a in new_files)))
+    waiting, tell = pr["status"] in PR_STAGES, False
     if body.submit and pr["status"] == "draft":
         s_upd, s_hist = await _submit_fields({**pr, **upd}, actor)
         upd.update(s_upd)
         hist.extend(s_hist)
+    elif waiting and _route_changed(pr, upd):   # pt.644 — type / category / department / store / amount changed while it waits: its route is built again
+        r_upd, r_hist, tell = await _reroute({**pr, **upd}, pr, actor, settings)
+        upd.update(r_upd)
+        hist.extend(r_hist)
+    elif waiting:
+        upd.pop("category_owner_ids", None)   # pt.644 — the people of the step stay as fixed at submit (the department head is one of them)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"history": {"$each": hist}}})
-    await _audit(actor, "pr_submitted" if upd.get("status") else "pr_edited", "requisition", pr_id, pr["number"], fx.pr_money({**pr, **upd}), pr["branch"])
-    if upd.get("status"):
+    await _audit(actor, "pr_submitted" if upd.get("status") and not waiting else "pr_edited", "requisition", pr_id, pr["number"], fx.pr_money({**pr, **upd}), pr["branch"])
+    if upd.get("status") and not waiting:
         fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
         alerts.kick(_after_submit(fresh, actor, settings, reason="resubmitted" if any(a.get("action") == "returned" for a in pr.get("approvals") or []) else "submitted"))
+    elif tell:   # it moved to another step, or other people give the step it waits at
+        fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
+        await _sync_linked_ticket(fresh, "stage", actor, "")
+        alerts.kick(alerts.notify_stage(fresh, fresh["status"], actor, settings, reason="forwarded"))
     return await get_requisition(pr_id, request)
 
 
@@ -2328,7 +2427,7 @@ async def _finish_stage(pr_id: str, pr: dict, stage: str, actor: dict, settings:
 def _brief(pr: dict) -> dict:
     """pt.573 — `?brief=1`: what the phone cards show after an action (the full detail costs ~20 more database trips)."""
     return {"pr_id": pr["pr_id"], "number": pr.get("number"), "status": pr.get("status"), "status_label": _pr_status_label(pr),
-            "stage_label": _stage_label(pr.get("status")), "inv_number": pr.get("inv_number"), "brief": True}
+            "stage_label": _pr_stage_label(pr), "inv_number": pr.get("inv_number"), "brief": True}
 
 
 @router.post("/requisitions/{pr_id}/add-cluster-step")
@@ -4504,7 +4603,7 @@ def _pr_status_label(pr: dict) -> str:
     if st == "draft":
         return "Returned for changes" if last.get("action") == "returned" else "Draft — not submitted"
     if st in PR_STAGES:
-        return f"Awaiting {_stage_label(st)}"
+        return f"Awaiting {_pr_stage_label(pr)}"
     if st == "cancelled" and pr.get("handed_back"):
         return "Handed back to IT"
     return {"approved": "Approved — ready for PO", "po_created": f"PO {pr.get('po_number') or ''} created".strip(), "goods_received": "Service received" if is_service(pr) else "Goods received", "invoice_submitted": f"Invoice {((pr.get('supplier_invoice') or {}).get('no') or '')} submitted — with Accounts".replace("  ", " "),
@@ -4549,7 +4648,7 @@ async def my_summary(request: Request, limit: int = Query(6, ge=1, le=20)):
         return {"pr_id": pr["pr_id"], "number": pr.get("number"), "branch": pr.get("branch"), "status": pr.get("status"),
                 "request_type": pr.get("request_type") or "purchase", "type_label": TYPE_LABELS.get(pr.get("request_type") or "purchase", "Purchase"), "category_name": pr.get("category_name"),
                 "attachments_count": len(pr.get("attachments") or []), "over_budget": bool((pr.get("budget") or {}).get("over")),
-                "status_label": _pr_status_label(pr), "stage_label": _stage_label(pr.get("status")), "est_total": _r2(pr.get("est_total")),
+                "status_label": _pr_status_label(pr), "stage_label": _pr_stage_label(pr), "est_total": _r2(pr.get("est_total")),
                 "priority": pr.get("priority"), "needed_by": pr.get("needed_by"), "updated_at": pr.get("updated_at"),
                 "requested_by": (pr.get("requested_by") or {}).get("name"), "is_mine": (pr.get("requested_by") or {}).get("employee_id") == eid,
                 "for_employee": (pr.get("for_employee") or {}).get("name") or ((pr.get("new_joiner") or {}).get("name") if (pr.get("new_joiner") or {}).get("designation") else None),  # pt.333
@@ -4590,7 +4689,7 @@ async def _inbox_rows(actor: dict, caps: dict, heads: dict, settings: dict) -> l
         if not _can_act(p, caps, actor, heads):
             continue
         p["can_act"] = True
-        p["stage_label"] = _stage_label(p["status"])
+        p["stage_label"] = _pr_stage_label(p)
         p.update(alerts.aging_info(p, settings))
         out.append(p)
     out.sort(key=lambda p: (not p["is_aging"], -p["aging_days"]))
@@ -4664,7 +4763,7 @@ async def approvals_inbox(request: Request):
         payreq.mine(actor, caps, settings),  # pt.517 — supplier payments waiting for my approval / for me to pay
     )
     for p in prs:
-        p["my_steps"] = [_stage_label(s).replace(" approval", "") for s in _my_steps(p, caps, actor, heads, settings)]
+        p["my_steps"] = [_pr_stage_label(p, s).replace(" approval", "") for s in _my_steps(p, caps, actor, heads, settings)]
     # pt.314 — post-approval steps waiting on THIS actor in the same request (goods received → invoice → bill cleared);
     # admins see only the steps they hold in their own right (Settings admin_inbox_own_only)
     own_caps = {**caps, "admin": False, **{k: caps["own"][k] for k in ("finance", "procurement")}} if caps["admin"] and caps.get("inbox_own_only", True) else caps
@@ -4680,7 +4779,7 @@ async def approvals_inbox(request: Request):
         seen = {p["pr_id"] for p in prs}
         others = await db.proc_requisitions.find({"status": {"$in": list(PR_STAGES)}, "pr_id": {"$nin": list(seen)}}, {"_id": 0, "history": 0}).sort("submitted_at", 1).to_list(300)
         for p, people in zip(others, await asyncio.gather(*(alerts.stage_approvers(p["status"], settings, p) for p in others))):
-            p.update({"stage_label": _stage_label(p["status"]), "waiting_on": [{"employee_id": x.get("employee_id"), "name": x.get("name")} for x in people][:4], **alerts.aging_info(p, settings)})
+            p.update({"stage_label": _pr_stage_label(p), "waiting_on": [{"employee_id": x.get("employee_id"), "name": x.get("name")} for x in people][:4], **alerts.aging_info(p, settings)})
             on_behalf.append(p)
         on_behalf.sort(key=lambda p: (not p["is_aging"], -p["aging_days"]))
     await _attach_suppliers(prs + to_convert + lifecycle + on_behalf)
@@ -4862,7 +4961,7 @@ async def dashboard(request: Request):
             {"$group": {"_id": "$branch", "value": {"$sum": "$est_total"}, "n": {"$sum": 1}}}, {"$sort": {"value": -1}},
         ]).to_list(20),
     )
-    aging = sorted([{"pr_id": p["pr_id"], "number": p["number"], "branch": p["branch"], "status": p["status"], "stage_label": _stage_label(p["status"]), "est_total": _r2(p.get("est_total")), **alerts.aging_info(p, settings)} for p in pending_rows], key=lambda r: -r["aging_days"])
+    aging = sorted([{"pr_id": p["pr_id"], "number": p["number"], "branch": p["branch"], "status": p["status"], "stage_label": _pr_stage_label(p), "est_total": _r2(p.get("est_total")), **alerts.aging_info(p, settings)} for p in pending_rows], key=lambda r: -r["aging_days"])
     aging = [a for a in aging if a["is_aging"]]
     return {
         "pr_counts": pr_counts, "open_prs": sum(v for k, v in pr_counts.items() if k in PR_OPEN),

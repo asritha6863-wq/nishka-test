@@ -1,3 +1,13 @@
+## pt.644 — 2026-12-14
+- **A request edited while it waits keeps its approver and takes the steps of what it is now** (owner's PR-2026-0196: a store issue turned into a bill at the 'Administration Dept Head' step — the portal said "waiting on the named approver — not you", the chain still showed HO store, the phone Home card kept ISSUE · 2,260 · "No supplier yet").
+- Root cause: `PUT /requisitions/{id}` on a waiting request overwrote `category_owner_ids` with the category's own heads (the department head added at submit fell off → nobody on the step) and never re-built `stages` after a type change.
+- Fix (`routes/procurement.py`): `_route_changed` (type / category / department / store / amount) → `_reroute` builds people + steps again with the submit rules; steps approved since it was submitted stay approved, it waits at the first step still to be given; history line "approval steps updated"; the step's people are told only when it moved or new people give it. A wording-only edit leaves the route alone.
+- `repair_routes()` runs once at server start (server.py `_deferred_boot`): waiting requests already left in that state (bill / purchase on the store-issue chain or the other way round, or the Category Head step with nobody on it) are put right and the approver is told. This repairs PR-2026-0196 on the live site after deploy.
+- The Category Head step is shown by its own name everywhere ("Administration Dept Head approval"); the request has a "Who is “… Dept Head” on this request?" box (portal + app) naming the person and where it is set (Masters → Departments → HOD · Procurement → Settings → Request categories); Settings lists "Department heads today".
+- App: Home "My requisitions" card and the Procurement Requests / Approvals lists re-load when the person comes back to the browser tab or re-opens the phone app (`hooks/useRefreshOnReturn.ts` → `useRefreshOnTabReturn`).
+- Tests: `tests/t644_edit_keeps_route.py` (22) · `tests/ui644_edit_keeps_route.py` (9) · regression t641, t643.
+
+
 ## pt.643 — 2026-12-14
 - **One company, one supplier card** (owner: "why repeated suppliers in the same name, Subscription is not a supplier"). Owner's choices: Merge button on the Suppliers page · placeholder names refused, never a PO without a supplier.
 - Same-company check (`helpers/supplier_same.py`): same name with spaces / capitals / LLC-L.L.C-FZE ignored, same TRN, same phone or same company e-mail domain (gmail / yahoo … ignored). Used on New / Edit supplier, Excel import and scanned quotations — a sure match re-uses the card already on the list; a likely match asks, with "It is a different company — add it anyway".

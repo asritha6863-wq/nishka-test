@@ -25,7 +25,7 @@ type Approval = { stage: string; stage_label: string; action: string; by: { name
 type PR = {
   pr_id: string; number: string; branch: string; department?: string; for_department?: string; status: string; status_label: string; stage_label: string; type_label: string; request_type?: string;
   requested_by: { name: string; employee_id: string }; for_employee?: string | { name?: string; employee_id?: string } | null; needed_by?: string | null; priority?: string; justification?: string; lines: Line[]; est_total: number;
-  approvals: Approval[]; steps: Step[]; can_act: boolean; acting_on_behalf?: boolean; is_owner: boolean; waiting_on: { name: string }[]; category_name?: string; category_owners?: { name: string }[];
+  approvals: Approval[]; steps: Step[]; can_act: boolean; acting_on_behalf?: boolean; is_owner: boolean; waiting_on: { name: string }[]; head_step?: { label: string; text: string[] } | null; category_name?: string; category_owners?: { name: string }[];
   budget?: { headline?: string; over?: boolean } | null; attachments?: { file_id: string; name: string; size?: number }[]; quotations?: { quote_id: string; supplier_name?: string; total?: number; currency?: string; quote_ref?: string; selected?: boolean; is_selected?: boolean; vs_approved?: { state: string; text: string } | null }[];
   can_scan_quote?: boolean; po_ready?: boolean; approved_est_total?: number | null;
   po?: { po_id?: string; number?: string; status?: string; total?: number; supplier?: { name?: string }; expected_delivery?: string; can_receive?: boolean; can_set_po_date?: boolean; po_date?: string | null; po_date_reason?: string; created_at?: string; version?: number; po_date_resend?: boolean; po_date_limit?: { days?: number; from?: string; earliest?: string; note?: string }; approval_wait?: { name: string; label: string; can_resend: boolean; resent?: { at?: string; by_name?: string } | null } | null; approval_resent?: { at?: string; by_name?: string } | null } | null; external_po?: { po_number?: string; supplier_name?: string; total?: number; expected_delivery?: string } | null;
@@ -102,6 +102,7 @@ export default function RequisitionDetail() {
             </View>
             <Chain steps={pr.steps} id={pr.number} />
             {pr.waiting_on.length > 0 && <Text style={styles.sub} testID="pr-detail-waiting">Waiting on {pr.waiting_on.map((w) => w.name).join(', ')}</Text>}
+            {!!pr.head_step && <Text style={[styles.sub, { marginTop: 4 }]} testID="pr-detail-head-step">Who is “{pr.head_step.label}”? {(pr.head_step.text || []).join(' ')}</Text>}
             {!!pr.can_resend_approval && !(pr.can_act && !pr.acting_on_behalf) && (
               <ResendApprovalCard title={`Waiting for ${pr.waiting_on.map((w) => w.name).slice(0, 3).join(', ')}`} path={`/procurement/requisitions/${pr.pr_id}/resend-approval`}
                 last={pr.approval_resent?.stage === pr.status ? pr.approval_resent : null} onSent={load} testID="pr-resend-approval" />

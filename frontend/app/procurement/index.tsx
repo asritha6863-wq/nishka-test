@@ -7,6 +7,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Activi
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
+import { useRefreshOnTabReturn } from '../../hooks/useRefreshOnReturn';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { MyRequisitionsCard } from '../../components/MyRequisitionsCard';
@@ -138,6 +139,7 @@ function RequestsTab() {
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load requests'); setRows([]); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useRefreshOnTabReturn(load);   // pt.644 — back to this tab after a change in the portal
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
   const hits = useMemo(() => {   // pt.570 — request + PO number, supplier, store, person, item, category, step
     const needle = q.trim().toLowerCase();
@@ -190,6 +192,7 @@ function ApprovalsTab({ onChanged }: { onChanged: () => void }) {
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not load your approvals'); }
   }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useRefreshOnTabReturn(load);   // pt.644 — back to this tab after a change in the portal
   const act = useRequisitionAction(async () => { await load(); onChanged(); });
   const onRefresh = useCallback(async () => { setRefreshing(true); await load(); setRefreshing(false); }, [load]);
   const v = useMemo(() => (d ? { ...d, requisitions: arrange(d.requisitions, q, sortBy), pos_to_approve: arrange(d.pos_to_approve, q, sortBy), payments_to_approve: arrange(d.payments_to_approve, q, sortBy),

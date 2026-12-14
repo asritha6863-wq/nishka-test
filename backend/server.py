@@ -948,6 +948,11 @@ async def _deferred_boot():
             logger.info("[module-gate] My Duty for locked overrides: %s", await keep_my_duty_for_locked())
         except Exception as _mg:  # noqa: BLE001
             logger.warning("[module-gate] keep_for_locked failed: %s", _mg)
+        try:   # pt.644 — requests changed while they waited (a store issue turned into a bill …): approval steps + approver put right once
+            from routes.procurement import repair_routes
+            await repair_routes()
+        except Exception as _rr:  # noqa: BLE001
+            logger.warning("[procurement] route repair failed: %s", _rr)
         if SAFETY_MODE_ENABLED:
             logger.warning(
                 "[safety-mode] SAFETY_MODE=true — ALL background schedulers are "
