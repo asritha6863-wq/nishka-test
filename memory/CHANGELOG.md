@@ -1,3 +1,12 @@
+## pt.643 — 2026-12-14
+- **One company, one supplier card** (owner: "why repeated suppliers in the same name, Subscription is not a supplier"). Owner's choices: Merge button on the Suppliers page · placeholder names refused, never a PO without a supplier.
+- Same-company check (`helpers/supplier_same.py`): same name with spaces / capitals / LLC-L.L.C-FZE ignored, same TRN, same phone or same company e-mail domain (gmail / yahoo … ignored). Used on New / Edit supplier, Excel import and scanned quotations — a sure match re-uses the card already on the list; a likely match asks, with "It is a different company — add it anyway".
+- 'Subscription', 'Online', 'Cash', 'Misc', 'Various' … are refused as a supplier name everywhere (supplier window, import, quote scan in portal + app); a card already carrying such a name cannot have a PO raised or issued until it is renamed to the real seller.
+- Suppliers page → **Suppliers to tidy up** card: companies added twice (card to keep is pre-ticked, each row shows where it is used), names that are not a company (Rename), **Merge** window (what moves, what the kept card takes, what is not carried over, swap, "cannot be undone"), "Different companies — keep both", a merge button on every row, closed card shows "merged into …" under Show inactive.
+- Merge (`routes/procurement_supplier_dedupe.py`: GET `/supplier-duplicates`, POST `/supplier-duplicates/merge`, POST `/supplier-duplicates/not-same`): POs, quotations, bills, requests and bill requests move to the kept card, empty fields on the kept card are filled from the closed one, the closed card stays inactive with `merged_into`, audited.
+- Tests: `tests/t643_supplier_one_card.py` 31/31 · `tests/ui643_supplier_one_card.py` 12/12 · regression t641. Preview data has no real duplicates — the owner's Prodynamics pair and the SUBSCRIPTION card are on the live site and will appear in the tidy-up card after deploy (nothing is merged automatically).
+
+
 ## pt.642 — 2026-12-14
 - **Code e-mails name the employee**: every code e-mail (code after the password, OTP sign-in, Forgot password, account unlock) now has the full name and Employee ID in the subject ('Sign-in code for BIMAL KALARICKAL CHANDY (Employee ID 081)') and a highlighted line 'This code is for …' above the code. Made for mail IDs shared by several people (accounts@ today; SCM or any other works by itself).
 - Where the code goes is unchanged (owner's choice: shared mail only). WhatsApp code texts unchanged.

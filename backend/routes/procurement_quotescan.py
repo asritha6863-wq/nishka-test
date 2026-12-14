@@ -25,6 +25,7 @@ from routes.procurement import (PR_STAGES, ConvertIn, PRLine, QuotationIn, Quote
                                 _create_quotation, _ctx, _get_pr, _hist, _make_po, _now, _r2, _submit_fields, _who, create_requisition, get_settings, next_number,
                                 quote_variance)
 from routes.procurement_billscan import _match_supplier
+from helpers import supplier_same as same  # pt.643
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/procurement", tags=["procurement-quotescan"])
@@ -341,7 +342,9 @@ async def _scan_file(doc: dict) -> dict:
         raise HTTPException(status_code=404, detail="File is not available in storage")
     pages = await run_in_threadpool(_to_png_pages, res[0], ext)
     fields = await _extract(pages)
-    fields["supplier_match"] = await _match_supplier(fields["supplier"].get("name"))
+    sup = fields["supplier"]   # pt.643 — an existing card is offered by name (spaces / capitals / LLC ignored), TRN, phone or company e-mail
+    hit = await same.same_company(sup.get("name") or "", sup.get("trn") or "", sup.get("phone") or "", sup.get("email") or "") if not same.is_placeholder(sup.get("name")) else None
+    fields["supplier_match"] = {"supplier_id": hit["supplier_id"], "name": hit["name"], "why": hit["why"]} if hit and hit["active"] else await _match_supplier(sup.get("name"))
     await _match_items(fields["lines"])
     cats = await catalog.list_categories()
     fields["category_suggest"] = catalog.suggest_category(" ".join(l["description"] for l in fields["lines"]) + " " + fields.get("notes", ""), cats) or "other"
@@ -490,7 +493,11 @@ async def _supplier_for(body: CreateSupplier, actor: dict, ref: str) -> dict:
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Who is the quotation from? Pick a supplier or type the name")
-    sup = await db.proc_suppliers.find_one({"name_lc": name.lower()}, {"_id": 0})
+    same.require_real_name(name)   # pt.643 — 'Subscription' is not who the quotation is from
+    sup = await db.proc_suppliers.find_one({"name_lc": name.lower(), "merged_into": {"$in": [None, ""]}}, {"_id": 0})
+    if not sup:   # the same company printed another way ('PRO DYNAMICS' / 'Prodynamics', same TRN) is the card already on the list
+        hit = await same.same_company(name, body.trn or "", sure_only=True)
+        sup = await db.proc_suppliers.find_one({"supplier_id": hit["supplier_id"]}, {"_id": 0}) if hit else None
     if sup:
         return sup
     sup = {**SupplierIn(name=name, contact_person=body.contact_person or "", phone=body.phone or "", email=body.email or "", address=body.address or "", trn=body.trn or "",

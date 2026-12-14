@@ -11,7 +11,7 @@ Finance HOD approval → COO approval only when est_total > coo_threshold.
 from helpers.resp_cache import cached, memo  # pt.571
 import asyncio
 from fastapi import APIRouter, HTTPException, Request, Query
-from fastapi.responses import Response, PlainTextResponse
+from fastapi.responses import JSONResponse, Response, PlainTextResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone, date, timedelta
@@ -33,6 +33,7 @@ from routes import procurement_po_docs as po_docs  # pt.343 — logo on the PDF,
 from helpers import proc_fx as fx  # pt.544 — AED / USD / INR requests → quotes → POs → invoices → payments
 from helpers import import_po  # pt.553 — jewellery import POs (own PDF layout)
 from helpers import bank_check  # pt.556 — bank on a bill vs the supplier card
+from helpers import supplier_same  # pt.643 — one company, one supplier card; 'Subscription' is not a supplier
 from routes import procurement_pages as page_rules  # pt.564 — page access per job / per person
 from routes.procurement_import_dash import can_see as import_dash_ok, jewellery_owner_cats as import_dash_cats  # pt.556
 
@@ -1351,13 +1352,22 @@ async def create_supplier(body: SupplierIn, request: Request):
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Supplier name is required")
-    if await db.proc_suppliers.find_one({"name_lc": name.lower()}):
+    supplier_same.require_real_name(name)
+    if await db.proc_suppliers.find_one({"name_lc": name.lower(), "merged_into": {"$in": [None, ""]}}):
         raise HTTPException(status_code=409, detail=f"Supplier '{name}' already exists")
+    # pt.643 — the same company is never added twice: same name / TRN stops here; same phone / company e-mail asks 'a different company?'
+    hit = await supplier_same.same_company(name, body.trn, f"{body.phone or ''},{body.whatsapp or ''}", body.email)
+    different = request.query_params.get("different_company") == "1"
+    if hit and (hit["sure"] or not different):
+        return JSONResponse(status_code=409, content={"detail": supplier_same.taken_message(name, hit), "code": "same_supplier" if hit["sure"] else "likely_same_supplier", "supplier": hit})
     doc = {**body.model_dump(), **_supplier_tax(body), "email": _supplier_email(body.email)}
     doc.update({"supplier_id": str(uuid.uuid4()), "code": await next_number("SUP"), "name": name, "name_lc": name.lower(),
                 "created_at": _now(), "created_by": _who(actor)})
+    if hit:
+        doc["not_same_as"] = [hit["supplier_id"]]
+        await db.proc_suppliers.update_one({"supplier_id": hit["supplier_id"]}, {"$addToSet": {"not_same_as": doc["supplier_id"]}})
     await db.proc_suppliers.insert_one(doc)
-    await _audit(actor, "supplier_created", "supplier", doc["supplier_id"], doc["code"], name)
+    await _audit(actor, "supplier_created", "supplier", doc["supplier_id"], doc["code"], name + (f" (a different company from {hit['name']} — {hit['why']})" if hit else ""))
     return _clean(doc)
 
 
@@ -1369,10 +1379,20 @@ async def update_supplier(supplier_id: str, body: SupplierIn, request: Request):
     existing = await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
     if not existing:
         raise HTTPException(status_code=404, detail="Supplier not found")
+    if existing.get("merged_into"):   # pt.643
+        kept = await db.proc_suppliers.find_one({"supplier_id": existing["merged_into"]}, {"_id": 0, "name": 1, "code": 1}) or {}
+        raise HTTPException(status_code=400, detail=f"This card was merged into {kept.get('name') or 'another supplier'} ({kept.get('code') or '—'}) — open that supplier instead")
     name = body.name.strip()
-    clash = await db.proc_suppliers.find_one({"name_lc": name.lower(), "supplier_id": {"$ne": supplier_id}})
+    if body.is_active is not False:   # pt.643 — a card called 'Subscription' can only be renamed or switched off
+        supplier_same.require_real_name(name)
+    clash = await db.proc_suppliers.find_one({"name_lc": name.lower(), "supplier_id": {"$ne": supplier_id}, "merged_into": {"$in": [None, ""]}})
     if clash:
         raise HTTPException(status_code=409, detail=f"Another supplier is already named '{name}'")
+    renamed = name != (existing.get("name") or "")
+    if renamed and supplier_same.name_key(name) != supplier_same.name_key(existing.get("name")):
+        hit = await supplier_same.same_company(name, exclude_id=supplier_id, sure_only=True)
+        if hit:
+            raise HTTPException(status_code=409, detail=supplier_same.taken_message(name, hit))
     if body.is_active is False and existing.get("is_active") is not False and not caps["procurement"]:
         raise HTTPException(status_code=403, detail="Only the Procurement team can deactivate a supplier")
     tax = _supplier_tax(body)
@@ -1387,7 +1407,12 @@ async def update_supplier(supplier_id: str, body: SupplierIn, request: Request):
         await db.proc_purchase_orders.update_many({"supplier_id": supplier_id, "status": {"$nin": ["cancelled", "closed"]}, "supplier.email": {"$ne": upd["email"]}},
                                                   {"$set": {"supplier.email": upd["email"], "updated_at": _now()},
                                                    "$push": {"history": _hist(actor, "supplier_email_updated", f"Supplier e-mail on the card changed: {existing.get('email') or '—'} → {upd['email'] or '—'}")}})
-    await _audit(actor, "supplier_updated" if body.is_active else "supplier_deactivated", "supplier", supplier_id, existing.get("code", ""), name)
+    if renamed:   # pt.643 — a renamed card ('Subscription' → the real seller): drafts not yet sent, its quotations and the requests that chose it show the new name
+        await db.proc_purchase_orders.update_many({"supplier_id": supplier_id, "status": "draft"}, {"$set": {"supplier.name": name, "updated_at": _now()},
+                                                  "$push": {"history": _hist(actor, "supplier_renamed", f"Supplier card renamed: {existing.get('name') or '—'} → {name}")}})
+        await db.proc_quotations.update_many({"supplier_id": supplier_id}, {"$set": {"supplier_name": name}})
+        await db.proc_requisitions.update_many({"selected_supplier_id": supplier_id}, {"$set": {"selected_supplier_name": name}})
+    await _audit(actor, "supplier_updated" if body.is_active else "supplier_deactivated", "supplier", supplier_id, existing.get("code", ""), name + (f" (renamed from {existing.get('name')})" if renamed else ""))
     return await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
 
 
@@ -1495,6 +1520,7 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
                 bill["supplier_name"] = sup["name"]
         if not bill["supplier_name"]:
             raise HTTPException(status_code=400, detail="Who is the bill from? Pick a supplier or type the name")
+        supplier_same.require_real_name(bill["supplier_name"])   # pt.643 — 'Subscription' / 'Online' is not who the bill is from
         bill["amount_incl_vat"] = _r2(bill["amount_incl_vat"])
         bill["bank"] = bank_check.clean(bill.get("bank") if bill.get("bank") is not None else ((existing or {}).get("bill") or {}).get("bank"))   # pt.556
         vat_pct = float(settings.get("vat_pct") or 0) if fx.norm(body.currency or (existing or {}).get("currency")) == "AED" else 0.0   # pt.555 — a USD (foreign) bill carries no UAE VAT unless typed
@@ -2508,6 +2534,11 @@ async def record_external_po(pr_id: str, request: Request):
     supplier_name = str(form.get("supplier_name") or "").strip()
     supplier_id = str(form.get("supplier_id") or "").strip() or None
     quote_id = str(form.get("quote_id") or "").strip() or None
+    # pt.643 — never a PO without a real supplier
+    if not (supplier_id or supplier_name or quote_id):
+        raise HTTPException(status_code=400, detail="Which supplier is this PO for? Pick the supplier or type the company's name")
+    if supplier_name and not supplier_id:
+        supplier_same.require_real_name(supplier_name)
     file = form.get("file")
     if hasattr(file, "filename") and file.filename:
         await catalog.precheck(file)   # fail on a bad PO copy before any supplier / quotation is written
@@ -2523,10 +2554,14 @@ async def record_external_po(pr_id: str, request: Request):
             raise HTTPException(status_code=400, detail="Enter at least one unit price for the quotation")
         sid = str(nq.get("supplier_id") or supplier_id or "").strip()
         sname = str(nq.get("supplier_name") or supplier_name or "").strip()
-        sup = await db.proc_suppliers.find_one({"supplier_id": sid} if sid else {"name_lc": sname.lower()}, {"_id": 0}) if (sid or sname) else None
+        sup = await db.proc_suppliers.find_one({"supplier_id": sid}, {"_id": 0}) if sid else None
+        if not sup and sname:   # pt.643 — the same company spelt another way is the card already on the list
+            hit = await supplier_same.same_company(sname, sure_only=True)
+            sup = await db.proc_suppliers.find_one({"supplier_id": hit["supplier_id"]}, {"_id": 0}) if hit else None
         if not sup:
             if not sname:
                 raise HTTPException(status_code=400, detail="Name the supplier to record its quotation")
+            supplier_same.require_real_name(sname)
             sup = {**SupplierIn(name=sname).model_dump(), "supplier_id": str(uuid.uuid4()), "code": await next_number("SUP"), "name": sname, "name_lc": sname.lower(),
                    "created_at": _now(), "created_by": _who(actor), "source": "record_po"}
             await db.proc_suppliers.insert_one(sup)
@@ -2541,7 +2576,8 @@ async def record_external_po(pr_id: str, request: Request):
             pr = await _apply_quote_selection(pr, q, actor, f"on recording PO {po_number}")
             supplier_id, supplier_name = supplier_id or q["supplier_id"], supplier_name or q["supplier_name"]
     if supplier_id or supplier_name:
-        sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id} if supplier_id else {"name": {"$regex": f"^{re.escape(supplier_name)}$", "$options": "i"}}, {"_id": 0, "supplier_id": 1, "name": 1, "country": 1})
+        hit = None if supplier_id else await supplier_same.same_company(supplier_name, sure_only=True)
+        sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id or (hit or {}).get("supplier_id") or ""}, {"_id": 0, "supplier_id": 1, "name": 1, "country": 1})
         if sup:
             supplier_id, supplier_name = sup["supplier_id"], supplier_name or sup["name"]
             if fx.currency_clash(pr.get("currency"), sup):   # pt.545
@@ -2909,6 +2945,7 @@ async def _make_po(pr: dict, body: ConvertIn, actor: dict, settings: dict, qid: 
     sup = await db.proc_suppliers.find_one({"supplier_id": supplier_id}, {"_id": 0})
     if not sup:
         raise HTTPException(status_code=404, detail="Supplier not found")
+    supplier_same.require_real_name(sup.get("name") or "", card=True)   # pt.643 — never a PO to 'Subscription'
     clash = fx.currency_clash(pr.get("currency"), sup)   # pt.545
     if clash:
         raise HTTPException(status_code=400, detail=clash)
@@ -3297,6 +3334,7 @@ async def issue_core(po: dict, actor: dict, settings: dict, body: ActionIn) -> N
     po_id = po["po_id"]
     if po["status"] != "draft":
         raise HTTPException(status_code=400, detail="Only draft purchase orders can be issued")
+    supplier_same.require_real_name((po.get("supplier") or {}).get("name") or "", card=True)   # pt.643 — never a PO to 'Subscription'
     from routes import procurement_po_approval as po_approval
     po_approval.require_approved(po)  # pt.516 — every approver in the chain first
     po_docs.require_signatures(await po_docs.signature_status(po), "issued")  # pt.343 — no blank signature boxes on an issued PO

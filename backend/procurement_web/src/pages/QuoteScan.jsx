@@ -135,7 +135,7 @@ export default function QuoteScan() {
 
   const toForm = (s) => ({
     branch: s.default_branch || lk.branches?.[0] || 'HO', category_id: s.category_suggest || '', department: '', needed_by: '', justification: '',
-    supplier_id: s.supplier_match?.supplier_id || '', supplier_name: s.supplier_match?.name || s.supplier?.name || '',
+    supplier_id: s.supplier_match?.supplier_id || '', supplier_name: s.supplier_match?.name || s.supplier?.name || '', match_why: s.supplier_match?.why || '',
     sup: { contact_person: s.supplier?.contact_person || '', phone: s.supplier?.phone || '', email: s.supplier?.email || '', address: s.supplier?.address || '', trn: s.supplier?.trn || '' },
     quote_ref: s.ref_no || '', quote_date: s.doc_date || '', valid_until: s.valid_until || '', payment_terms: s.payment_terms || '', delivery_days: s.delivery_days ?? '',
     expected_delivery: '', notes: s.notes || '',
@@ -302,9 +302,9 @@ export default function QuoteScan() {
             {scan.already_used && <Notice tone="warn" testId="qs-already-used">{scan.already_used_text} <button className="underline font-semibold" onClick={() => nav(`/requisitions/${scan.already_used.pr_id}`)} data-testid="qs-already-used-open">Open {scan.already_used.pr_number}</button></Notice>}
             <Card title="Supplier" testId="qs-supplier-card">
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Supplier" className="sm:col-span-2" hint={form.supplier_id ? 'Registered supplier' : 'New supplier — will be added to the supplier master'}>
-                  <SupplierPicker value={form.supplier_name} suppliers={suppliers} testId="qs-supplier" onChange={(v) => setForm((f) => ({ ...f, supplier_name: v, supplier_id: '' }))}
-                    onPick={(x) => x?.supplier && setForm((f) => ({ ...f, supplier_id: x.supplier.supplier_id, supplier_name: x.supplier.name, sup: { contact_person: x.supplier.contact_person || '', phone: x.supplier.phone || '', email: x.supplier.email || '', address: x.supplier.address || '', trn: x.supplier.trn || '' } }))} />
+                <Field label="Supplier" className="sm:col-span-2" hint={form.supplier_id ? <span data-testid="qs-supplier-hint">Registered supplier{form.match_why ? ` — already on the list: ${form.match_why} as on this quotation` : ''}</span> : 'New supplier — will be added to the supplier master'}>
+                  <SupplierPicker value={form.supplier_name} suppliers={suppliers} testId="qs-supplier" onChange={(v) => setForm((f) => ({ ...f, supplier_name: v, supplier_id: '', match_why: '' }))}
+                    onPick={(x) => x?.supplier && setForm((f) => ({ ...f, match_why: '', supplier_id: x.supplier.supplier_id, supplier_name: x.supplier.name, sup: { contact_person: x.supplier.contact_person || '', phone: x.supplier.phone || '', email: x.supplier.email || '', address: x.supplier.address || '', trn: x.supplier.trn || '' } }))} />
                 </Field>
                 <Field label="TRN"><Input value={form.sup.trn} onChange={(e) => setForm((f) => ({ ...f, sup: { ...f.sup, trn: e.target.value } }))} data-testid="qs-trn" /></Field>
                 <Field label="Phone"><Input value={form.sup.phone} onChange={(e) => setForm((f) => ({ ...f, sup: { ...f.sup, phone: e.target.value } }))} data-testid="qs-phone" /></Field>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Pencil, Search, Upload } from 'lucide-react';
+import { Plus, Pencil, Search, Upload, GitMerge } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { get } from '../api';
 import { useAuth } from '../auth';
@@ -9,6 +9,7 @@ import { SupplierModal, toForm } from '../components/SupplierModal';
 import { SupplierImportModal } from '../components/SupplierImportModal';
 import { SupplierCountryCleanup } from '../components/SupplierCountryCleanup.jsx';
 import { SupplierContactCheck } from '../components/SupplierContactCheck.jsx';
+import { SupplierDuplicates, MergeModal } from '../components/SupplierDuplicates.jsx';
 import { useAcceptance, AcceptBadge } from '../components/Acceptance';
 
 export default function Suppliers() {
@@ -20,6 +21,8 @@ export default function Suppliers() {
   const { data, loading, reload } = useAsync(() => get(`/api/procurement/suppliers?include_inactive=${showInactive}`), [showInactive]);
   const [edit, setEdit] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [merge, setMerge] = useState(null);   // pt.643 — merge this card into another supplier
+  const byId = Object.fromEntries((data?.suppliers || []).map((s) => [s.supplier_id, s]));
   const acc = useAcceptance();   // pt.583
   const rows = (data?.suppliers || []).filter((s) => !q || s.name.toLowerCase().includes(q.toLowerCase()) || (s.categories || []).join(' ').toLowerCase().includes(q.toLowerCase()) || (s.code || '').toLowerCase().includes(q.toLowerCase()));
 
@@ -31,12 +34,13 @@ export default function Suppliers() {
         <div className="relative w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink/35" /><Input className="!pl-9" placeholder="Search suppliers…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="supplier-search" /></div>
         <label className="flex items-center gap-2 text-[12.5px] font-semibold text-ink/60"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} data-testid="supplier-show-inactive" /> Show inactive</label>
       </div>
+      {!loading && <SupplierDuplicates suppliers={data?.suppliers || []} onEdit={(id) => byId[id] && setEdit(toForm(byId[id]))} onChanged={reload} />}
       <SupplierContactCheck onSaved={reload} />
       {caps.supplier_editor && !loading && <SupplierCountryCleanup suppliers={(data?.suppliers || []).filter((s) => s.is_active !== false)} onSaved={reload} />}
       <Card pad={false} className="rise">
         {loading ? <Spinner /> : (
           <Table testId="supplier-table" rows={rows} rowKey={(s) => s.supplier_id} onRow={(s) => nav(`/suppliers/${s.supplier_id}`)} empty={<Empty title="No suppliers yet" hint="Add your first vendor to start recording quotations and purchase orders." />} cols={[
-            { h: 'Supplier', render: (s) => <><div className="font-bold" data-testid={`supplier-row-name-${s.supplier_id}`}>{s.name} {s.is_active === false && <span className="pill bg-ink/5 text-ink/50 ml-1">inactive</span>}</div><div className="text-[11px] text-ink/45 num">{s.code}{s.country && <span className="ml-1.5" data-testid={`supplier-row-country-${s.supplier_id}`}>· {s.country} · {s.country === 'UAE' ? 'AED' : 'USD'}</span>}</div></> },
+            { h: 'Supplier', render: (s) => <><div className="font-bold" data-testid={`supplier-row-name-${s.supplier_id}`}>{s.name} {s.is_active === false && <span className="pill bg-ink/5 text-ink/50 ml-1" data-testid={`supplier-inactive-${s.supplier_id}`}>{s.merged_into ? `merged into ${byId[s.merged_into]?.name || 'another supplier'}` : 'inactive'}</span>}</div><div className="text-[11px] text-ink/45 num">{s.code}{s.country && <span className="ml-1.5" data-testid={`supplier-row-country-${s.supplier_id}`}>· {s.country} · {s.country === 'UAE' ? 'AED' : 'USD'}</span>}</div></> },
             { h: 'Contact', render: (s) => <><div>{s.contact_person || '—'}</div><div className="text-[11.5px] text-ink/50">{[s.phone, s.whatsapp && s.whatsapp !== s.phone ? `WA ${s.whatsapp}` : '', s.email].filter(Boolean).join(' · ')}</div></> },
             { h: 'Categories', render: (s) => <div className="flex flex-wrap gap-1">{(s.categories || []).map((c) => <span key={c} className="pill bg-paper-2 text-ink/60">{c}</span>)}</div> },
             { h: 'Terms', render: (s) => <>{s.payment_terms || '—'}<div className="text-[11.5px] text-ink/50">{s.lead_time_days ?? '—'} day lead</div></> },
@@ -47,12 +51,16 @@ export default function Suppliers() {
             { h: 'Score', right: true, render: (s) => <GradePill grade={s.scorecard?.grade} testId={`sup-grade-${s.supplier_id}`} /> },
             { h: 'POs', right: true, key: 'po_count' },
             { h: 'Spend', right: true, render: (s) => money(s.spend) },
-            { h: '', render: (s) => caps.supplier_editor && <button type="button" className="p-1.5 rounded-lg hover:bg-ink/5 text-ink/45" title="Edit supplier" onClick={(e) => { e.stopPropagation(); setEdit(toForm(s)); }} data-testid={`supplier-edit-${s.supplier_id}`}><Pencil size={14} /></button> },
+            { h: '', render: (s) => caps.supplier_editor && !s.merged_into && <span className="inline-flex">
+              <button type="button" className="p-1.5 rounded-lg hover:bg-ink/5 text-ink/45" title="Edit supplier" onClick={(e) => { e.stopPropagation(); setEdit(toForm(s)); }} data-testid={`supplier-edit-${s.supplier_id}`}><Pencil size={14} /></button>
+              {caps.procurement && s.is_active !== false && <button type="button" className="p-1.5 rounded-lg hover:bg-ink/5 text-ink/45" title="Same company as another card? Merge this one into it" onClick={(e) => { e.stopPropagation(); setMerge({ keep: null, others: [s] }); }} data-testid={`supplier-merge-${s.supplier_id}`}><GitMerge size={14} /></button>}
+            </span> },
           ]} />
         )}
       </Card>
       <SupplierModal edit={edit} setEdit={setEdit} onSaved={async () => { toast('Supplier saved', 'success'); await reload(); }} />
       <SupplierImportModal open={importing} onClose={() => setImporting(false)} onDone={reload} />
+      <MergeModal merge={merge} suppliers={data?.suppliers || []} onClose={() => setMerge(null)} onDone={reload} />
     </>
   );
 }

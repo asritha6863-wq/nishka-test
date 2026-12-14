@@ -135,7 +135,12 @@ async def _match_supplier(name: Optional[str]) -> Optional[dict]:
     key = re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
     if not key:
         return None
-    sups = await db.proc_suppliers.find({"is_active": {"$ne": False}}, {"_id": 0, "supplier_id": 1, "name": 1}).to_list(500)
+    from helpers.supplier_same import name_key   # pt.643 — 'PRO DYNAMICS' and 'Prodynamics' are one name
+    sups = await db.proc_suppliers.find({"is_active": {"$ne": False}}, {"_id": 0, "supplier_id": 1, "name": 1, "aliases": 1}).to_list(500)
+    nk = name_key(name)
+    for s in sups:
+        if nk and nk in {name_key(n) for n in [s.get("name")] + list(s.get("aliases") or [])}:
+            return {"supplier_id": s["supplier_id"], "name": s["name"]}
     for s in sups:
         sk = re.sub(r"[^a-z0-9]+", " ", str(s.get("name") or "").lower()).strip()
         if sk and (sk == key or sk in key or key in sk):
