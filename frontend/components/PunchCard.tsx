@@ -48,7 +48,7 @@ export const PunchCard = () => {
           <Text style={{ fontSize: 12, color: punch.actionError ? '#B91C1C' : Colors.textSecondary, marginTop: 2 }} numberOfLines={2} testID="home-punch-sub">{sub}</Text>
         </View>
         {!done && (
-          <TouchableOpacity disabled={busy} onPress={!inAt ? punch.handleCheckIn : punch.handleCheckOut} style={{ backgroundColor: accent, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, opacity: busy ? 0.6 : 1, flexDirection: 'row', alignItems: 'center', gap: 6 }} testID="home-punch-btn">
+          <TouchableOpacity disabled={busy} onPress={!inAt ? punch.handleCheckIn : punch.handleCheckOut} style={{ backgroundColor: accent, paddingHorizontal: 16, paddingVertical: 9, minHeight: 42, justifyContent: 'center', borderRadius: 999, opacity: busy ? 0.6 : 1, flexDirection: 'row', alignItems: 'center', gap: 6 }} testID="home-punch-btn">
             {busy && <ActivityIndicator size="small" color="#fff" />}
             <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>{busy ? (!inAt ? 'Punching in…' : 'Punching out…') : !inAt ? 'Punch in' : 'Punch out'}</Text>
           </TouchableOpacity>

@@ -1,0 +1,509 @@
+"""HR step 3B (staff side): invitation, interviews in order, offer, joining.
+
+Flow of a candidate
+  applied/shortlisted --invite--> invited --(candidate sends the form)--> HR starts the interviews --> interviewing
+  rounds in order: hr -> department_head -> [md, manager-level posts only] -> [chairman, if the vacancy asked for it]
+  an interviewer sees the candidate ONLY while it is the turn of their round; "proceed" opens the next round,
+  "hold" or "reject" stops the line until HR decides (continue / reject)
+  last round proceeds --> interview_complete --> HR sends the offer (PDF) --> offered --> candidate uploads the signed offer --> HR marks Joined
+  Joined creates the employee record (EMP-0001 / INT-0001) and uses up one opening of the job."""
+import logging
+import re
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from typing import List, Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
+
+from database import db
+from helpers import object_storage
+from helpers.hr_access import clean_text, has_cap, is_admin, is_hr_manager, link_to, load_actor, notify, now_iso, today_uae, users_with
+from helpers.hr_bank import ensure_bank_indexes, public_view
+from helpers.hr_hiring import (CRITERIA, LEVEL_LABEL, RECOMMENDATIONS, activate_next, build_rounds, interviewers_for, may_conduct, new_token, next_employee_code,
+                               offer_letter_pdf, queue_mail)
+from routes.hr_portal import MIME, read_upload
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/hr", tags=["HR · Hiring"])
+_indexed = False
+
+
+async def _ensure():
+    global _indexed
+    if _indexed:
+        return
+    await ensure_bank_indexes()
+    await db.hr_interviews.create_index("interview_id", unique=True)
+    await db.hr_interviews.create_index([("candidate_id", 1), ("seq", 1)])
+    await db.hr_interviews.create_index([("status", 1), ("level", 1)])
+    await db.hr_employees.create_index("employee_code", unique=True)
+    await db.hr_employees.create_index("source_candidate_id", unique=True, sparse=True)
+    _indexed = True
+
+
+def _bad(msg: str, code: int = 422):
+    raise HTTPException(status_code=code, detail=msg)
+
+
+def _hist(u: dict, action: str, note: str = "") -> dict:
+    return {"action": action, "by": u["employee_id"], "by_name": u.get("name") or u["employee_id"], "at": now_iso(), "note": clean_text(note, 1000)}
+
+
+async def _hr(request: Request) -> dict:
+    u = await load_actor(request)
+    if not (is_admin(u) or is_hr_manager(u) or has_cap(u, "recruiter")):
+        _bad("Only HR can do this.", 403)
+    await _ensure()
+    return u
+
+
+async def _cand(cid: str) -> dict:
+    c = await db.hr_candidates.find_one({"candidate_id": cid}, {"_id": 0})
+    if not c:
+        _bad("Candidate not found.", 404)
+    return c
+
+
+async def _job(job_id: Optional[str]) -> dict:
+    j = await db.hr_jobs.find_one({"job_id": job_id}, {"_id": 0}) if job_id else None
+    if not j:
+        _bad("This candidate is not linked to a job.", 409)
+    return j
+
+
+async def _staff_ids() -> List[str]:
+    return [x["employee_id"] for x in await users_with(role="hr") + await users_with(cap="recruiter")]
+
+
+# --------------------------------------------------------------------------- invitation
+class InviteIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    note: Optional[str] = None
+
+
+@router.post("/candidates/{cid}/invite")
+async def invite(cid: str, body: InviteIn, request: Request):
+    u = await _hr(request)
+    c = await _cand(cid)
+    j = await _job(c.get("job_id"))
+    if c["stage"] not in ("applied", "shortlisted", "invited"):
+        _bad("Only a candidate who is still applied, shortlisted or invited can be invited.", 409)
+    if j["status"] != "open":
+        _bad("This job is closed.", 409)
+    token, h = new_token()
+    exp = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+    again = c["stage"] == "invited"
+    row = await db.hr_candidates.find_one_and_update(
+        {"candidate_id": cid, "stage": {"$in": ["applied", "shortlisted", "invited"]}},
+        {"$set": {"stage": "invited", "portal": {**(c.get("portal") or {}), "token_hash": h, "expires_at": exp, "invited_at": now_iso(), "invited_by": u["employee_id"]}, "updated_at": now_iso()},
+         "$push": {"history": _hist(u, "invitation_resent" if again else "invited", body.note or "")}},
+        return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _bad("This candidate has already moved on. Refresh the page.", 409)
+    link = link_to(f"/candidate/{token}")
+    queue_mail(c["email"], f"Invitation: {j['title']} at Nishka Jewellery",
+               f"<p>Hi {c['full_name'].split()[0]},</p><p>Thank you for your interest in <b>{j['title']}</b>. We would like to take your application further.</p>"
+               f"<p>Please open your private candidate page to complete your application form, upload your documents and follow the interview steps:</p>"
+               f"<p><a href='{link}' style='background:#C04365;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none'>Open my candidate page</a></p>"
+               f"<p style='font-size:12px;color:#666'>The link is private and works for 30 days. We send a one-time code to this email address when you open it.</p>")
+    return {"invited": True, "expires_at": exp, "link": link, "candidate": public_view(row)}
+
+
+@router.get("/candidates/{cid}/portal")
+async def portal_status(cid: str, request: Request):
+    await _hr(request)
+    c = await _cand(cid)
+    p = c.get("portal") or {}
+    docs = [{k: d[k] for k in ("doc_id", "type", "filename", "kind", "size", "uploaded_at")} for d in c.get("documents", []) if d.get("status") == "current"]
+    return {"invited": bool(p.get("token_hash")), "invited_at": p.get("invited_at"), "expires_at": p.get("expires_at"), "last_login_at": p.get("last_login_at"),
+            "application": c.get("application") or {}, "application_submitted_at": c.get("application_submitted_at"), "documents": docs,
+            "interview_complete": bool(c.get("interview_complete"))}
+
+
+@router.get("/candidates/{cid}/documents/{doc_id}")
+async def hr_document(cid: str, doc_id: str, request: Request):
+    u = await _hr(request)
+    c = await _cand(cid)
+    d = next((x for x in c.get("documents", []) if x["doc_id"] == doc_id), None)
+    got = object_storage.get_object(d["path"]) if d else None
+    if not d or not got:
+        _bad("Document not found.", 404)
+    await db.hr_candidates.update_one({"candidate_id": cid}, {"$push": {"history": _hist(u, "document_opened", d["type"])}})
+    return Response(content=got[0], media_type=MIME[d["kind"]], headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(d['filename'])}", "Cache-Control": "private, no-store"})
+
+
+# --------------------------------------------------------------------------- interviews: HR side
+@router.post("/candidates/{cid}/interviews/start")
+async def start_interviews(cid: str, request: Request):
+    u = await _hr(request)
+    c = await _cand(cid)
+    j = await _job(c.get("job_id"))
+    if c["stage"] != "invited":
+        _bad("Invite the candidate first." if c["stage"] in ("applied", "shortlisted") else "The interviews already started or the candidate is no longer in the process.", 409)
+    if not c.get("application_submitted_at"):
+        _bad("The candidate has not sent the application form yet.", 409)
+    if await db.hr_interviews.count_documents({"candidate_id": cid}):
+        _bad("The interviews already started.", 409)
+    rounds = build_rounds(c, j)
+    if not rounds:
+        _bad("This job has no interview levels.", 409)
+    for r in rounds:
+        await db.hr_interviews.insert_one(r)
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": cid, "stage": "invited"}, {"$set": {"stage": "interviewing", "updated_at": now_iso()},
+                                                     "$push": {"history": _hist(u, "interviews_started")}}, return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _bad("This candidate has already moved on. Refresh the page.", 409)
+    first = await activate_next(cid)
+    await _tell_interviewers(first, c, j)
+    return {"rounds": await _rounds(cid), "candidate": public_view(row)}
+
+
+async def _tell_interviewers(rnd: Optional[dict], c: dict, j: dict):
+    if not rnd:
+        return
+    people = await interviewers_for(rnd["level"], j)
+    await notify([p["employee_id"] for p in people], "Interview: it is your turn", f"{c['full_name']} · {j['job_code']} {j['title']}: {rnd['label']}.", ref_type="hr_interview",
+                 ref_id=rnd["interview_id"], path=f"/hr/interviews/{rnd['interview_id']}", email=True)
+
+
+async def _rounds(cid: str) -> List[dict]:
+    return await db.hr_interviews.find({"candidate_id": cid}, {"_id": 0}).sort("seq", 1).to_list(10)
+
+
+@router.get("/candidates/{cid}/interviews")
+async def candidate_interviews(cid: str, request: Request):
+    await _hr(request)
+    await _cand(cid)
+    return {"rounds": await _rounds(cid)}
+
+
+class ScheduleIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    at: str                                   # ISO date-time, Dubai time if no offset
+    mode: str = "in_person"                  # in_person | video | phone
+    place: str = ""
+    note: Optional[str] = None
+
+
+@router.put("/interviews/{iid}/schedule")
+async def schedule(iid: str, body: ScheduleIn, request: Request):
+    u = await _hr(request)
+    r = await db.hr_interviews.find_one({"interview_id": iid}, {"_id": 0})
+    if not r:
+        _bad("Interview not found.", 404)
+    if r["status"] not in ("pending", "active"):
+        _bad("This interview is already finished.", 409)
+    if body.mode not in ("in_person", "video", "phone"):
+        _bad("Choose in person, video or phone.")
+    try:
+        at = datetime.fromisoformat(body.at)
+    except ValueError:
+        _bad("Enter the date and time as YYYY-MM-DD HH:MM.")
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone(timedelta(hours=4)))
+    if at < datetime.now(timezone.utc):
+        _bad("The interview time cannot be in the past.")
+    sch = {"at": at.isoformat(), "mode": body.mode, "place": clean_text(body.place, 200), "note": clean_text(body.note, 300), "by": u["employee_id"], "set_at": now_iso()}
+    await db.hr_interviews.update_one({"interview_id": iid}, {"$set": {"schedule": sch}})
+    c = await _cand(r["candidate_id"])
+    j = await _job(r["job_id"])
+    when = at.astimezone(timezone(timedelta(hours=4))).strftime("%A %d %B %Y at %H:%M (Dubai time)")
+    queue_mail(c["email"], f"Interview: {j['title']}", f"<p>Hi {c['full_name'].split()[0]},</p><p>Your <b>{r['label']}</b> for <b>{j['title']}</b> is on <b>{when}</b>.</p>"
+                                                      f"<p>{'Place' if body.mode == 'in_person' else 'Link / number'}: {sch['place'] or 'we will confirm'}</p><p>You can also see this on your candidate page.</p>")
+    people = await interviewers_for(r["level"], j)
+    await notify([p["employee_id"] for p in people], "Interview time set", f"{c['full_name']} · {r['label']} · {when}", ref_type="hr_interview", ref_id=iid, path=f"/hr/interviews/{iid}", email=False)
+    return {"interview_id": iid, "schedule": sch}
+
+
+class DecideIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    action: str                               # continue | reject
+    note: Optional[str] = None
+
+
+@router.post("/interviews/{iid}/decide")
+async def decide(iid: str, body: DecideIn, request: Request):
+    """After an interviewer says 'hold' or 'reject', HR decides: carry on to the next round, or reject the candidate."""
+    u = await _hr(request)
+    r = await db.hr_interviews.find_one({"interview_id": iid}, {"_id": 0})
+    if not r:
+        _bad("Interview not found.", 404)
+    if not r.get("decision_needed"):
+        _bad("This interview does not wait for a decision.", 409)
+    if body.action not in ("continue", "reject"):
+        _bad("Choose continue or reject.")
+    note = clean_text(body.note, 1000)
+    if len(note) < 3:
+        _bad("Write a note saying why.")
+    c = await _cand(r["candidate_id"])
+    j = await _job(r["job_id"])
+    claimed = await db.hr_interviews.find_one_and_update({"interview_id": iid, "decision_needed": True}, {"$set": {"decision_needed": False, "decision": {"action": body.action, "note": note, "by": u["employee_id"], "at": now_iso()}}},
+                                                         return_document=ReturnDocument.AFTER)
+    if not claimed:
+        _bad("A decision was already taken. Refresh the page.", 409)
+    if body.action == "reject":
+        await db.hr_interviews.update_many({"candidate_id": c["candidate_id"], "status": {"$in": ["pending", "active"]}}, {"$set": {"status": "skipped"}})
+        await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"stage": "rejected", "updated_at": now_iso()}, "$push": {"history": _hist(u, "stage:rejected", note)}})
+        return {"candidate_stage": "rejected"}
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, "interview_continue", note)}})
+    nxt = await activate_next(c["candidate_id"])
+    if nxt:
+        await _tell_interviewers(nxt, c, j)
+    else:
+        await _finish_if_done(c, j)
+    return {"candidate_stage": "interviewing", "next": nxt["interview_id"] if nxt else None}
+
+
+async def _finish_if_done(c: dict, j: dict):
+    left = await db.hr_interviews.count_documents({"candidate_id": c["candidate_id"], "status": {"$in": ["pending", "active"]}})
+    if left == 0:
+        await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"interview_complete": True, "updated_at": now_iso()}})
+        await notify(await _staff_ids(), "Interviews finished", f"{c['full_name']} · {j['job_code']} {j['title']}: every round is done. You can send the offer.", ref_type="hr_candidate",
+                     ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=False)
+
+
+# --------------------------------------------------------------------------- interviews: the interviewer's side
+async def _my_round(u: dict, iid: str, *, need_turn: bool):
+    r = await db.hr_interviews.find_one({"interview_id": iid}, {"_id": 0})
+    if not r:
+        _bad("Interview not found.", 404)
+    j = await db.hr_jobs.find_one({"job_id": r["job_id"]}, {"_id": 0})
+    hr_side = is_admin(u) or is_hr_manager(u) or has_cap(u, "recruiter")
+    mine = bool(j) and await may_conduct(u, r["level"], j)
+    done_by_me = r["status"] == "done" and (r.get("evaluation") or {}).get("by") == u["employee_id"]
+    if not (hr_side or (mine and (r["status"] == "active" or done_by_me))):
+        _bad("Interview not found.", 404)                      # not their turn: they are not told the candidate exists
+    if need_turn and not (mine and r["status"] == "active"):
+        _bad("It is not your turn for this interview." if hr_side else "Interview not found.", 409 if hr_side else 404)
+    return r, j
+
+
+@router.get("/my-interviews")
+async def my_interviews(request: Request):
+    u = await load_actor(request)
+    out = []
+    async for r in db.hr_interviews.find({"status": {"$in": ["active", "done"]}}, {"_id": 0}).sort("activated_at", -1):
+        if r["status"] == "done" and (r.get("evaluation") or {}).get("by") != u["employee_id"]:
+            continue
+        j = await db.hr_jobs.find_one({"job_id": r["job_id"]}, {"_id": 0, "department": 1, "title": 1, "job_code": 1})
+        if not j or not await may_conduct(u, r["level"], j):
+            continue
+        c = await db.hr_candidates.find_one({"candidate_id": r["candidate_id"]}, {"_id": 0, "full_name": 1})
+        out.append({"interview_id": r["interview_id"], "candidate_id": r["candidate_id"], "label": r["label"], "level": r["level"], "status": r["status"], "schedule": r.get("schedule"), "candidate_name": (c or {}).get("full_name"),
+                    "job_title": j["title"], "job_code": j["job_code"], "recommendation": (r.get("evaluation") or {}).get("recommendation")})
+    out.sort(key=lambda x: (x["status"] != "active", x["job_code"]))
+    return {"items": out, "waiting": sum(1 for x in out if x["status"] == "active")}
+
+
+@router.get("/interviews/{iid}")
+async def interview_detail(iid: str, request: Request):
+    u = await load_actor(request)
+    r, j = await _my_round(u, iid, need_turn=False)
+    c = await _cand(r["candidate_id"])
+    hr_side = is_admin(u) or is_hr_manager(u) or has_cap(u, "recruiter")
+    app = c.get("application") or {}
+    view = {"interview": {k: r.get(k) for k in ("interview_id", "label", "level", "seq", "status", "schedule", "evaluation", "decision_needed")},
+            "job": {k: j.get(k) for k in ("job_code", "title", "department")},
+            "candidate": {"full_name": c["full_name"], "email": c["email"], "phone": app.get("phone"), "nationality": app.get("nationality"), "current_location": app.get("current_location"),
+                          "current_employer": app.get("current_employer"), "notice_period": app.get("notice_period"), "expected_salary": app.get("expected_salary"),
+                          "languages": app.get("languages") or [], "cv_score": (c.get("score") or {}).get("total"), "cv_excerpt": (c.get("cv_text") or "")[:2500]},
+            "criteria": list(CRITERIA), "can_submit": r["status"] == "active" and await may_conduct(u, r["level"], j)}
+    if hr_side:
+        view["all_rounds"] = await _rounds(c["candidate_id"])
+    return view
+
+
+@router.get("/interviews/{iid}/cv")
+async def interview_cv(iid: str, request: Request):
+    u = await load_actor(request)
+    r, _ = await _my_round(u, iid, need_turn=False)
+    c = await _cand(r["candidate_id"])
+    got = object_storage.get_object(c["cv"]["path"])
+    if not got:
+        _bad("The CV file could not be found.", 404)
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, "cv_opened_in_interview", r["label"])}})
+    name = f"{re.sub(r'[^A-Za-z0-9 _-]', '', c['full_name']).strip() or 'cv'}.{c['cv']['kind']}"
+    return Response(content=got[0], media_type="application/pdf" if c["cv"]["kind"] == "pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Cache-Control": "private, no-store"})
+
+
+class EvalIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    communication: float = Field(ge=0, le=10)
+    knowledge: float = Field(ge=0, le=10)
+    experience: float = Field(ge=0, le=10)
+    attitude: float = Field(ge=0, le=10)
+    recommendation: str
+    comments: str
+
+
+@router.post("/interviews/{iid}/submit")
+async def submit_evaluation(iid: str, body: EvalIn, request: Request):
+    u = await load_actor(request)
+    r, j = await _my_round(u, iid, need_turn=True)
+    if body.recommendation not in RECOMMENDATIONS:
+        _bad("Choose proceed, hold or reject.")
+    comments = clean_text(body.comments, 3000)
+    if len(comments) < 5:
+        _bad("Write your comments (at least 5 characters).")
+    marks = {k: getattr(body, k) for k in CRITERIA}
+    total = round(sum(marks.values()) / (10 * len(CRITERIA)) * 100, 1)
+    ev = {"marks": marks, "total_percent": total, "recommendation": body.recommendation, "comments": comments, "by": u["employee_id"], "by_name": u.get("name"), "at": now_iso()}
+    stop = body.recommendation != "proceed"
+    row = await db.hr_interviews.find_one_and_update({"interview_id": iid, "status": "active"}, {"$set": {"status": "done", "evaluation": ev, "decision_needed": stop}},
+                                                     return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _bad("This interview was already submitted. Refresh the page.", 409)
+    c = await _cand(r["candidate_id"])
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, f"interview:{r['level']}:{body.recommendation}", f"{total}%")}})
+    if stop:
+        await notify(await _staff_ids(), "Interview needs your decision", f"{c['full_name']} · {r['label']}: the interviewer says {body.recommendation.upper()} ({total}%). Decide whether to continue.",
+                     ref_type="hr_interview", ref_id=iid, path=f"/hr/candidates/{c['candidate_id']}", email=True)
+        return {"interview": row, "next": None, "needs_hr_decision": True}
+    nxt = await activate_next(c["candidate_id"])
+    if nxt:
+        await _tell_interviewers(nxt, c, j)
+    else:
+        await _finish_if_done(c, j)
+    return {"interview": row, "next": nxt["interview_id"] if nxt else None, "needs_hr_decision": False}
+
+
+# --------------------------------------------------------------------------- offer
+class OfferIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    position_title: Optional[str] = None
+    salary_monthly: float = Field(gt=0, le=1_000_000)
+    allowances: Optional[str] = None
+    start_date: str
+    probation_months: int = Field(default=6, ge=0, le=12)
+    valid_until: str
+
+
+def _date(s: str, label: str) -> date:
+    try:
+        return date.fromisoformat(s[:10])
+    except ValueError:
+        _bad(f"Enter {label} as YYYY-MM-DD.")
+
+
+@router.post("/candidates/{cid}/offer")
+async def make_offer(cid: str, body: OfferIn, request: Request):
+    u = await _hr(request)
+    c = await _cand(cid)
+    j = await _job(c.get("job_id"))
+    if not c.get("interview_complete"):
+        _bad("Every interview round must be finished before an offer can be sent.", 409)
+    if c["stage"] not in ("interviewing", "offered"):
+        _bad("This candidate is not ready for an offer.", 409)
+    old = c.get("offer") or {}
+    if old.get("status") in ("signed_uploaded", "signed"):
+        _bad("The candidate already signed the offer.", 409)
+    start, valid = _date(body.start_date, "the start date"), _date(body.valid_until, "the valid-until date")
+    if start < today_uae():
+        _bad("The start date cannot be in the past.")
+    if valid < today_uae():
+        _bad("The valid-until date cannot be in the past.")
+    version = int(old.get("version") or 0) + 1
+    offer = {"version": version, "reference": f"OFR-{date.today().year}-{c['candidate_id'][:6].upper()}-{version}", "position_title": clean_text(body.position_title, 120) or j["title"],
+             "department": j["department"], "salary_monthly": body.salary_monthly, "allowances": clean_text(body.allowances, 300), "start_date": start.isoformat(),
+             "probation_months": body.probation_months, "valid_until": valid.isoformat(), "status": "sent", "sent_at": now_iso(), "sent_by": u["employee_id"]}
+    import asyncio
+    pdf = await asyncio.to_thread(offer_letter_pdf, c, j, offer, u.get("name") or "HR Manager")
+    path = f"{object_storage.APP_NAME}/hr/offers/{c['candidate_id']}-v{version}.pdf"
+    if not await asyncio.to_thread(object_storage.put_object, path, pdf, "application/pdf"):
+        _bad("The offer letter could not be saved. Try again.", 503)
+    offer["letter_path"] = path
+    upd = {"$set": {"offer": offer, "stage": "offered", "updated_at": now_iso()}, "$push": {"history": _hist(u, "offer_sent", f"v{version} AED {body.salary_monthly:,.0f}")}}
+    if old:
+        old["status"] = "superseded"
+        upd["$push"]["offer_history"] = old
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": cid, "stage": {"$in": ["interviewing", "offered"]}, "offer.version": old.get("version")} if old else
+                                                     {"candidate_id": cid, "stage": "interviewing", "offer": {"$exists": False}}, upd, return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _bad("The offer changed in the meantime. Refresh the page.", 409)
+    queue_mail(c["email"], f"Your offer from Nishka Jewellery: {offer['position_title']}",
+               f"<p>Hi {c['full_name'].split()[0]},</p><p>Congratulations! We are pleased to offer you the position of <b>{offer['position_title']}</b>.</p>"
+               f"<p>Please open your candidate page, download the offer letter, sign it and upload it before <b>{offer['valid_until']}</b>.</p>"
+               f"<p>If you need a new link, reply to this email or ask HR.</p>")
+    return {"offer": {k: v for k, v in offer.items() if k != "letter_path"}, "candidate": public_view(row)}
+
+
+@router.get("/candidates/{cid}/offer/letter")
+async def offer_letter_hr(cid: str, request: Request):
+    await _hr(request)
+    c = await _cand(cid)
+    o = c.get("offer")
+    got = object_storage.get_object(o["letter_path"]) if o else None
+    if not got:
+        _bad("There is no offer letter.", 404)
+    return Response(content=got[0], media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{o["reference"]}.pdf"', "Cache-Control": "private, no-store"})
+
+
+@router.get("/candidates/{cid}/offer/signed")
+async def offer_signed_hr(cid: str, request: Request):
+    u = await _hr(request)
+    c = await _cand(cid)
+    o = c.get("offer") or {}
+    got = object_storage.get_object(o["signed_path"]) if o.get("signed_path") else None
+    if not got:
+        _bad("The candidate has not uploaded a signed offer.", 404)
+    await db.hr_candidates.update_one({"candidate_id": cid}, {"$push": {"history": _hist(u, "signed_offer_opened")}})
+    return Response(content=got[0], media_type=MIME.get(o.get("signed_kind", "pdf"), "application/pdf"),
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(o.get('signed_filename') or 'signed-offer.pdf')}", "Cache-Control": "private, no-store"})
+
+
+@router.post("/candidates/{cid}/offer/verify-signed")
+async def verify_signed(cid: str, request: Request):
+    u = await _hr(request)
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": cid, "offer.status": "signed_uploaded"}, {"$set": {"offer.status": "signed", "offer.verified_by": u["employee_id"], "offer.verified_at": now_iso()},
+                                                     "$push": {"history": _hist(u, "signed_offer_verified")}}, return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _bad("There is no uploaded signed offer waiting to be checked.", 409)
+    return {"offer_status": "signed"}
+
+
+# --------------------------------------------------------------------------- joined
+class JoinIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    joining_date: str
+    kind: str = "employee"                  # employee | intern
+    designation: Optional[str] = None
+
+
+@router.post("/candidates/{cid}/join")
+async def join(cid: str, body: JoinIn, request: Request):
+    u = await _hr(request)
+    c = await _cand(cid)
+    j = await _job(c.get("job_id"))
+    if c["stage"] == "joined":
+        _bad("This person has already joined.", 409)
+    if c["stage"] != "offered" or (c.get("offer") or {}).get("status") not in ("signed_uploaded", "signed"):
+        _bad("The candidate must have returned the signed offer first.", 409)
+    if body.kind not in ("employee", "intern"):
+        _bad("Choose employee or intern.")
+    jd = _date(body.joining_date, "the joining date")
+    if jd > today_uae() + timedelta(days=90):
+        _bad("The joining date is too far in the future.")
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": cid, "stage": "offered"}, {"$set": {"stage": "joined", "joined_at": now_iso(), "updated_at": now_iso()},
+                                                     "$push": {"history": _hist(u, "joined", jd.isoformat())}}, return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _bad("This candidate has already moved on. Refresh the page.", 409)
+    app = c.get("application") or {}
+    code = await next_employee_code(body.kind)
+    emp = {"employee_code": code, "kind": body.kind, "full_name": c["full_name"], "email": c["email"], "phone": app.get("phone"), "nationality": app.get("nationality"),
+           "date_of_birth": app.get("date_of_birth"), "passport_number": app.get("passport_number"), "passport_expiry": app.get("passport_expiry"), "visa_status": app.get("visa_status"),
+           "department": j["department"], "designation": clean_text(body.designation, 120) or (c.get("offer") or {}).get("position_title") or j["title"], "joining_date": jd.isoformat(),
+           "salary_monthly": (c.get("offer") or {}).get("salary_monthly"), "status": "active", "source_candidate_id": cid, "created_by": u["employee_id"], "created_at": now_iso(), "history": [_hist(u, "created_from_candidate")]}
+    try:
+        await db.hr_employees.insert_one(emp)
+    except DuplicateKeyError:
+        _bad("An employee record already exists for this candidate.", 409)
+    left = max(0, int(j.get("openings") or 1) - 1)
+    await db.hr_jobs.update_one({"job_id": j["job_id"]}, {"$set": {"openings": left, **({"status": "filled"} if left == 0 else {})}})
+    emp.pop("_id", None)
+    await notify(await _staff_ids(), "New joiner", f"{c['full_name']} joined as {emp['designation']} ({code}).", ref_type="hr_employee", ref_id=code, path="/hr/module", email=False)
+    return {"employee": emp, "job_openings_left": left}

@@ -1,0 +1,108 @@
+import React, { useCallback, useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
+import { useLocalSearchParams, useFocusEffect } from 'expo-router';
+import { BackButton } from '../../../components/BackButton';
+import { openAuthedUrl } from '../../../services/api';
+import { HrShell } from '../../../components/hr/HrShell';
+import { Card, INK, MUTED, ROSE } from '../../../components/hr/charts';
+import { hiringApi, errText } from '../../../services/hrApi';
+import { tr } from '../../../i18n';
+
+const CRIT: Record<string, string> = { communication: 'Communication', knowledge: 'Role knowledge', experience: 'Experience', attitude: 'Attitude and fit' };
+const REC = [['proceed', 'Proceed to the next step', '#2E7D32'], ['hold', 'Hold: HR to decide', '#F57C00'], ['reject', 'Reject', '#C62828']] as const;
+const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+
+/** One interview: the candidate's profile and CV, then marks (0 to 10 each), a recommendation and comments. */
+export default function InterviewPage() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const [d, setD] = useState<any>(null);
+  const [marks, setMarks] = useState<Record<string, string>>({ communication: '', knowledge: '', experience: '', attitude: '' });
+  const [rec, setRec] = useState('');
+  const [comments, setComments] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<any>(null);
+  const load = useCallback(async () => { try { setErr(''); setD(await hiringApi.interview(String(id))); } catch (e) { setErr(errText(e)); } }, [id]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  if (!d) return <HrShell><View style={{ padding: 20 }}><BackButton />{err ? <Text style={s.err}>{err}</Text> : <ActivityIndicator color={ROSE} style={{ marginTop: 40 }} />}</View></HrShell>;
+  const c = d.candidate, iv = d.interview, ev = iv.evaluation;
+
+  const send = async () => {
+    setErr('');
+    const body: any = { recommendation: rec, comments };
+    for (const k of d.criteria) {
+      const n = parseFloat(marks[k]);
+      if (isNaN(n) || n < 0 || n > 10) return setErr(`Give a mark from 0 to 10 for ${CRIT[k]}.`);
+      body[k] = n;
+    }
+    if (!rec) return setErr('Choose your recommendation.');
+    if (comments.trim().length < 5) return setErr('Write your comments (at least 5 characters).');
+    setBusy(true);
+    try { const r = await hiringApi.submitEval(iv.interview_id, body); setSent(r); await load(); } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <HrShell>
+      <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+        <View style={s.head}><BackButton /><View style={{ flex: 1 }}><Text style={s.cap}>{d.job.job_code} · {iv.label.toUpperCase()}</Text><Text style={s.h1}>{c.full_name}</Text><Text style={s.note}>{d.job.title} · {d.job.department}</Text></View></View>
+        {!!err && <Text style={s.err} testID="int-error">{err}</Text>}
+        <Card>
+          <Text style={s.cap}>WHEN</Text><Text style={s.val}>{iv.schedule?.at ? `${when(iv.schedule.at)} · ${String(iv.schedule.mode).replace('_', ' ')}${iv.schedule.place ? ' · ' + iv.schedule.place : ''}` : 'Not scheduled yet'}</Text>
+        </Card>
+        <Card style={{ marginTop: 12 }}>
+          <Text style={s.cap}>{tr("CANDIDATE")}</Text>
+          {([['Email', c.email], ['Phone', c.phone], ['Nationality', c.nationality], ['Now in', c.current_location], ['Current employer', c.current_employer], ['Notice period', c.notice_period],
+            ['Expected salary', c.expected_salary ? `AED ${c.expected_salary}` : ''], ['Languages', (c.languages || []).join(', ')], ['CV score', c.cv_score != null ? `${c.cv_score} / 100` : '']] as [string, any][])
+            .filter(([, v]) => v).map(([k, v]) => <View key={k} style={s.kv}><Text style={s.k}>{k}</Text><Text style={s.v}>{v}</Text></View>)}
+          <TouchableOpacity style={s.btnGhost} onPress={() => openAuthedUrl(hiringApi.interviewCvUrl(iv.interview_id))} testID="int-cv"><Text style={s.btnGhostTxt}>{tr("Open the CV")}</Text></TouchableOpacity>
+          <Text style={[s.cap, { marginTop: 14 }]}>{tr("FROM THE CV")}</Text><Text style={s.mono}>{c.cv_excerpt || '(no readable text)'}</Text>
+        </Card>
+
+        {ev ? (
+          <Card style={{ marginTop: 12 }} >
+            <Text style={s.cap}>{tr("YOUR EVALUATION")}</Text>
+            <Text style={s.big}>{ev.total_percent}%</Text>
+            {Object.entries(ev.marks).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{v} / 10</Text></View>)}
+            <View style={s.kv}><Text style={s.k}>{tr("Recommendation")}</Text><Text style={[s.v, { fontWeight: '800' }]}>{ev.recommendation.toUpperCase()}</Text></View>
+            <Text style={s.mono}>{ev.comments}</Text>
+            {(sent?.needs_hr_decision || iv.decision_needed) && <Text style={tr(s.hint)}>{tr("HR will decide whether to continue.")}</Text>}
+            {sent && !sent.needs_hr_decision && <Text style={s.ok}>{tr("Sent. The next person has been told it is their turn.")}</Text>}
+          </Card>
+        ) : d.can_submit ? (
+          <Card style={{ marginTop: 12 }}>
+            <Text style={s.cap}>{tr("YOUR MARKS (0 TO 10)")}</Text>
+            {d.criteria.map((k: string) => (
+              <View key={k} style={s.markRow}><Text style={s.markLbl}>{CRIT[k]}</Text>
+                <TextInput style={s.markIn} keyboardType="decimal-pad" value={marks[k]} onChangeText={t => setMarks({ ...marks, [k]: t.replace(/[^0-9.]/g, '') })} testID={`mark-${k}`} /></View>
+            ))}
+            <Text style={[s.cap, { marginTop: 14 }]}>{tr("RECOMMENDATION")}</Text>
+            <View style={{ gap: 8, marginTop: 6 }}>
+              {REC.map(([k, l, col]) => (
+                <TouchableOpacity key={k} style={[s.rec, rec === k && { backgroundColor: col, borderColor: col }]} onPress={() => setRec(k)} testID={`rec-${k}`}>
+                  <Text style={[s.recTxt, rec === k && { color: '#fff' }]}>{tr(l)}</Text></TouchableOpacity>
+              ))}
+            </View>
+            <Text style={[s.cap, { marginTop: 14 }]}>{tr("COMMENTS")}</Text>
+            <TextInput style={s.area} multiline value={comments} onChangeText={setComments} placeholder={tr("What did you see and hear?")} testID="int-comments" />
+            <TouchableOpacity style={[s.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={send} testID="int-submit"><Text style={s.btnTxt}>{busy ? 'Sending…' : 'Submit evaluation'}</Text></TouchableOpacity>
+            <Text style={tr(s.hint)}>{tr("Once sent, it cannot be changed.")}</Text>
+          </Card>
+        ) : <Card style={{ marginTop: 12 }}><Text style={s.note}>{iv.status === 'active' ? 'Only the interviewer for this round can fill in the evaluation.' : 'This interview is not open for marks.'}</Text></Card>}
+      </ScrollView>
+    </HrShell>
+  );
+}
+
+const s = StyleSheet.create({
+  page: { padding: 20, paddingBottom: 100, maxWidth: 760, width: '100%', alignSelf: 'center' }, head: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
+  h1: { fontSize: 22, fontWeight: '800', color: INK }, cap: { fontSize: 11.5, fontWeight: '800', color: INK, letterSpacing: 0.8 }, note: { fontSize: 12, color: MUTED, marginTop: 3 }, val: { color: INK, fontSize: 15, marginTop: 6 },
+  kv: { flexDirection: 'row', gap: 10, paddingVertical: 4 }, k: { width: 130, color: MUTED, fontSize: 13 }, v: { flex: 1, color: INK, fontSize: 14 }, mono: { color: INK, fontSize: 12, lineHeight: 18, marginTop: 6 },
+  markRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }, markLbl: { color: INK, fontSize: 15 },
+  markIn: { width: 80, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 9, textAlign: 'center', fontSize: 16, color: INK },
+  rec: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 10, padding: 12 }, recTxt: { color: INK, fontWeight: '700' },
+  area: { minHeight: 100, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 10, textAlignVertical: 'top', fontSize: 15, color: INK, marginTop: 6 },
+  btn: { backgroundColor: ROSE, borderRadius: 10, paddingVertical: 14, alignItems: 'center', marginTop: 16 }, btnTxt: { color: '#fff', fontWeight: '800', fontSize: 15 },
+  btnGhost: { borderWidth: 1, borderColor: ROSE, borderRadius: 10, paddingVertical: 11, alignItems: 'center', marginTop: 12 }, btnGhostTxt: { color: ROSE, fontWeight: '800' },
+  big: { fontSize: 34, fontWeight: '800', color: INK, marginVertical: 4 }, hint: { color: MUTED, fontSize: 12, marginTop: 10 }, ok: { color: '#2E7D32', fontWeight: '700', marginTop: 10 }, err: { color: '#C62828', fontWeight: '700', marginBottom: 10 },
+});

@@ -99,8 +99,45 @@ app.include_router(notifications.router)
 app.include_router(settings.router)
 app.include_router(sops.router)
 app.include_router(sop_knowledge_base.router)
+from routes import task_work   # Tasks phase 3 — must come before tasks.router so /api/tasks/projects etc. beat /api/tasks/{task_id}
+app.include_router(task_work.router)
 app.include_router(tasks.router)
 app.include_router(tickets.router)
+from routes import hr_vacancy  # HR module step 1: vacancy request -> approval -> open job
+app.include_router(hr_vacancy.router)
+from routes import hr_careers  # HR module step 2: public Careers page + Apply (no login)
+app.include_router(hr_careers.router)
+from routes import hr_recruitment  # HR module step 3A: candidates, CV bank, ranking, talent pool, position master
+app.include_router(hr_recruitment.router)
+from routes import hr_portal, hr_hiring  # HR module step 3B: candidate portal, invitation, interviews, offer, joining
+app.include_router(hr_portal.router)
+app.include_router(hr_hiring.router)
+from routes import hr_people  # HR module step 4: employee register, ERP logins, company structure, post approvals
+app.include_router(hr_people.router)
+app.include_router(hr_people.public)
+from routes import hr_onboarding  # HR module step 5: onboarding, probation, induction, L&D
+app.include_router(hr_onboarding.router)
+from routes import hr_assets  # HR module step 6: company assets
+app.include_router(hr_assets.router)
+from routes import hr_complaints  # HR module step 7: complaints
+app.include_router(hr_complaints.router)
+from routes import hr_exits  # HR module step 9: exits with clearance, intern conversion
+app.include_router(hr_exits.router)
+from routes import ic_budget  # Internal Controller module: financial year and budget
+app.include_router(ic_budget.router)
+from routes import ic_purchase  # Internal Controller: purchase review queue and budget panel
+app.include_router(ic_purchase.router)
+# Internal Controller projects are switched off (the owner removed the Projects module); routes/ic_projects.py and its data are kept
+from routes import ic_audit  # Internal Controller: dashboard, units, employee activity, Excel backup
+app.include_router(ic_audit.router)
+from routes import ic_books  # Internal Controller: books imported from the accounting software, trial balance, ledger, P&L, balance sheet
+app.include_router(ic_books.router)
+from routes import chairman_report  # the Chairman's report: text + spoken script
+app.include_router(chairman_report.router)
+from routes import my_work  # Home: what waits for me today
+app.include_router(my_work.router)
+from routes import hr_dashboard  # HR module: dashboard numbers
+app.include_router(hr_dashboard.router)
 from routes import ticket_delete  # pt.585 — SuperAdmin / 007 delete (backup kept, number reused) + restore
 app.include_router(ticket_delete.router)
 from routes import ticket_edit  # pt.588 — raiser edits · approver / IT fix the type within the department
@@ -616,6 +653,14 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/travel/hotels/",
 ]
 
+# Tasks phase 2 — removing ONE checklist line or ONE comment inside a task (permission-checked, the task itself stays).
+# Deleting a whole task is still blocked in Safety Mode.
+import re as _re_safety
+_SAFETY_ALLOW_RE = [_re_safety.compile(r"^/api/tasks/[^/]+/(subtasks/\d+|comments/[^/]+)$"),
+                    # phase 3: one own time entry, or one milestone (its tasks stay in the project)
+                    _re_safety.compile(r"^/api/tasks/time/[^/]+$"),
+                    _re_safety.compile(r"^/api/tasks/projects/[^/]+/milestones/[^/]+$")]
+
 # Specific destructive POST endpoints (bulk Excel uploads) that we also block
 _SAFETY_BLOCK_POST_SUBSTRINGS = [
     "/excel-upload/",
@@ -633,7 +678,7 @@ async def safety_mode_middleware(request: Request, call_next):
         method = request.method.upper()
         path = request.url.path or ""
         # Always allow safe paths
-        allowed = any(sub in path for sub in _SAFETY_ALLOW_LIST_SUBSTRINGS)
+        allowed = any(sub in path for sub in _SAFETY_ALLOW_LIST_SUBSTRINGS) or any(r.match(path) for r in _SAFETY_ALLOW_RE)
         block = False
         reason = ""
         if not allowed:
@@ -753,6 +798,11 @@ async def startup_db_client():
         logger.info("MongoDB connection established successfully")
     except Exception as e:
         logger.error(f"Failed to connect to MongoDB on startup: {e}")
+    try:
+        from helpers.migrations import run_migrations
+        await run_migrations()
+    except Exception as e:
+        logger.error(f"[migrations] could not run: {e}")
     asyncio.create_task(_deferred_boot())
 
 
@@ -944,6 +994,13 @@ async def _deferred_boot():
             logger.info("[module-gate] My Duty for locked overrides: %s", await keep_my_duty_for_locked())
         except Exception as _mg:  # noqa: BLE001
             logger.warning("[module-gate] keep_for_locked failed: %s", _mg)
+        try:   # Tasks phase 1 — once: old task statuses → To Do / In Progress / In Review / Done (a backup copy is kept)
+            from helpers.task_access import migrate_legacy_statuses
+            logger.info("[tasks] status migration: %s", await migrate_legacy_statuses())
+            from routes.tasks import migrate_legacy_recurring   # Tasks phase 2 — old "recurring" tasks become repeating series
+            logger.info("[tasks] recurring migration: %s", await migrate_legacy_recurring())
+        except Exception as _tm:  # noqa: BLE001
+            logger.warning("[tasks] status migration failed: %s", _tm)
         if SAFETY_MODE_ENABLED:
             logger.warning(
                 "[safety-mode] SAFETY_MODE=true — ALL background schedulers are "
@@ -959,6 +1016,10 @@ async def _deferred_boot():
             # Start alert scheduler (overdue tasks & SLA breach notifications)
             from routes.alert_scheduler import start_alert_scheduler
             start_alert_scheduler()
+
+            # Tasks — "due tomorrow" reminders (09:00 UAE)
+            from routes.task_reminders import start_task_reminder_scheduler
+            start_task_reminder_scheduler()
 
             # Start CRM Store-Idle daily digest scheduler (polls every minute)
             from routes.crm_store_idle_scheduler import start_store_idle_scheduler
@@ -1328,7 +1389,11 @@ async def favicon():
 # (e.g. https://api.nishkaone.nishkajewellery.com) opens the Portal without the
 # /api/portal suffix. Registered BEFORE the SPA catch-all so it wins for "/".
 @app.get("/", include_in_schema=False)
-async def serve_root_portal():
+async def serve_root_portal(request: Request):
+    # careers.<company-domain> must open the public Careers page, never the staff portal or login
+    if (request.headers.get("host") or "").lower().startswith("careers."):
+        from starlette.responses import RedirectResponse as _R
+        return _R(f"{APP_PUBLIC_URL}/careers", status_code=302)
     return portal.render_portal_html()
 
 # pt.438 — catch-all (last): anything that is not an API route is an app screen (e.g. /procurement/<id>?act=approve from a

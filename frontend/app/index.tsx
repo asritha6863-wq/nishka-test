@@ -9,6 +9,11 @@ export default function Index() {
   const { user, isLoading, isLoggedOut } = useAuthStore();
 
   useEffect(() => {
+    // careers.<company-domain> is the public jobs site: its root opens /careers and never the staff login
+    if (typeof window !== 'undefined' && window.location?.hostname?.toLowerCase().startsWith('careers.')) {
+      router.replace('/careers' as any);
+      return;
+    }
     if (!isLoading) {
       // If user explicitly logged out, always go to login
       if (isLoggedOut || !user) {

@@ -306,14 +306,15 @@ const OverviewContent: React.FC<{ data: DashboardData | null; router: any; onTab
   ];
 
   // Redesigned Quick Actions - filtered by permissions
-  const allQuickActions = [
+  const allQuickActions: { label: string; icon: any; route: string; color: string; description: string; permission?: string[] }[] = [
+    { label: 'Hiring (HR Module)', icon: 'briefcase-outline', route: '/hr/module', color: '#7B1E3A', description: 'Vacancies, candidates, interviews' },
     { label: 'Add Employee', icon: 'person-add-outline', route: '/hr/create-employee', color: '#10b981', description: 'Register new staff', permission: ['hr_create_employee', 'add'] },
     { label: 'Create Form', icon: 'document-attach-outline', route: '/hr/create-form', color: '#3B82F6', description: 'Build assessment', permission: ['hr_forms', 'add'] },
     { label: 'View Forms', icon: 'documents-outline', route: '/hr/forms', color: '#9C27B0', description: 'Manage & assign', permission: ['hr_forms', 'view'] },
     { label: 'Profile Requests', icon: 'person-circle-outline', route: '/hr/profile-requests', color: '#DC2626', description: 'Approve/reject edits', permission: ['employees', 'update'] },
     { label: 'Approvals', icon: 'clipboard-outline', route: '/coo/form-approvals', color: '#F59E0B', description: 'COO approve', permission: ['hr_forms', 'view'] },
   ];
-  const quickActions = allQuickActions.filter(a => hasPermission(a.permission[0], a.permission[1]));
+  const quickActions = allQuickActions.filter(a => !a.permission || hasPermission(a.permission[0], a.permission[1]));
 
   // Get role color helper
   const getRoleColor = (role: string) => {

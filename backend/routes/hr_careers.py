@@ -1,0 +1,188 @@
+"""HR step 2: the public Careers page and Apply form (no login).
+
+Public endpoints (see _PUBLIC_PREFIXES in helpers/session_auth.py), all under /api/public/careers:
+  GET  /jobs            open jobs that have an apply link   (search q, department, location)
+  GET  /filters         departments and locations for the filter boxes
+  GET  /jobs/{slug}     one open job for the Apply page
+  POST /apply/{slug}    multipart: full_name, email, consent, cv (PDF or DOCX, 5 MB at most)
+
+What is NEVER returned here: salary, internal notes, the vacancy request, candidate data of other people.
+Collections: hr_candidates (the CV bank), hr_apply_log (rate limit, expires after a day)."""
+import asyncio
+import logging
+import os
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from pymongo.errors import DuplicateKeyError
+
+from database import db
+from helpers import object_storage
+from helpers.hr_access import clean_text, notify, now_iso, today_uae, users_with
+from helpers.hr_cv_score import MAX_CV_BYTES, CvError, extract_text, score_cv, sniff
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/public/careers", tags=["HR · Careers (public)"])
+
+APPLY_PER_HOUR = int(os.environ.get("HR_APPLY_PER_HOUR", "5"))      # applications one IP address may send per hour
+APPLY_PER_DAY = int(os.environ.get("HR_APPLY_PER_DAY", "20"))
+EMAIL_RX = re.compile(r"^[A-Za-z0-9._%+\-']+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+_indexed = False
+_BG: set = set()
+
+
+async def _ensure_indexes():
+    global _indexed
+    if _indexed:
+        return
+    await db.hr_candidates.create_index("candidate_id", unique=True)
+    await db.hr_candidates.create_index([("job_id", 1), ("email", 1)], unique=True)       # one application per person per job
+    await db.hr_candidates.create_index([("job_id", 1), ("score.total", -1)])
+    await db.hr_apply_log.create_index("expires_at", expireAfterSeconds=0)
+    await db.hr_apply_log.create_index([("ip", 1), ("at", -1)])
+    _indexed = True
+
+
+def _err(code: int, msg: str):
+    raise HTTPException(status_code=code, detail=msg)
+
+
+def client_ip(request: Request) -> str:
+    xf = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return xf or (request.client.host if request.client else "unknown")
+
+
+def _short(text: str, n: int = 260) -> str:
+    t = re.sub(r"\s+", " ", text or "").strip()
+    return t if len(t) <= n else t[: n - 1].rstrip() + "…"
+
+
+def _days_ago(iso: Optional[str]) -> int:
+    try:
+        d = datetime.fromisoformat((iso or "").replace("Z", "+00:00")).astimezone(timezone.utc).date()
+        return max(0, (today_uae() - d).days)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _card(j: dict) -> dict:
+    """The public face of a job. Whitelist only: anything not listed here can never leak."""
+    return {"slug": j["apply_slug"], "title": j["title"], "department": j["department"], "location": j.get("location") or "",
+            "openings": j.get("openings") or j.get("headcount") or 1, "min_years": j.get("min_years") or 0, "languages": j.get("languages") or [],
+            "summary": _short(j.get("description") or ""), "posted_days_ago": _days_ago(j.get("posted_at")), "posted_at": j.get("posted_at")}
+
+
+OPEN = {"status": "open", "apply_slug": {"$nin": [None, ""]}}
+
+
+@router.get("/jobs")
+async def public_jobs(q: Optional[str] = None, department: Optional[str] = None, location: Optional[str] = None):
+    flt: dict = {**OPEN}
+    if department and department.strip():
+        flt["department"] = department.strip().upper()
+    if location and location.strip():
+        flt["location"] = {"$regex": "^" + re.escape(location.strip()) + "$", "$options": "i"}
+    if q and q.strip():
+        rx = {"$regex": re.escape(q.strip()[:80]), "$options": "i"}
+        flt["$or"] = [{"title": rx}, {"department": rx}, {"location": rx}, {"description": rx}]
+    rows = await db.hr_jobs.find(flt, {"_id": 0}).sort("posted_at", -1).to_list(500)
+    return {"items": [_card(j) for j in rows], "total": len(rows)}
+
+
+@router.get("/filters")
+async def public_filters():
+    rows = await db.hr_jobs.find(OPEN, {"_id": 0, "department": 1, "location": 1}).to_list(500)
+    return {"departments": sorted({r["department"] for r in rows if r.get("department")}), "locations": sorted({r["location"] for r in rows if r.get("location")})}
+
+
+@router.get("/jobs/{slug}")
+async def public_job(slug: str):
+    j = await db.hr_jobs.find_one({"apply_slug": slug, "status": "open"}, {"_id": 0})
+    if not j:
+        _err(404, "This position is no longer open.")
+    req = j.get("requirements") or {}
+    return {**_card(j), "description": j.get("description") or "",
+            "requirements": {"education": req.get("education") or "", "experience": req.get("experience") or "", "technical_skills": req.get("technical_skills") or [],
+                             "soft_skills": req.get("soft_skills") or [], "languages": req.get("languages") or [], "min_years": req.get("min_years") or 0}}
+
+
+async def _rate_limit(request: Request) -> str:
+    ip = client_ip(request)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    from datetime import timedelta
+    hour = await db.hr_apply_log.count_documents({"ip": ip, "at": {"$gte": now - timedelta(hours=1)}})
+    day = await db.hr_apply_log.count_documents({"ip": ip, "at": {"$gte": now - timedelta(days=1)}})
+    if hour >= APPLY_PER_HOUR or day >= APPLY_PER_DAY:
+        raise HTTPException(status_code=429, detail="Too many applications from this connection. Please try again later.", headers={"Retry-After": "3600"})
+    await db.hr_apply_log.insert_one({"ip": ip, "at": now, "expires_at": now + timedelta(days=1)})
+    return ip
+
+
+async def _thank_you(email: str, name: str, title: str):
+    try:
+        from routes.email_service import send_email
+        first = re.sub(r"[<>&]", "", name.split()[0] if name.split() else "there")
+        await send_email([email], f"We received your application: {title}",
+                         f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:520px'><p>Hi {first},</p><p>Thank you for applying for <b>{re.sub(r'[<>&]', '', title)}</b> "
+                         f"at Nishka Jewellery. We have your CV. If your profile matches, our HR team will contact you.</p><p>Nishka Jewellery HR</p></div>")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[careers] thank-you e-mail failed: %s", e)
+
+
+@router.post("/apply/{slug}")
+async def apply(slug: str, request: Request, full_name: str = Form(...), email: str = Form(...), consent: str = Form(""), cv: UploadFile = File(...)):
+    await _ensure_indexes()
+    j = await db.hr_jobs.find_one({"apply_slug": slug, "status": "open"}, {"_id": 0})
+    if not j:
+        _err(404, "This position is no longer open.")
+    name = clean_text(full_name, 120)
+    mail = (email or "").strip().lower()
+    if len(name) < 2:
+        _err(422, "Enter your full name.")
+    if not EMAIL_RX.match(mail) or len(mail) > 160:
+        _err(422, "Enter a valid email address.")
+    if str(consent).strip().lower() not in ("true", "1", "on", "yes"):
+        _err(422, "Tick the box to accept the privacy notice.")
+    ip = await _rate_limit(request)                                   # counted before the file is read, so uploads cannot be spammed
+
+    data = await cv.read(MAX_CV_BYTES + 1)
+    if not data:
+        _err(422, "Choose your CV file.")
+    if len(data) > MAX_CV_BYTES:
+        _err(422, "The CV is too big. Upload a PDF or DOCX of 5 MB or less.")
+    kind = sniff(data)
+    if not kind:
+        _err(422, "Upload your CV as a PDF or DOCX file.")
+    try:
+        text = await asyncio.to_thread(extract_text, data, kind)
+    except CvError as e:
+        _err(422, str(e))
+    score = score_cv(text, j)
+
+    cid = uuid.uuid4().hex[:12]
+    path = f"{object_storage.APP_NAME}/hr/cv/{cid}.{kind}"
+    ctype = "application/pdf" if kind == "pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    stored = await asyncio.to_thread(object_storage.put_object, path, data, ctype)
+    if not stored:
+        _err(503, "We could not save your CV just now. Please try again in a few minutes.")
+    doc = {"candidate_id": cid, "job_id": j["job_id"], "job_code": j["job_code"], "job_title": j["title"], "department": j["department"],
+           "full_name": name, "email": mail, "source": "careers_page", "stage": "applied", "in_talent_pool": False,
+           "cv": {"path": path, "kind": kind, "size": len(data), "filename": re.sub(r"[^\w.\- ]", "_", (cv.filename or f"cv.{kind}"))[:120]},
+           "cv_text": text, "score": score, "consent": {"privacy": True, "at": now_iso(), "ip": ip},
+           "history": [{"action": "applied", "by": "candidate", "by_name": name, "at": now_iso(), "note": ""}], "created_at": now_iso(), "updated_at": now_iso()}
+    try:
+        await db.hr_candidates.insert_one(doc)
+    except DuplicateKeyError:
+        _err(409, "You have already applied for this position with this email address.")
+
+    hr = await users_with(role="hr")
+    rec = await users_with(cap="recruiter")
+    await notify([u["employee_id"] for u in hr + rec], "New application", f"{name} applied for {j['job_code']} · {j['title']} (score {score['total']}/100).",
+                 ref_type="hr_candidate", ref_id=cid, path="/hr/jobs", email=False)
+    t = asyncio.get_event_loop().create_task(_thank_you(mail, name, j["title"]))
+    _BG.add(t)
+    t.add_done_callback(_BG.discard)
+    return {"ok": True, "message": "Thank you. We have received your application.", "reference": cid.upper()}

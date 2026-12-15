@@ -1,0 +1,152 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { openAuthedUrl } from '../../services/api';
+import { hiringApi, errText } from '../../services/hrApi';
+import { Card, INK, MUTED, ROSE } from './charts';
+import { tr } from '../../i18n';
+
+const DAY = 86400000;
+const iso = (d: number) => new Date(Date.now() + d * DAY).toISOString().slice(0, 10);
+const when = (s?: string) => (s ? new Date(s).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+const REC_COLOR: Record<string, string> = { proceed: '#2E7D32', hold: '#F57C00', reject: '#C62828' };
+const ST: Record<string, string> = { pending: 'Later', active: 'Their turn', done: 'Done', skipped: 'Skipped' };
+
+/** Everything after "shortlisted": invitation, the candidate's form and documents, interviews, offer, joining. */
+export function CandidatePipeline({ c, reload }: { c: any; reload: () => void }) {
+  const [p, setP] = useState<any>(null);
+  const [rounds, setRounds] = useState<any[]>([]);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState('');
+  const [sch, setSch] = useState<any>(null);       // round being scheduled
+  const [dec, setDec] = useState<any>(null);       // round awaiting a decision
+  const [note, setNote] = useState('');
+  const [offer, setOffer] = useState({ position_title: '', salary_monthly: '', allowances: '', start_date: iso(21), probation_months: '6', valid_until: iso(7) });
+  const [join, setJoin] = useState({ joining_date: iso(0), kind: 'employee' });
+
+  const load = useCallback(async () => {
+    if (!c.job_id) return;
+    try { const [a, b] = await Promise.all([hiringApi.portal(c.candidate_id), hiringApi.rounds(c.candidate_id)]); setP(a); setRounds(b); } catch (e) { setErr(errText(e)); }
+  }, [c.candidate_id, c.job_id, c.stage]);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (fn: () => Promise<any>) => { setBusy(true); setErr(''); try { const r = await fn(); await load(); reload(); return r; } catch (e) { setErr(errText(e)); } finally { setBusy(false); } };
+  if (!c.job_id) return null;
+  const st = c.stage, off = c.offer;
+  const canInvite = ['applied', 'shortlisted', 'invited'].includes(st);
+  const canStart = st === 'invited' && p?.application_submitted_at && rounds.length === 0;
+  const canOffer = c.interview_complete && ['interviewing', 'offered'].includes(st) && !['signed_uploaded', 'signed'].includes(off?.status);
+  const canJoin = st === 'offered' && ['signed_uploaded', 'signed'].includes(off?.status);
+
+  return (
+    <View>
+      {!!err && <Text style={s.err} testID="pipe-error">{err}</Text>}
+
+      {canInvite && (
+        <Card style={s.card}>
+          <Text style={s.cap}>{tr("CANDIDATE PORTAL")}</Text>
+          <Text style={s.note}>{st === 'invited' ? `Invited ${when(p?.invited_at)}. ${p?.last_login_at ? `Last opened ${when(p.last_login_at)}.` : 'Not opened yet.'}` : 'Send a private link. The candidate fills the form, uploads documents and follows the interview steps.'}</Text>
+          <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="pipe-invite"
+            onPress={() => run(async () => { const r = await hiringApi.invite(c.candidate_id); setLink(r.link); })}><Text style={s.btnTxt}>{st === 'invited' ? 'Send a new invitation' : 'Invite to the portal'}</Text></TouchableOpacity>
+          {!!link && <TouchableOpacity onPress={() => Clipboard.setStringAsync(link)}><Text style={s.link} testID="pipe-link">{tr("Invitation sent. Copy the link ›")}</Text></TouchableOpacity>}
+        </Card>
+      )}
+
+      {p?.invited && (
+        <Card style={s.card}>
+          <Text style={s.cap}>{tr("APPLICATION FORM")} {p.application_submitted_at ? '· SENT' : '· NOT SENT YET'}</Text>
+          {Object.entries(p.application || {}).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{k.replace(/_/g, ' ')}</Text><Text style={s.v}>{Array.isArray(v) ? v.join(', ') : String(v)}</Text></View>)}
+          <Text style={[s.cap, { marginTop: 12 }]}>{tr("DOCUMENTS (")}{p.documents.length})</Text>
+          {p.documents.length === 0 && <Text style={s.note}>{tr("None yet.")}</Text>}
+          {p.documents.map((d: any) => (
+            <TouchableOpacity key={d.doc_id} style={s.doc} onPress={() => openAuthedUrl(hiringApi.docUrl(c.candidate_id, d.doc_id))} testID={`doc-${d.type}`}>
+              <Text style={s.v}>{d.type.replace(/_/g, ' ')} · {d.filename}</Text><Text style={s.link}>{tr("Open")}</Text></TouchableOpacity>
+          ))}
+        </Card>
+      )}
+
+      {(canStart || rounds.length > 0) && (
+        <Card style={s.card}>
+          <Text style={s.cap}>{tr("INTERVIEWS")}</Text>
+          {canStart && <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} onPress={() => run(() => hiringApi.startInterviews(c.candidate_id))} testID="pipe-start"><Text style={s.btnTxt}>{tr("Start the interviews")}</Text></TouchableOpacity>}
+          {rounds.map(r => (
+            <View key={r.interview_id} style={s.round} testID={`round-${r.seq}`}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}><Text style={s.v}>{r.seq}. {tr(r.label)}</Text>
+                <Text style={[s.pill, r.status === 'active' && { color: ROSE }]}>{ST[r.status]}</Text></View>
+              {r.schedule?.at && <Text style={s.note}>{when(r.schedule.at)} · {String(r.schedule.mode).replace('_', ' ')}{r.schedule.place ? ` · ${r.schedule.place}` : ''}</Text>}
+              {r.evaluation && (<View style={s.ev}>
+                <Text style={[s.v, { fontWeight: '800', color: REC_COLOR[r.evaluation.recommendation] }]}>{r.evaluation.recommendation.toUpperCase()} · {r.evaluation.total_percent}% · {r.evaluation.by_name}</Text>
+                <Text style={s.note}>{r.evaluation.comments}</Text></View>)}
+              {['pending', 'active'].includes(r.status) && <TouchableOpacity onPress={() => { setSch(sch?.interview_id === r.interview_id ? null : { interview_id: r.interview_id, at: `${iso(2)} 10:00`, mode: 'in_person', place: '' }); }} testID={`sched-${r.seq}`}><Text style={s.link}>{r.schedule?.at ? 'Change the time' : 'Set the time'}</Text></TouchableOpacity>}
+              {sch?.interview_id === r.interview_id && (
+                <View style={s.form}>
+                  <TextInput style={s.in} value={sch.at} onChangeText={t => setSch({ ...sch, at: t })} placeholder={tr("YYYY-MM-DD HH:MM (Dubai time)")} testID="sched-at" />
+                  <View style={s.chips}>{['in_person', 'video', 'phone'].map(m => <TouchableOpacity key={m} style={[s.chip, sch.mode === m && s.chipOn]} onPress={() => setSch({ ...sch, mode: m })}><Text style={[s.chipTxt, sch.mode === m && { color: '#fff' }]}>{m.replace('_', ' ')}</Text></TouchableOpacity>)}</View>
+                  <TextInput style={s.in} value={sch.place} onChangeText={t => setSch({ ...sch, place: t })} placeholder={tr("Place or video link")} />
+                  <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="sched-save" onPress={async () => { const ok = await run(() => hiringApi.schedule(sch.interview_id, { at: sch.at, mode: sch.mode, place: sch.place })); if (ok) setSch(null); }}><Text style={s.btnTxt}>{tr("Save and tell the candidate")}</Text></TouchableOpacity>
+                </View>)}
+              {r.decision_needed && (
+                <View style={s.form}>
+                  <Text style={[s.note, { color: '#F57C00', fontWeight: '700' }]}>{tr("The interviewer said")} {r.evaluation?.recommendation?.toUpperCase()}. HR decides.</Text>
+                  <TextInput style={s.in} value={note} onChangeText={setNote} placeholder={tr("Note (required)")} testID="dec-note" />
+                  <View style={s.chips}>
+                    <TouchableOpacity style={[s.btn, s.flex]} disabled={busy} testID="dec-continue" onPress={() => run(async () => { await hiringApi.decide(r.interview_id, 'continue', note); setNote(''); })}><Text style={s.btnTxt}>{tr("Continue")}</Text></TouchableOpacity>
+                    <TouchableOpacity style={[s.btn, s.flex, { backgroundColor: '#C62828' }]} disabled={busy} testID="dec-reject" onPress={() => run(async () => { await hiringApi.decide(r.interview_id, 'reject', note); setNote(''); })}><Text style={s.btnTxt}>{tr("Reject")}</Text></TouchableOpacity>
+                  </View>
+                </View>)}
+            </View>
+          ))}
+          {c.interview_complete && <Text style={[s.note, { color: '#2E7D32', fontWeight: '700', marginTop: 8 }]}>{tr("Every round is done.")}</Text>}
+        </Card>
+      )}
+
+      {(canOffer || off) && (
+        <Card style={s.card}>
+          <Text style={s.cap}>OFFER</Text>
+          {off && off.status !== 'superseded' && (<View>
+            <Text style={s.v}>{off.position_title} · AED {Number(off.salary_monthly).toLocaleString()} / month · starts {off.start_date}</Text>
+            <Text style={s.note}>{tr("Version")} {off.version} · status: <Text style={{ fontWeight: '800', color: INK }}>{String(off.status).replace('_', ' ')}</Text> · valid until {off.valid_until}{off.declined_reason ? ` · declined: ${off.declined_reason}` : ''}</Text>
+            <View style={s.chips}>
+              <TouchableOpacity style={s.ghost} onPress={() => openAuthedUrl(hiringApi.offerLetterUrl(c.candidate_id))} testID="offer-letter"><Text style={s.ghostTxt}>{tr("Offer letter")}</Text></TouchableOpacity>
+              {['signed_uploaded', 'signed'].includes(off.status) && <TouchableOpacity style={s.ghost} onPress={() => openAuthedUrl(hiringApi.signedUrl(c.candidate_id))} testID="offer-signed"><Text style={s.ghostTxt}>{tr("Signed offer")}</Text></TouchableOpacity>}
+              {off.status === 'signed_uploaded' && <TouchableOpacity style={s.btn} disabled={busy} onPress={() => run(() => hiringApi.verifySigned(c.candidate_id))} testID="offer-verify"><Text style={s.btnTxt}>{tr("Signed offer checked")}</Text></TouchableOpacity>}
+            </View></View>)}
+          {canOffer && (
+            <View style={s.form}>
+              <Text style={s.k}>{off && off.status === 'sent' ? 'Send a new version (replaces the one above)' : 'Send the offer'}</Text>
+              <TextInput style={s.in} value={offer.position_title} onChangeText={t => setOffer({ ...offer, position_title: t })} placeholder={tr("Position title (leave empty for the job title)")} />
+              <TextInput style={s.in} value={offer.salary_monthly} onChangeText={t => setOffer({ ...offer, salary_monthly: t.replace(/[^0-9.]/g, '') })} placeholder={tr("Monthly salary (AED)")} keyboardType="decimal-pad" testID="offer-salary" />
+              <TextInput style={s.in} value={offer.allowances} onChangeText={t => setOffer({ ...offer, allowances: t })} placeholder={tr("Allowances and benefits")} />
+              <TextInput style={s.in} value={offer.start_date} onChangeText={t => setOffer({ ...offer, start_date: t })} placeholder={tr("Start date YYYY-MM-DD")} testID="offer-start" />
+              <TextInput style={s.in} value={offer.valid_until} onChangeText={t => setOffer({ ...offer, valid_until: t })} placeholder={tr("Offer valid until YYYY-MM-DD")} />
+              <TextInput style={s.in} value={offer.probation_months} onChangeText={t => setOffer({ ...offer, probation_months: t.replace(/\D/g, '') })} placeholder={tr("Probation (months)")} keyboardType="number-pad" />
+              <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="offer-send"
+                onPress={() => run(() => hiringApi.makeOffer(c.candidate_id, { ...offer, salary_monthly: parseFloat(offer.salary_monthly || '0'), probation_months: parseInt(offer.probation_months || '0', 10), position_title: offer.position_title || null }))}><Text style={s.btnTxt}>{tr("Create the letter and send")}</Text></TouchableOpacity>
+            </View>)}
+        </Card>
+      )}
+
+      {canJoin && (
+        <Card style={s.card}>
+          <Text style={s.cap}>{tr("JOINING")}</Text>
+          <TextInput style={s.in} value={join.joining_date} onChangeText={t => setJoin({ ...join, joining_date: t })} placeholder={tr("Joining date YYYY-MM-DD")} testID="join-date" />
+          <View style={s.chips}>{['employee', 'intern'].map(k => <TouchableOpacity key={k} style={[s.chip, join.kind === k && s.chipOn]} onPress={() => setJoin({ ...join, kind: k })}><Text style={[s.chipTxt, join.kind === k && { color: '#fff' }]}>{k}</Text></TouchableOpacity>)}</View>
+          <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="join-confirm" onPress={() => run(() => hiringApi.join(c.candidate_id, join))}><Text style={s.btnTxt}>{tr("Mark as joined (creates the employee record)")}</Text></TouchableOpacity>
+        </Card>
+      )}
+      {st === 'joined' && <Card style={s.card}><Text style={[s.v, { color: '#2E7D32', fontWeight: '800' }]}>{tr("Joined. The employee record was created.")}</Text></Card>}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: { marginTop: 14 }, cap: { fontSize: 11.5, fontWeight: '800', color: INK, letterSpacing: 0.8 }, note: { fontSize: 12, color: MUTED, marginTop: 4, lineHeight: 17 },
+  kv: { flexDirection: 'row', gap: 8, paddingVertical: 3 }, k: { width: 130, color: MUTED, fontSize: 12, textTransform: 'capitalize' }, v: { flex: 1, color: INK, fontSize: 13 },
+  doc: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f4ecee' }, link: { paddingVertical: 8, color: ROSE, fontWeight: '800', marginTop: 6 },
+  round: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f4ecee' }, pill: { fontSize: 11.5, fontWeight: '800', color: MUTED }, ev: { backgroundColor: '#FBF7F8', borderRadius: 8, padding: 8, marginTop: 6 },
+  form: { marginTop: 8, gap: 8 }, in: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 10, fontSize: 14, color: INK, backgroundColor: '#fff' },
+  chips: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 8 }, chip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: '#e6dcdf' }, chipOn: { backgroundColor: ROSE, borderColor: ROSE }, chipTxt: { color: INK, textTransform: 'capitalize' },
+  btn: { backgroundColor: ROSE, borderRadius: 10, paddingVertical: 12, paddingHorizontal: 14, alignItems: 'center', marginTop: 10 }, btnTxt: { color: '#fff', fontWeight: '800' }, flex: { flex: 1 }, dim: { opacity: 0.6 },
+  ghost: { borderWidth: 1, borderColor: ROSE, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 14 }, ghostTxt: { color: ROSE, fontWeight: '800' }, err: { color: '#C62828', fontWeight: '700', marginTop: 10 },
+});

@@ -69,7 +69,7 @@ export function MyRequisitionsCard({ embedded = false }: { embedded?: boolean })
       {rows.length === 0 && <Text style={styles.empty} testID="my-pr-empty">{d.can_raise ? 'Nothing open right now — tap New to raise a requisition for your store.' : 'Nothing open right now.'}</Text>}
       {rows.map((r) => <RequisitionRow key={r.pr_id} r={r} />)}
       {d.open.length > 3 && (
-        <TouchableOpacity onPress={() => setShowAll((v) => !v)} testID="my-pr-toggle" style={{ paddingVertical: 6 }}>
+        <TouchableOpacity onPress={() => setShowAll((v) => !v)} testID="my-pr-toggle" style={{ paddingVertical: 10 }}>
           <Text style={styles.link}>{showAll ? 'Show fewer' : `Show all ${d.open.length} open`}</Text>
         </TouchableOpacity>
       )}
@@ -105,16 +105,16 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   iconWrap: { width: 26, height: 26, borderRadius: 8, backgroundColor: '#0F6E9E', alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 13, fontWeight: '800', color: Colors.textPrimary, letterSpacing: 0.2 },
-  sub: { fontSize: 10.5, color: Colors.textSecondary, marginTop: 1 },
+  sub: { fontSize: 11.5, color: Colors.textSecondary, marginTop: 1 },
   inboxWrap: { backgroundColor: '#FFFBEB', borderRadius: 10, padding: 10, marginBottom: 8, borderWidth: 1, borderColor: '#FDE68A' },
   inboxHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   inboxTxt: { flex: 1, fontSize: 12, fontWeight: '700', color: '#92400E' },
   empty: { fontSize: 12, color: Colors.textSecondary, paddingVertical: 6 },
-  newBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: Colors.primary, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 5, marginRight: 6 },
+  newBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: Colors.primary, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 5, minHeight: 40, marginRight: 6 },
   newBtnTxt: { color: '#fff', fontSize: 11.5, fontWeight: '800' },
   link: { fontSize: 12, fontWeight: '700', color: Colors.primary },
   recent: { borderTopWidth: 1, borderTopColor: '#F1F5F9', paddingTop: 8, marginTop: 4 },
-  recentTitle: { fontSize: 9.5, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 3 },
+  recentTitle: { fontSize: 11.5, color: Colors.textSecondary, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 3 },
   recentRow: { fontSize: 11.5, color: Colors.textPrimary, marginTop: 2 },
   footer: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F1F5F9' },
 });

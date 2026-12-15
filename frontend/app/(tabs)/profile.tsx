@@ -324,6 +324,15 @@ export default function Profile() {
             
             <TouchableOpacity
               style={styles.menuItem}
+              onPress={() => router.push('/hr/module' as any)}
+              testID="hr-module-link"
+            >
+              <View style={styles.menuIcon}><Text style={styles.menuIconText}>HR</Text></View>
+              <Text style={styles.menuItemText}>HR Module</Text>
+              <Text style={styles.chevron}>{'>'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.menuItem}
               onPress={() => router.push('/approvals/speed-report' as any)}
               testID="approval-speed-report-link"
             >

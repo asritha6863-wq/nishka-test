@@ -13,11 +13,13 @@ _FILE_NAME = re.compile(r"filename\*?=[^;]*\.(pdf|xlsx|xlsm|xls|csv|zip)\b", re.
 
 _PAYSLIP = re.compile(r"^/api/payroll/payslips/([^/]+)/pdf$")
 _PO_DOCS = re.compile(r"^/api/procurement/(purchase-orders/[^/]+/(pdf|print-preview|payment-statement\.pdf)|statements/pdf)$")
+_HR_CV = re.compile(r"^/api/hr/candidates/[^/]+/(cv|documents/[^/]+|offer/letter|offer/signed)$")   # HR step 3: a recruiter (HR capability on an ordinary employee) may open candidates' CVs; the endpoint itself re-checks
+_HR_INTERVIEW_CV = re.compile(r"^/api/hr/interviews/[^/]+/cv$")
 _TRIP_PACK = re.compile(r"^/api/travel/requests/([^/]+)/trip-pack\.pdf$")
 # pt.629 — the person's own certificate · pt.630 — anybody's, for whoever opens the attendance report (the endpoint checks that itself)
 _CERTIFICATE = re.compile(r"^/api/tickets/[^/]+/training/(certificate|certificates/[^/]+)\.pdf$")
 _UPLOADED = re.compile(r"^/api/(assets/files/|branch-docs/[^/]+/[^/]+/file$|crm/attachments/|duty-roster/sick-notes/[^/]+/file$|leave/files/[^/]+$|"
-                       r"procurement/files/|tickets/[^/]+/attachments/|travel/files/|portal-assets/|users/[^/]+/signature$)")
+                       r"procurement/files/|tickets/[^/]+/attachments/|tasks/[^/]+/attachments/|travel/files/|portal-assets/|users/[^/]+/signature$)")
 
 # pt.615 / pt.616 — personal switch in the Permission Center: the attendance Excel files
 _MODULE_FILES = {"attendance_sheet": re.compile(r"^/api/attendance-sheet/export$"), "attendance_board": re.compile(r"^/api/attendance/board/export$")}
@@ -49,6 +51,11 @@ async def allowed_for_locked(path: str, user: dict) -> bool:
     eid = str(user.get("employee_id") or "")
     if _UPLOADED.match(path) or _CERTIFICATE.match(path) or any(_MODULE_FILES[m].match(path) for m in download_modules(user)):
         return True
+    if _HR_INTERVIEW_CV.match(path):       # an interviewer opens the CV of the candidate whose round it is; the endpoint checks the turn itself
+        return True
+    if _HR_CV.match(path):
+        row = await db.users.find_one({"employee_id": eid}, {"_id": 0, "hr_roles": 1})
+        return "recruiter" in ((row or {}).get("hr_roles") or [])
     m = _PAYSLIP.match(path)
     if m:
         ps = await db.payslips.find_one({"payslip_id": m.group(1)}, {"_id": 0, "employee_id": 1})

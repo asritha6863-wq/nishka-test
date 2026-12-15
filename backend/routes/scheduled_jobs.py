@@ -281,6 +281,11 @@ async def scheduler_loop() -> None:
         except Exception as e:  # noqa: BLE001
             logger.error("[weekly-backup] tick failed: %s", e)
         try:
+            from routes import ic_budget   # Internal Controller: budget reminders (30 days before year end / last 16 days)
+            await ic_budget.tick()
+        except Exception as e:  # noqa: BLE001
+            logger.error("[ic-budget] tick failed: %s", e)
+        try:
             from helpers import store_head_hold   # pt.605 — store heads' Monday messages go out Tuesday 10:00 UAE
             await store_head_hold.tick()
         except Exception as e:  # noqa: BLE001

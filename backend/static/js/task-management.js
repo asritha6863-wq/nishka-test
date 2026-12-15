@@ -6,9 +6,10 @@ let _tmTemplates = [];
 let _tmView = 'kanban'; // kanban | list | analytics | templates
 let _tmDragId = null; // currently dragging task_id
 let _tmFilters = {search:'',priority:'',assigned_to:'',assigned_by:'',category:'',branch_id:'',department:''};
-const TM_STATUSES = ['created','accepted','in_progress','under_review','approved','rejected'];
-const TM_STATUS_LABELS = {created:'Created',accepted:'Accepted',in_progress:'In Progress',under_review:'Under Review',approved:'Approved',rejected:'Rejected',pending:'Pending',cancelled:'Cancelled'};
-const TM_STATUS_COLORS = {created:'#6B7280',accepted:'#3B82F6',in_progress:'#F59E0B',under_review:'#8B5CF6',approved:'#10B981',rejected:'#EF4444',pending:'#6B7280',cancelled:'#9CA3AF'};
+// Tasks phase 1 — the 4-step flow (Cancelled is kept as an archive, not a board column). The server decides who may move what.
+const TM_STATUSES = ['todo','in_progress','in_review','done'];
+const TM_STATUS_LABELS = {todo:'To Do',in_progress:'In Progress',in_review:'In Review',done:'Done',cancelled:'Cancelled'};
+const TM_STATUS_COLORS = {todo:'#6B7280',in_progress:'#F59E0B',in_review:'#8B5CF6',done:'#10B981',cancelled:'#9CA3AF'};
 const TM_PRIORITY_COLORS = {low:'#6B7280',medium:'#3B82F6',high:'#F59E0B',critical:'#EF4444'};
 const TM_CATEGORIES = ['general','inventory','sales','hr','compliance','operations','maintenance','other'];
 
@@ -133,7 +134,7 @@ function tmKanbanView() {
     }
     colTasks.forEach(t => {
       const pColor = TM_PRIORITY_COLORS[t.priority] || '#999';
-      const isOverdue = t.due_date && t.due_date < new Date().toISOString().slice(0,10) && !['approved','cancelled'].includes(t.status);
+      const isOverdue = t.due_date && t.due_date < new Date().toISOString().slice(0,10) && !['done','cancelled'].includes(t.status);
       const subtasksDone = (t.subtasks||[]).filter(s=>s.completed).length;
       const subtasksTotal = (t.subtasks||[]).length;
       const commentsCount = (t.comments||[]).length;
@@ -176,7 +177,7 @@ function tmListView() {
   tasks.forEach(t => {
     const pColor = TM_PRIORITY_COLORS[t.priority] || '#999';
     const sColor = TM_STATUS_COLORS[t.status] || '#999';
-    const isOverdue = t.due_date && t.due_date < new Date().toISOString().slice(0,10) && !['approved','cancelled'].includes(t.status);
+    const isOverdue = t.due_date && t.due_date < new Date().toISOString().slice(0,10) && !['done','cancelled'].includes(t.status);
     html += '<tr style="border-bottom:1px solid #f0f0f0;cursor:pointer" onclick="tmShowDetail(\''+t.task_id+'\')">';
     html += '<td style="padding:8px;font-weight:600;font-size:12px;color:#888">'+t.task_id+'</td>';
     html += '<td style="padding:8px;font-weight:600">'+tmEsc(t.title)+'</td>';
@@ -210,9 +211,9 @@ async function tmLoadAnalytics() {
     // Stats cards
     html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:20px">';
     html += tmStatCard('Total Tasks', data.total, '#C04365');
-    html += tmStatCard('Approved', data.by_status?.approved||0, '#10B981');
+    html += tmStatCard('Done', data.by_status?.done||0, '#10B981');
     html += tmStatCard('In Progress', data.by_status?.in_progress||0, '#F59E0B');
-    html += tmStatCard('Under Review', data.by_status?.under_review||0, '#8B5CF6');
+    html += tmStatCard('In Review', data.by_status?.in_review||0, '#8B5CF6');
     html += tmStatCard('Overdue', data.overdue, '#EF4444');
     html += tmStatCard('Completion Rate', data.completion_rate+'%', '#3B82F6');
     html += '</div>';
@@ -248,7 +249,7 @@ async function tmLoadAnalytics() {
     if (data.top_assignees && data.top_assignees.length > 0) {
       html += '<div class="card"><h3 style="margin-bottom:12px;font-size:15px">Team Performance</h3>';
       html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
-      html += '<tr style="background:#F8E8EC"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:center">Total</th><th style="padding:8px;text-align:center">Approved</th><th style="padding:8px;text-align:center">Rate</th></tr>';
+      html += '<tr style="background:#F8E8EC"><th style="padding:8px;text-align:left">Employee</th><th style="padding:8px;text-align:center">Total</th><th style="padding:8px;text-align:center">Done</th><th style="padding:8px;text-align:center">Rate</th></tr>';
       data.top_assignees.forEach(a => {
         html += '<tr style="border-bottom:1px solid #f0f0f0"><td style="padding:8px;font-weight:600">'+tmEsc(a.name)+' <span style="font-size:11px;color:#888">('+tmEsc(a.employee_id)+')</span></td>';
         html += '<td style="padding:8px;text-align:center">'+a.total+'</td>';
@@ -420,7 +421,7 @@ async function tmShowDetail(taskId) {
 
   const pColor = TM_PRIORITY_COLORS[task.priority] || '#999';
   const sColor = TM_STATUS_COLORS[task.status] || '#999';
-  const isOverdue = task.due_date && task.due_date < new Date().toISOString().slice(0,10) && !['approved','cancelled'].includes(task.status);
+  const isOverdue = task.due_date && task.due_date < new Date().toISOString().slice(0,10) && !['done','cancelled'].includes(task.status);
 
   let html = '<div style="position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9998;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)tmCloseModal()" id="tm-detail-modal">';
   html += '<div style="background:#fff;border-radius:14px;width:720px;max-width:95vw;max-height:90vh;overflow-y:auto;padding:28px" data-testid="tm-detail-panel">';
@@ -450,20 +451,21 @@ async function tmShowDetail(taskId) {
     html += '<div style="background:#F9FAFB;border-radius:8px;padding:12px;margin-bottom:16px;font-size:13px;line-height:1.6;white-space:pre-wrap">'+tmEsc(task.description)+'</div>';
   }
 
-  // Status actions
-  const transitions = {created:['accepted'],accepted:['in_progress'],in_progress:['under_review'],under_review:['approved','rejected'],rejected:['in_progress']};
-  const allowed = transitions[task.status] || [];
-  if (allowed.length > 0) {
+  // Status actions — exactly the moves the server allows this person (task.allowed_moves), plus Edit / Delete when allowed
+  const allowed = task.allowed_moves || [];
+  if (allowed.length > 0 || task.can_edit || task.can_delete) {
     html += '<div style="margin-bottom:16px;display:flex;gap:6px;flex-wrap:wrap">';
     allowed.forEach(s => {
       const btnColor = TM_STATUS_COLORS[s];
-      html += '<button data-testid="tm-action-'+s+'" onclick="tmChangeStatus(\''+task.task_id+'\',\''+s+'\')" style="padding:8px 16px;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;background:'+btnColor+';color:#fff">'+TM_STATUS_LABELS[s]+'</button>';
+      const label = s === 'in_review' ? 'Send for review' : (s === 'in_progress' && ['in_review','done'].includes(task.status)) ? 'Send back' : s === 'todo' && task.status === 'cancelled' ? 'Reopen' : TM_STATUS_LABELS[s];
+      html += '<button data-testid="tm-action-'+s+'" onclick="tmChangeStatus(\''+task.task_id+'\',\''+s+'\',\''+task.status+'\')" style="padding:8px 16px;border:none;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;background:'+btnColor+';color:#fff">'+label+'</button>';
     });
-    // Edit + Delete
-    if (['created','accepted'].includes(task.status)) {
+    if (task.can_edit && !['done','cancelled'].includes(task.status)) {
       html += '<button onclick="tmCloseModal();tmShowCreateModal(\''+task.task_id+'\')" style="padding:8px 16px;border:1px solid #ddd;border-radius:8px;font-size:13px;cursor:pointer;background:#fff;color:#333;margin-left:auto">Edit</button>';
     }
-    html += '<button onclick="tmDeleteTask(\''+task.task_id+'\')" style="padding:8px 16px;border:1px solid #EF4444;border-radius:8px;font-size:13px;cursor:pointer;background:#fff;color:#EF4444">Delete</button>';
+    if (task.can_delete) {
+      html += '<button onclick="tmDeleteTask(\''+task.task_id+'\')" style="padding:8px 16px;border:1px solid #EF4444;border-radius:8px;font-size:13px;cursor:pointer;background:#fff;color:#EF4444">Delete</button>';
+    }
     html += '</div>';
   }
 
@@ -512,9 +514,11 @@ async function tmShowDetail(taskId) {
   document.body.insertAdjacentHTML('beforeend', html);
 }
 
-async function tmChangeStatus(taskId, newStatus) {
-  const notes = newStatus === 'rejected' ? prompt('Rejection reason:') : null;
-  if (newStatus === 'rejected' && !notes) return;
+async function tmChangeStatus(taskId, newStatus, fromStatus) {
+  // sending a reviewed task back asks why (optional); cancelling asks to confirm
+  let notes = null;
+  if (newStatus === 'in_progress' && ['in_review','done'].includes(fromStatus)) { notes = prompt('Why is it going back? (optional)'); if (notes === null) return; }
+  if (newStatus === 'cancelled' && !confirm('Cancel this task?')) return;
 
   try {
     const res = await fetch(API+'/tasks/'+taskId+'/status', {
@@ -559,7 +563,8 @@ async function tmAddComment(taskId) {
 async function tmDeleteTask(taskId) {
   if (!confirm('Delete this task permanently?')) return;
   try {
-    await fetch(API+'/tasks/'+taskId, {method:'DELETE'});
+    const res = await fetch(API+'/tasks/'+taskId, {method:'DELETE'});
+    if (!res.ok) { const d = await res.json().catch(() => ({})); alert('Error: '+(d.detail||'Could not delete')); return; }
     tmCloseModal();
     await tmReloadTasks();
   } catch(e) { alert('Error: '+e.message); }
@@ -567,7 +572,8 @@ async function tmDeleteTask(taskId) {
 
 
 // ==================== DRAG AND DROP ====================
-const TM_VALID_TRANSITIONS = {created:['accepted','cancelled'],accepted:['in_progress','cancelled'],in_progress:['under_review','cancelled'],under_review:['approved','rejected'],rejected:['in_progress'],approved:[],cancelled:[],pending:['accepted','in_progress']};
+// the widest set of moves on the board; the server still checks the person (assignee vs reviewer) and answers with the reason
+const TM_VALID_TRANSITIONS = {todo:['in_progress','done'],in_progress:['todo','in_review','done'],in_review:['done','in_progress'],done:['in_progress'],cancelled:['todo']};
 
 function tmDragStart(e, taskId) {
   _tmDragId = taskId;
@@ -630,11 +636,11 @@ async function tmDrop(e, targetStatus) {
     return;
   }
 
-  // Special handling for rejection
+  // sending a reviewed task back asks why (optional)
   let notes = null;
-  if (targetStatus === 'rejected') {
-    notes = prompt('Rejection reason:');
-    if (!notes) return;
+  if (targetStatus === 'in_progress' && ['in_review','done'].includes(task.status)) {
+    notes = prompt('Why is it going back? (optional)');
+    if (notes === null) return;
   }
 
   try {

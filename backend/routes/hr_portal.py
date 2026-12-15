@@ -1,0 +1,377 @@
+"""HR step 3B (candidate side): the private candidate portal.
+
+How a candidate gets in
+  1. HR sends an invitation. The e-mail holds a private link  /candidate/<token>  (the token is random; only its hash is stored; valid 30 days).
+  2. The page asks for a one-time code. POST send-code e-mails a 6-digit code (10 minutes, 5 tries, 1 per minute, 5 per hour).
+  3. POST verify returns a portal session (2 hours). Every other call sends it in the header  X-Portal-Session.
+
+What the candidate can do: fill the application form, upload documents, see the interview steps (never marks or recommendations),
+download the offer letter, upload the signed offer, or decline the offer.  Public prefix: /api/public/candidate/ (see helpers/session_auth.py)."""
+import logging
+import os
+import re
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from pydantic import BaseModel, ConfigDict, Field
+from pymongo import ReturnDocument
+
+from database import db
+from helpers import object_storage
+from helpers.hr_access import clean_text, notify, now_iso, today_uae, users_with
+from helpers.hr_cv_score import MAX_CV_BYTES, sniff
+from helpers.hr_hiring import code_hash, mask_email, queue_mail, sha, six_digits
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/public/candidate", tags=["HR · Candidate portal (public)"])
+
+LINK_DAYS = 30
+CODE_MINUTES, CODE_TRIES, CODES_PER_HOUR, CODE_GAP_SECONDS = 10, 5, 5, 60
+SESSION_HOURS = 2
+MAX_DOCS = 20
+DOC_TYPES = ("passport", "visa", "emirates_id", "photo", "certificate", "experience_letter", "other")
+REQUIRED_DOCS = ("passport", "photo")
+SINGLE = ("passport", "visa", "emirates_id", "photo")             # a new upload replaces the old one (kept, marked superseded)
+VISA = ("none", "visit", "employment", "residence", "cancelled", "other")
+REQUIRED_FIELDS = ("phone", "nationality", "date_of_birth", "current_location", "notice_period")
+_indexed = False
+
+
+async def _ensure_indexes():
+    global _indexed
+    if _indexed:
+        return
+    await db.hr_portal_codes.create_index("expires_at", expireAfterSeconds=0)
+    await db.hr_portal_codes.create_index([("candidate_id", 1), ("created_at", -1)])
+    await db.hr_portal_sessions.create_index("expires_at", expireAfterSeconds=0)
+    await db.hr_portal_sessions.create_index("session_hash", unique=True)
+    await db.hr_candidates.create_index("portal.token_hash")
+    _indexed = True
+
+
+def _err(code: int, msg: str, **kw):
+    raise HTTPException(status_code=code, detail=msg, **kw)
+
+
+def _naive(dt: datetime) -> datetime:
+    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+async def _by_token(token: str) -> dict:
+    await _ensure_indexes()
+    c = await db.hr_candidates.find_one({"portal.token_hash": sha(token or "")}, {"_id": 0})
+    exp = ((c or {}).get("portal") or {}).get("expires_at")
+    if not c or not exp or datetime.fromisoformat(exp.replace("Z", "+00:00")) < datetime.now(timezone.utc):
+        _err(404, "This link is not valid or has expired. Ask HR to send you a new invitation.")
+    return c
+
+
+async def _auth(request: Request, token: str) -> dict:
+    c = await _by_token(token)
+    s = request.headers.get("x-portal-session") or ""
+    row = await db.hr_portal_sessions.find_one({"session_hash": sha(s), "candidate_id": c["candidate_id"]}, {"_id": 0}) if s else None
+    if not row or row["expires_at"] < _utc_now():
+        _err(401, "Please enter the code from your email to continue.")
+    return c
+
+
+# --------------------------------------------------------------------------- sign-in with a one-time code
+@router.get("/{token}/hello")
+async def hello(token: str):
+    c = await _by_token(token)
+    return {"name": c["full_name"].split()[0], "job_title": c.get("job_title"), "email_hint": mask_email(c["email"])}
+
+
+@router.post("/{token}/send-code")
+async def send_code(token: str, request: Request):
+    c = await _by_token(token)
+    now = _utc_now()
+    recent = await db.hr_portal_codes.find({"candidate_id": c["candidate_id"], "created_at": {"$gte": now - timedelta(hours=1)}}, {"_id": 0, "created_at": 1}).sort("created_at", -1).to_list(20)
+    if recent and (now - recent[0]["created_at"]).total_seconds() < CODE_GAP_SECONDS:
+        _err(429, "A code was just sent. Wait a minute before asking for another.", headers={"Retry-After": str(CODE_GAP_SECONDS)})
+    if len(recent) >= CODES_PER_HOUR:
+        _err(429, "Too many codes were requested. Please try again later.", headers={"Retry-After": "3600"})
+    code = six_digits()
+    await db.hr_portal_codes.insert_one({"candidate_id": c["candidate_id"], "code_hash": code_hash(code, c["candidate_id"]), "attempts": 0, "created_at": now,
+                                         "expires_at": now + timedelta(minutes=CODE_MINUTES)})
+    queue_mail(c["email"], "Your Nishka candidate portal code", f"<p>Hi {c['full_name'].split()[0]},</p><p>Your one-time code is <b style='font-size:22px;letter-spacing:3px'>{code}</b></p>"
+                                                             f"<p>It works for {CODE_MINUTES} minutes. If you did not ask for it, ignore this email.</p>")
+    out = {"sent": True, "email_hint": mask_email(c["email"]), "valid_minutes": CODE_MINUTES}
+    if os.environ.get("HR_DEV_SHOW_CODE") == "1":          # local testing only: the code is shown instead of being read from the e-mail
+        out["dev_code"] = code
+    return out
+
+
+class VerifyIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    code: str
+
+
+@router.post("/{token}/verify")
+async def verify(token: str, body: VerifyIn):
+    c = await _by_token(token)
+    now = _utc_now()
+    row = await db.hr_portal_codes.find_one({"candidate_id": c["candidate_id"], "expires_at": {"$gt": now}}, {"_id": 0}, sort=[("created_at", -1)])
+    if not row:
+        _err(401, "The code has expired. Ask for a new one.")
+    if row["attempts"] >= CODE_TRIES:
+        _err(429, "Too many wrong codes. Ask for a new one.")
+    claimed = await db.hr_portal_codes.find_one_and_update({"candidate_id": c["candidate_id"], "created_at": row["created_at"]}, {"$inc": {"attempts": 1}}, return_document=ReturnDocument.AFTER)
+    import hmac
+    if not hmac.compare_digest(code_hash((body.code or "").strip(), c["candidate_id"]), row["code_hash"]):
+        left = max(0, CODE_TRIES - claimed["attempts"])
+        _err(401, f"That code is not right. {left} {'try' if left == 1 else 'tries'} left.")
+    await db.hr_portal_codes.delete_many({"candidate_id": c["candidate_id"]})
+    import secrets
+    sess = secrets.token_urlsafe(32)
+    await db.hr_portal_sessions.insert_one({"session_hash": sha(sess), "candidate_id": c["candidate_id"], "created_at": now, "expires_at": now + timedelta(hours=SESSION_HOURS)})
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"portal.last_login_at": now_iso()}})
+    return {"session": sess, "expires_in": SESSION_HOURS * 3600}
+
+
+# --------------------------------------------------------------------------- what the candidate sees
+def _view(c: dict, rounds: List[dict]) -> dict:
+    app = c.get("application") or {}
+    docs = [{k: d[k] for k in ("doc_id", "type", "filename", "uploaded_at")} for d in c.get("documents", []) if d.get("status") == "current"]
+    have = {d["type"] for d in docs}
+    steps = []
+    for r in rounds:
+        sch = r.get("schedule") or {}
+        st = "done" if r["status"] == "done" else "skipped" if r["status"] == "skipped" else ("scheduled" if sch.get("at") else "to_schedule") if r["status"] == "active" else "later"
+        steps.append({"seq": r["seq"], "label": r["label"], "status": st, "at": sch.get("at") if st == "scheduled" else None, "mode": sch.get("mode") if st == "scheduled" else None,
+                      "place": sch.get("place") if st == "scheduled" else None})
+    off = c.get("offer") or {}
+    offer = None
+    if off and off.get("status") != "superseded":
+        offer = {"status": off["status"], "position_title": off["position_title"], "salary_monthly": off["salary_monthly"], "allowances": off.get("allowances"),
+                 "start_date": off["start_date"], "valid_until": off["valid_until"], "probation_months": off["probation_months"], "sent_at": off.get("sent_at"),
+                 "signed_at": off.get("signed_at"), "declined_reason": off.get("declined_reason")}
+    return {"full_name": c["full_name"], "email": c["email"], "job_title": c.get("job_title"), "department": c.get("department"), "stage": c["stage"],
+            "application": app, "application_submitted_at": c.get("application_submitted_at"), "required_fields": list(REQUIRED_FIELDS),
+            "documents": docs, "required_documents": [t for t in REQUIRED_DOCS if t not in have], "document_types": list(DOC_TYPES),
+            "interviews": steps, "offer": offer}
+
+
+@router.get("/{token}/me")
+async def me(token: str, request: Request):
+    c = await _auth(request, token)
+    rounds = await db.hr_interviews.find({"candidate_id": c["candidate_id"]}, {"_id": 0}).sort("seq", 1).to_list(10)
+    return _view(c, rounds)
+
+
+class ApplicationIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    phone: Optional[str] = None
+    nationality: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    current_location: Optional[str] = None
+    current_employer: Optional[str] = None
+    notice_period: Optional[str] = None
+    expected_salary: Optional[float] = Field(default=None, ge=0, le=10_000_000)
+    passport_number: Optional[str] = None
+    passport_expiry: Optional[str] = None
+    visa_status: Optional[str] = None
+    address: Optional[str] = None
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_phone: Optional[str] = None
+    languages: Optional[List[str]] = None
+
+
+def _d(s: str, label: str, past: bool = False, future: bool = False) -> str:
+    try:
+        d = date.fromisoformat(s[:10])
+    except ValueError:
+        _err(422, f"Enter {label} as YYYY-MM-DD.")
+    if past and not (date(1940, 1, 1) <= d <= today_uae() - timedelta(days=16 * 365)):
+        _err(422, "Check the date of birth.")
+    if future and d < today_uae():
+        _err(422, f"{label[0].upper() + label[1:]} cannot be in the past.")
+    return d.isoformat()
+
+
+@router.put("/{token}/application")
+async def save_application(token: str, body: ApplicationIn, request: Request):
+    c = await _auth(request, token)
+    if c["stage"] in ("offered", "joined", "rejected", "withdrawn"):
+        _err(409, "The application form can no longer be changed.")
+    cur = dict(c.get("application") or {})
+    for k, v in body.model_dump(exclude_none=True).items():
+        if k == "date_of_birth":
+            v = _d(v, "the date of birth", past=True)
+        elif k == "passport_expiry":
+            v = _d(v, "the passport expiry date", future=True)
+        elif k == "visa_status":
+            if v not in VISA:
+                _err(422, "Choose a visa status from the list.")
+        elif k == "phone":
+            v = re.sub(r"[^\d+ ]", "", v)[:20]
+            if len(re.sub(r"\D", "", v)) < 7:
+                _err(422, "Enter a valid phone number.")
+        elif k == "languages":
+            v = [clean_text(x, 40) for x in v if clean_text(x, 40)][:15]
+        elif isinstance(v, str):
+            v = clean_text(v, 300)
+        cur[k] = v
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"application": cur, "updated_at": now_iso()}})
+    return {"saved": True, "application": cur}
+
+
+@router.post("/{token}/application/submit")
+async def submit_application(token: str, request: Request):
+    c = await _auth(request, token)
+    if c["stage"] in ("offered", "joined", "rejected", "withdrawn"):
+        _err(409, "The application form can no longer be changed.")
+    app = c.get("application") or {}
+    for f in REQUIRED_FIELDS:
+        if not app.get(f):
+            _err(422, f"Fill in: {f.replace('_', ' ')}.")
+    have = {d["type"] for d in c.get("documents", []) if d.get("status") == "current"}
+    miss = [t for t in REQUIRED_DOCS if t not in have]
+    if miss:
+        _err(422, f"Upload your {' and '.join(m.replace('_', ' ') for m in miss)} first.")
+    first = not c.get("application_submitted_at")
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"application_submitted_at": now_iso(), "updated_at": now_iso()},
+                                                                            "$push": {"history": {"action": "application_submitted", "by": "candidate", "by_name": c["full_name"], "at": now_iso(), "note": ""}}})
+    if first:
+        staff = await users_with(role="hr") + await users_with(cap="recruiter")
+        await notify([u["employee_id"] for u in staff], "Candidate sent the application form", f"{c['full_name']} ({c.get('job_code')}) completed the form and documents.",
+                     ref_type="hr_candidate", ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=False)
+    return {"submitted": True}
+
+
+# --------------------------------------------------------------------------- documents
+def _doc_kind(data: bytes) -> Optional[str]:
+    if data[:5] == b"%PDF-":
+        return "pdf"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    return None
+
+
+MIME = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
+
+
+async def read_upload(f: UploadFile):
+    data = await f.read(MAX_CV_BYTES + 1)
+    if not data:
+        _err(422, "Choose a file.")
+    if len(data) > MAX_CV_BYTES:
+        _err(422, "The file is too big. Use a PDF, JPG or PNG of 5 MB or less.")
+    kind = _doc_kind(data)
+    if not kind:
+        _err(422, "Upload a PDF, JPG or PNG file.")
+    return data, kind
+
+
+@router.post("/{token}/documents")
+async def upload_document(token: str, request: Request, doc_type: str = Form(...), file: UploadFile = File(...)):
+    c = await _auth(request, token)
+    if doc_type not in DOC_TYPES:
+        _err(422, "Choose what kind of document this is.")
+    if c["stage"] in ("joined", "rejected", "withdrawn"):
+        _err(409, "Documents can no longer be added.")
+    if len(c.get("documents", [])) >= MAX_DOCS:
+        _err(422, f"You can upload at most {MAX_DOCS} documents.")
+    data, kind = await read_upload(file)
+    did = uuid.uuid4().hex[:10]
+    path = f"{object_storage.APP_NAME}/hr/candidate-docs/{c['candidate_id']}/{did}.{kind}"
+    import asyncio
+    if not await asyncio.to_thread(object_storage.put_object, path, data, MIME[kind]):
+        _err(503, "We could not save the file just now. Please try again.")
+    docs = c.get("documents", [])
+    if doc_type in SINGLE:
+        for d in docs:
+            if d["type"] == doc_type and d.get("status") == "current":
+                d["status"] = "superseded"
+    docs.append({"doc_id": did, "type": doc_type, "filename": re.sub(r"[^\w.\- ]", "_", file.filename or f"{doc_type}.{kind}")[:120], "kind": kind, "size": len(data), "path": path,
+                 "status": "current", "uploaded_at": now_iso()})
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"documents": docs, "updated_at": now_iso()}})
+    return {"doc_id": did, "type": doc_type}
+
+
+@router.get("/{token}/documents/{doc_id}")
+async def get_document(token: str, doc_id: str, request: Request):
+    c = await _auth(request, token)
+    d = next((x for x in c.get("documents", []) if x["doc_id"] == doc_id and x.get("status") == "current"), None)
+    got = object_storage.get_object(d["path"]) if d else None
+    if not d or not got:
+        _err(404, "Document not found.")
+    return Response(content=got[0], media_type=MIME[d["kind"]], headers={"Content-Disposition": f'attachment; filename="{d["filename"]}"', "Cache-Control": "private, no-store"})
+
+
+# --------------------------------------------------------------------------- the offer
+def _offer(c: dict) -> dict:
+    o = c.get("offer")
+    if not o or o.get("status") == "superseded":
+        _err(404, "There is no offer for you yet.")
+    return o
+
+
+@router.get("/{token}/offer/letter")
+async def offer_letter(token: str, request: Request):
+    c = await _auth(request, token)
+    o = _offer(c)
+    got = object_storage.get_object(o["letter_path"])
+    if not got:
+        _err(404, "The offer letter could not be found.")
+    return Response(content=got[0], media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="Nishka offer {o["reference"]}.pdf"', "Cache-Control": "private, no-store"})
+
+
+@router.post("/{token}/offer/signed")
+async def offer_signed(token: str, request: Request, file: UploadFile = File(...)):
+    c = await _auth(request, token)
+    o = _offer(c)
+    if o["status"] != "sent":
+        _err(409, "The signed offer was already sent." if o["status"] in ("signed_uploaded", "signed") else "This offer is closed.")
+    if date.fromisoformat(o["valid_until"]) < today_uae():
+        _err(409, "This offer has expired. Please contact HR.")
+    data, kind = await read_upload(file)
+    path = f"{object_storage.APP_NAME}/hr/offers/{c['candidate_id']}-signed-{o['version']}.{kind}"
+    import asyncio
+    if not await asyncio.to_thread(object_storage.put_object, path, data, MIME[kind]):
+        _err(503, "We could not save the file just now. Please try again.")
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": c["candidate_id"], "offer.status": "sent", "offer.version": o["version"]},
+                                                     {"$set": {"offer.status": "signed_uploaded", "offer.signed_path": path, "offer.signed_kind": kind, "offer.signed_at": now_iso(),
+                                                               "offer.signed_filename": re.sub(r"[^\w.\- ]", "_", file.filename or f"signed.{kind}")[:120], "updated_at": now_iso()},
+                                                      "$push": {"history": {"action": "offer_signed_uploaded", "by": "candidate", "by_name": c["full_name"], "at": now_iso(), "note": ""}}},
+                                                     return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _err(409, "This offer has already moved on. Refresh the page.")
+    staff = await users_with(role="hr") + await users_with(cap="recruiter")
+    await notify([u["employee_id"] for u in staff], "Signed offer received", f"{c['full_name']} uploaded the signed offer for {c.get('job_title')}.", ref_type="hr_candidate",
+                 ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=True)
+    return {"ok": True}
+
+
+class DeclineIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    reason: str
+
+
+@router.post("/{token}/offer/decline")
+async def offer_decline(token: str, body: DeclineIn, request: Request):
+    c = await _auth(request, token)
+    o = _offer(c)
+    reason = clean_text(body.reason, 500)
+    if len(reason) < 3:
+        _err(422, "Tell us briefly why.")
+    if o["status"] != "sent":
+        _err(409, "This offer can no longer be declined here. Please contact HR.")
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": c["candidate_id"], "offer.status": "sent", "offer.version": o["version"]},
+                                                     {"$set": {"offer.status": "declined", "offer.declined_reason": reason, "stage": "withdrawn", "updated_at": now_iso()},
+                                                      "$push": {"history": {"action": "offer_declined", "by": "candidate", "by_name": c["full_name"], "at": now_iso(), "note": reason}}},
+                                                     return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _err(409, "This offer has already moved on. Refresh the page.")
+    staff = await users_with(role="hr") + await users_with(cap="recruiter")
+    await notify([u["employee_id"] for u in staff], "Offer declined", f"{c['full_name']} declined the offer for {c.get('job_title')}: {reason}", ref_type="hr_candidate",
+                 ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=True)
+    return {"ok": True}

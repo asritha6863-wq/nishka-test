@@ -9,6 +9,7 @@ import {
   RefreshControl,
   Image,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -40,6 +41,10 @@ import { SignaturesPendingCard } from '../../components/SignaturesPendingCard';
 import { LicenceRenewalsCard } from '../../components/home/LicenceRenewalsCard';
 import { SpendCard } from '../../components/SpendCard';
 import { ChatButton } from '../../components/chat/ChatButton';
+import { DesktopHome } from '../../components/home/DesktopHome';
+import { DeptBudgetCard } from '../../components/home/DeptBudgetCard';
+import { MyWorkCard } from '../../components/home/MyWorkCard';
+import { TasksTodayCard } from '../../components/tasks/TasksTodayCard';
 
 // Module definitions for the Nishka One platform dashboard
 const PLATFORM_MODULES = [
@@ -58,6 +63,21 @@ const PLATFORM_MODULES = [
     key: 'hrms', icon: 'people-outline', title: 'HR & Team', 
     description: 'Forms, reviews, attendance & employees',
     color: '#C04365', route: '/modules/hr-hub', roles: ['all'], priority: 2
+  },
+  {
+    key: 'hr-module', icon: 'briefcase-outline', title: 'HR Module',
+    description: 'Vacancies, hiring, interviews & your HR tasks',
+    color: '#7B1E3A', route: '/hr/module', roles: ['all'], priority: 2.1
+  },
+  {
+    key: 'chairman-report', icon: 'mic-outline', title: "Chairman's report",
+    description: 'Everything that needs you, in text and voice',
+    color: '#5B2A86', route: '/chairman/report', roles: ['superadmin', 'chairman', 'md'], priority: 0.5
+  },
+  {
+    key: 'internal-control', icon: 'shield-checkmark-outline', title: 'Internal Control',
+    description: 'Budgets, purchase checks, projects & audit views',
+    color: '#1F5F5B', route: '/ic', roles: ['superadmin', 'chairman', 'md'], priority: 2.2
   },
   { 
     key: 'tickets', icon: 'ticket-outline', title: 'Helpdesk', 
@@ -271,9 +291,9 @@ const PLATFORM_MODULES = [
     color: '#F44336', route: null, roles: ['all'], comingSoon: true, priority: 9
   },
   { 
-    key: 'task-management', icon: 'checkbox-outline', title: 'Task Management', 
-    description: 'Assign, track & manage tasks',
-    color: '#FF6F00', route: '/tasks', roles: ['all'], priority: 10
+    key: 'task-management', icon: 'checkbox-outline', title: 'Tasks',
+    description: 'My tasks today, team tasks and reviews',
+    color: '#FF6F00', route: '/task', roles: ['all'], priority: 10
   },
 ];
 
@@ -281,9 +301,11 @@ const PLATFORM_MODULES = [
 const PlatformModuleCard: React.FC<{
   icon: string; title: string; description: string; color: string;
   onPress: () => void; comingSoon?: boolean; badgeCount?: number;
-}> = ({ icon, title, description, color, onPress, comingSoon, badgeCount }) => (
+}> = ({ icon, title, description, color, onPress, comingSoon, badgeCount }) => {
+  const { width: winW } = useWindowDimensions();
+  return (
   <TouchableOpacity
-    style={[styles.moduleCard, comingSoon && styles.moduleCardDisabled]}
+    style={[styles.moduleCard, winW >= 600 && styles.moduleCardThird, comingSoon && styles.moduleCardDisabled]}
     onPress={onPress}
     activeOpacity={0.85}
     disabled={comingSoon}
@@ -308,10 +330,12 @@ const PlatformModuleCard: React.FC<{
       </View>
     )}
   </TouchableOpacity>
-);
+  );
+};
 
 export default function Home() {
   const router = useRouter();
+  const { width: screenW } = useWindowDimensions();
   const user = useAuthStore((state) => state.user);
   // pt.500 — Security today, Daily Sales ticks, Escalation board and Leadership alerts: 007 and the SuperAdmin account only
   const ownerCards = user?.employee_id === '007' || user?.role === 'superadmin';
@@ -488,6 +512,10 @@ export default function Home() {
     });
   };
 
+  // wide web screens get the sidebar Home (same permissions as the phone Home); phones keep the tile Home
+  if (Platform.OS === 'web' && screenW >= 1000 && !loading && permissionsLoaded) {
+    return <DesktopHome user={user} modules={getFilteredModules() as any} hrDashboard={hrDashboard} unread={globalUnreadCount} />;
+  }
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
@@ -547,6 +575,10 @@ export default function Home() {
         {/* pt.432 — today's punch-in status · one tap to Attendance (hidden for BioTime-only staff) */}
         {deferReady && <PunchCard />}
         {deferReady && hasModule('my-duty') && <MyDutyCard />}
+        {/* Tasks phase 1 — My tasks today (same server grant as the Tasks tab) */}
+        {deferReady && <MyWorkCard />}
+        {deferReady && hasModule('tasks') && <TasksTodayCard />}
+        {deferReady && <DeptBudgetCard />}
 
         {/* Celebrations Banner */}
         {celebrations && celebrations.total_celebrations > 0 && (
@@ -792,6 +824,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: Colors.border, shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05, shadowRadius: 8, elevation: 2, position: 'relative' as any, minHeight: 120,
   },
+  moduleCardThird: { width: (Platform.OS === 'web' ? 'calc((100% - 24px) / 3)' : '31.5%') as any },
   moduleCardDisabled: { opacity: 0.7 },
   moduleIconWrap: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
   moduleContent: { flex: 1 },

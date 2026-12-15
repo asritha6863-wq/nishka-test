@@ -1,0 +1,18 @@
+[Unit]
+Description=Nishka One backend (FastAPI)
+After=network.target mongod.service
+Wants=mongod.service
+
+[Service]
+User=nishka
+Group=nishka
+WorkingDirectory=/opt/nishka/backend
+EnvironmentFile=/opt/nishka/backend/.env
+# ONE worker on purpose: the reminders, alerts and budget checks run inside the backend; more workers would send them twice.
+ExecStart=/opt/nishka/backend/.venv/bin/uvicorn server:app --host 127.0.0.1 --port 8001 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
