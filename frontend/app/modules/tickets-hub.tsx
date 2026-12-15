@@ -89,7 +89,7 @@ export default function TicketsHubPage() {
   const [tabCounts, setTabCounts] = useState<Record<string, number>>({});
   const [permissionsLoaded, setPermissionsLoaded] = useState(false);
   // pt.628 — which helpdesk boards the Permission Center gives this person (escalation board · approval speed)
-  const [boards, setBoards] = useState<{ escalation_board?: boolean; approval_speed?: boolean }>({});
+  const [boards, setBoards] = useState<{ escalation_board?: boolean; approval_speed?: boolean; workload?: boolean }>({});
   useEffect(() => { api.get('/helpdesk/boards-access').then((r) => setBoards(r.data || {})).catch(() => setBoards({})); }, []);
   
   const [activePriorityFilter, setActivePriorityFilter] = useState<string | null>(null);
@@ -286,6 +286,12 @@ export default function TicketsHubPage() {
           )}
         </View>
         
+        {!!(ticket as any).proc_todo && (
+          <View style={styles.loopLine} testID={`ticket-proc-todo-${ticket.ticket_id}`}>
+            <Ionicons name="document-text-outline" size={13} color="#0F766E" />
+            <Text style={[styles.loopText, { color: '#0F766E' }]}>{(ticket as any).linked_pr?.number || 'Purchase'} approved — raise the purchase order</Text>
+          </View>
+        )}
         {!!(ticket as any).looped_in?.length && (() => {  // pt.539 — at a glance: who was looped in and whether they answered
           const lp = (ticket as any).looped_in as { name: string; done_at?: string }[];
           const done = lp.filter((x) => x.done_at).length;
@@ -352,6 +358,17 @@ export default function TicketsHubPage() {
             <View style={{ flex: 1 }}>
               <Text style={styles.speedTitle}>Approval speed</Text>
               <Text style={styles.speedSub}>How long store tickets wait at the manager and director — slowest first</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        )}
+        {/* pt.639 — Workload: open tickets per person and issue type (HR / admins; a department's Level 1, 2 and 3 for their own) */}
+        {!!boards.workload && (
+          <TouchableOpacity style={styles.speedEntry} onPress={() => router.push('/tickets/workload' as any)} testID="workload-entry">
+            <Ionicons name="people-outline" size={22} color="#0F766E" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.speedTitle}>Workload</Text>
+              <Text style={styles.speedSub}>Open tickets each person holds, by issue type</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
           </TouchableOpacity>

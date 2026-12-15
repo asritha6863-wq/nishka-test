@@ -1651,14 +1651,15 @@ async function editEmployee(eid) {
 let _editingEmployee = null;
 // pt.302 — mirrors backend MANAGEMENT_ROLES + _NON_SELLING_DESIG_RE
 const _MGMT_ROLES = ['director', 'zonal_director', 'chairman', 'coo', 'md', 'hr', 'superadmin'];
-const _NON_SELLING_DESIG_RE = /\b(DIRECTOR|GUEST\s*RELATIONS?\w*|GRE|RECEPTION\w*|CASHIER|ACCOUNTS?\w*|FINANCE|HR|HUMAN\s*RESOURCES?|IT|BARCOD\w*|SECURITY|DRIVER|HOUSEKEEP\w*|OFFICE\s*BOY|STORE\s*KEEPER|PURCHASE\w*|PROCUREMENT)\b/;
+const _GUEST_RELATIONS_RE = /\b(GUEST\s*RELATIONS?\w*|GRE)\b/;   // pt.646 — Guest Relations staff in a store carry a target
+const _NON_SELLING_DESIG_RE = /\b(DIRECTOR|RECEPTION\w*|CASHIER|ACCOUNTS?\w*|FINANCE|HR|HUMAN\s*RESOURCES?|IT|BARCOD\w*|SECURITY|DRIVER|HOUSEKEEP\w*|OFFICE\s*BOY|STORE\s*KEEPER|PURCHASE\w*|PROCUREMENT)\b/;
 function _rosterOverrideReason(e) {
   const val = id => { const el = document.getElementById('edit-' + id); return el ? String(el.value || '') : String((e && e[id]) || ''); };
   const role = val('role').toLowerCase(), desig = val('designation').toUpperCase(), dept = val('department').toUpperCase(), section = val('section').toUpperCase();
   const branch = val('branch_id').toUpperCase();
   const isMgmt = _MGMT_ROLES.includes(role) || role.includes('director') || desig.includes('DIRECTOR');
   const nonSelling = (desig.match(_NON_SELLING_DESIG_RE) || [])[1];
-  if ((dept.includes('SALES') || section.includes('SALES') || desig.includes('SALES')) && !isMgmt && !nonSelling && !['HO', 'HEAD OFFICE', 'HEADOFFICE'].includes(branch)) return '';
+  if ((dept.includes('SALES') || section.includes('SALES') || desig.includes('SALES') || _GUEST_RELATIONS_RE.test(desig)) && !isMgmt && !nonSelling && !['HO', 'HEAD OFFICE', 'HEADOFFICE'].includes(branch)) return '';
   const what = desig || dept || 'no sales role';
   if (isMgmt) return 'Store Director / management (' + (what || role) + ') — directors don\'t carry a target';
   if (nonSelling) return 'Not a selling role (' + what + ') — ' + nonSelling + ' staff don\'t carry a target';

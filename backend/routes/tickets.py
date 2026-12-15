@@ -455,6 +455,7 @@ class TicketTypeItem(BaseModel):
     sla_hours: int = 24
     handler_id: Optional[str] = None   # pt.638 — 'Goes to' / 'Backup' of the line: None = leave as it is, '' = nobody
     backup_id: Optional[str] = None
+    backup_hours: Optional[float] = None   # pt.639 — the backup gets it after this many hours: None = leave as it is, 0 = the line's SLA hours
 
 class TicketCategoryCreate(BaseModel):
     category_id: str
@@ -590,6 +591,8 @@ class TicketRoutingConfig(BaseModel):
     level_2: Optional[EscalationLevel] = None
     level_3: Optional[EscalationLevel] = None
     emergency: Optional[EmergencyDays] = None
+    level_1_more: Optional[List[str]] = None   # pt.639 — more Level 1 people (employee IDs) who share the new tickets; None = leave as it is
+    share_by: Optional[str] = None             # 'fewest' (fewest open tickets) | 'turns' (one after another); None = leave as it is
 
 @router.get("/ticket-routing-settings")
 async def get_ticket_routing_settings():
@@ -624,6 +627,27 @@ async def update_ticket_routing(category: str, config: TicketRoutingConfig, requ
             doc[level_key] = None
     em = config.emergency or EmergencyDays()
     doc["emergency"] = {"level_2_days": max(1, min(int(em.level_2_days or 1), 30)), "level_3_days": max(1, min(int(em.level_3_days or 2), 60))}
+    from routes.ticket_type_route import MORE_MAX, SHARE, _active   # pt.639 — several Level 1 people share the new tickets
+    if config.level_1_more is not None:
+        ids = list(dict.fromkeys(str(x).strip() for x in config.level_1_more if str(x or "").strip()))
+        first_id = (doc.get("level_1") or {}).get("employee_id")
+        if ids and not first_id:
+            raise HTTPException(status_code=400, detail="Pick the first Level 1 person before adding more")
+        if first_id in ids:
+            raise HTTPException(status_code=400, detail="The same person is entered twice in Level 1")
+        if len(ids) > MORE_MAX:
+            raise HTTPException(status_code=400, detail=f"At most {MORE_MAX + 1} people can share Level 1")
+        more = []
+        for eid in ids:
+            u = await _active(eid)
+            if not u:
+                raise HTTPException(status_code=400, detail=f"Level 1: employee {eid} is not on the active staff list")
+            more.append({"employee_id": u["employee_id"], "employee_name": u.get("name") or u["employee_id"]})
+        doc["level_1_more"] = more
+    if config.share_by is not None:
+        if config.share_by not in SHARE:
+            raise HTTPException(status_code=400, detail="Share the tickets by 'fewest' (fewest open tickets) or 'turns' (one after another)")
+        doc["share_by"] = config.share_by
     
     await db.ticket_routing_settings.update_one(
         {"category": category}, {"$set": doc}, upsert=True
@@ -818,6 +842,7 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
     assigned_to = None
     assigned_to_name = None
     type_route = None   # pt.638 — the issue type's own person / backup, kept on the ticket
+    why_first = None    # pt.639 — why this person (shared between the Level 1 people / covering for someone on leave)
     initial_status = "pending_approval"
     pending_approval_by = None
     pending_approval_by_name = None
@@ -961,13 +986,14 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
     else:
         # No approval needed — assign directly to the issue type's own person (pt.638), else routing Level 1
         from routes.ticket_type_route import first_person
-        first = await first_person(type_info, routing, emergency)
+        first = await first_person(type_info, routing, emergency, commit=not plan_only)
         if first["employee_id"]:
             assigned_to, assigned_to_name, type_route, initial_status = first["employee_id"], first["name"], first["route"], "assigned"
+            why_first = first.get("note")
         else:
             initial_status = "open"
         if pm_details and (pm_details.get("owner") or {}).get("employee_id"):  # pt.506 — director's own payment correction → fixed owner
-            assigned_to, assigned_to_name, initial_status, type_route = pm_details["owner"]["employee_id"], pm_details["owner"].get("name") or "", "assigned", None
+            assigned_to, assigned_to_name, initial_status, type_route, why_first = pm_details["owner"]["employee_id"], pm_details["owner"].get("name") or "", "assigned", None, None
             pm_details["approved_at"], pm_details["approved_by"] = now.isoformat(), created_by
     
     from routes.ticket_delete import can_delete as _full_access, generate_test_number
@@ -1025,7 +1051,7 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
         
         # Escalation tracking
         "escalation_level": 1 if assigned_to else 0,
-        "escalation_history": [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat()}] if assigned_to else [],
+        "escalation_history": [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat(), **({"reason": why_first} if why_first else {})}] if assigned_to else [],
         
         # SLA
         "sla_response_due": now + timedelta(hours=TICKET_PRIORITIES[priority]["response_hours"]),
@@ -1094,7 +1120,7 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
         "new_value": "pending_approval",
         "performed_by": created_by,
         "performed_by_name": creator.get("name", created_by),
-        "details": f"Ticket created: {ticket.title}",
+        "details": f"Ticket created: {ticket.title}" + (f" · Assigned to {assigned_to_name}: {why_first}" if why_first and assigned_to else ""),
         "created_at": now
     })
     
@@ -1144,6 +1170,35 @@ async def _worklist(query: dict) -> list:
     open_ = await db.tickets.find({"$and": [query, {"status": {"$nin": _DONE}}]}, _LIST_PROJ).sort("created_at", 1).to_list(500)
     closed = await db.tickets.find({"$and": [query, {"status": {"$in": _DONE}}]}, _LIST_PROJ).sort("created_at", -1).limit(50).to_list(50)
     return open_ + closed
+
+
+async def po_todo_ticket_ids(eid: str) -> list:
+    """Tickets whose purchase request is fully approved and waits for a PO THIS person raises (the category's PO owners — else the
+    Procurement team — and its Category Head). Read from the requests themselves, so it is right for requests approved before today too."""
+    if not eid:
+        return []
+    from routes import procurement as proc
+    rows = await db.proc_requisitions.find({"status": "approved", "po_id": None, "ticket_id": {"$nin": [None, ""]}, "request_type": {"$in": [None, "purchase"]}},
+                                           {"_id": 0, "ticket_id": 1, "category_id": 1, "category_owner_ids": 1, "external_po": 1}).to_list(300)
+    rows = [r for r in rows if not (r.get("external_po") or {}).get("po_number")]
+    if not rows:
+        return []
+    settings, teams, out = await proc.get_settings(), {}, []
+    for r in rows:
+        cid = r.get("category_id") or ""
+        if cid not in teams:
+            teams[cid] = await proc.po_handler_ids({"category_id": cid}, settings)
+        if eid in teams[cid] or eid in [str(x) for x in r.get("category_owner_ids") or []]:
+            out.append(r["ticket_id"])
+    return out
+
+
+def _stamp_po_todo(rows: list, todo: list) -> list:
+    """`proc_todo` → the app lists the ticket under 'To work on' with a 'Raise the PO' tag instead of 'Pending'."""
+    for t in rows:
+        if t.get("ticket_id") in todo and t.get("status") not in _DONE and not t.get("setup_for_pr"):
+            t["proc_todo"] = True
+    return rows
 
 
 @router.get("/tickets/team/{employee_id}")
@@ -1305,6 +1360,7 @@ async def get_tickets(
     limit: int = 50,
     skip: int = 0,
     worklist: bool = False,
+    fields: Optional[str] = None,
 ):
     """Get tickets with filters + role-based visibility when viewer_id is provided"""
     query = {}
@@ -1340,6 +1396,8 @@ async def get_tickets(
         query = {"$and": [query, mine]} if query else mine
     if worklist:  # pt.536 — IT Queue / All Tickets list: filters + urgent-first order happen in the app
         rows = await _worklist(query)
+        if viewer_id or assigned_to:
+            _stamp_po_todo(rows, await po_todo_ticket_ids(str(viewer_id or assigned_to)))
         return {"tickets": rows, "total": len(rows), "limit": len(rows), "skip": 0}
     
     tickets = await db.tickets.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
@@ -1347,8 +1405,86 @@ async def get_tickets(
     from routes.ticket_desk import waiting_with   # pt.594 — who has it now, since when (portal dashboard)
     for t in tickets:
         t["waiting"] = waiting_with(t)
+    if fields == "dash":   # pt.647 — the portal dashboard lists EVERY ticket (search / store-wise / employee-wise): only what its tables show
+        tickets = [{k: t.get(k) for k in DASH_FIELDS} for t in tickets]
     
     return {"tickets": tickets, "total": total, "limit": limit, "skip": skip}
+
+
+DASH_FIELDS = ("ticket_id", "title", "subject", "type_name", "created_by", "created_by_name", "store_id", "store_name", "department", "routed_to_department", "priority", "status",
+               "created_at", "assigned_to", "assigned_to_name", "pending_approval_by", "pending_approval_by_name", "pending_approval_ids", "approval_resent", "is_test", "waiting")
+
+
+# ── pt.648 — the dashboard's ticket list as an Excel sheet ──
+EXPORT_HEADS = ("Ticket ID", "Subject", "Type", "Created by", "Employee ID", "Store", "Department", "Priority", "Status", "Created (UAE)", "Now with", "Waiting since (UAE)", "Assigned to",
+                "Resolved (UAE)", "Closed (UAE)")
+EXPORT_MAX = 20000
+
+
+class TicketExportIn(BaseModel):
+    ticket_ids: List[str]
+    filters: Optional[str] = ""   # what the list was narrowed to, in words (written on the About sheet)
+
+
+def tickets_excel(rows: list, about: list) -> bytes:
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Tickets"
+    ws.append(list(EXPORT_HEADS))
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="7F1D1D")
+    info = wb.create_sheet("About")
+    for sheet, lines in ((ws, rows), (info, about)):
+        for line in lines:
+            sheet.append(list(line))
+            for c in sheet[sheet.max_row]:
+                if isinstance(c.value, str) and c.value.startswith("="):
+                    c.data_type = "s"   # text somebody typed — never a formula
+    for i, h in enumerate(EXPORT_HEADS, 1):
+        ws.column_dimensions[get_column_letter(i)].width = max(12, min(48, max([len(h)] + [len(str(r[i - 1] or "")) for r in rows]) + 2))
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    info.column_dimensions["A"].width = 24
+    info.column_dimensions["B"].width = 100
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@router.post("/tickets/export.xlsx")
+async def export_tickets(body: TicketExportIn, request: Request):
+    """The tickets of the portal dashboard's list — after its search, filters and period, in its order — as an Excel sheet.
+    For whoever may open the Ticketing Dashboard; managers / employees are refused by the download rule (pt.576) anyway."""
+    from fastapi.responses import Response
+    from helpers.session_auth import require_admin
+    from routes.ticket_desk import waiting_with
+    from routes.ticket_escalation import _ddmm
+    actor = await require_admin(request, "ticket-dashboard")
+    ids = list(dict.fromkeys(str(i) for i in body.ticket_ids if i))[:EXPORT_MAX]
+    if not ids:
+        raise HTTPException(status_code=400, detail="No tickets to download — change the search, the filters or the period")
+    found = {t["ticket_id"]: t async for t in db.tickets.find({"ticket_id": {"$in": ids}, "is_test": {"$ne": True}}, {"_id": 0, "attachments": 0, "description": 0, "setup_checklist": 0})}
+    docs = [found[i] for i in ids if i in found]   # the order on screen
+    people = [str(t.get("created_by") or "") for t in docs] + [str(actor.get("employee_id") or "")]
+    names = {u["employee_id"]: u.get("name") or "" async for u in db.users.find({"employee_id": {"$in": list(set(people))}}, {"_id": 0, "employee_id": 1, "name": 1})}
+    rows = []
+    for t in docs:
+        w, by = waiting_with(t) or {}, str(t.get("created_by") or "")
+        rows.append([t["ticket_id"], t.get("subject") or t.get("title") or "", t.get("type_name") or "", names.get(by) or t.get("created_by_name") or by, by,
+                     str(t.get("store_name") or t.get("store_id") or "").strip().upper() or "NO STORE", t.get("department") or t.get("routed_to_department") or "",
+                     str(t.get("priority") or "medium").capitalize(), str(t.get("status") or "open").replace("_", " ").capitalize(), _ddmm(t.get("created_at")),
+                     w.get("name") or "", w.get("since_ddmm") or "", t.get("assigned_to_name") or "", _ddmm(t.get("resolved_at")), _ddmm(t.get("closed_at"))])
+    me = str(actor.get("employee_id") or "")
+    about = [("Tickets in this file", len(rows)), ("Shown on the dashboard as", (body.filters or "All tickets").strip()[:600]), ("Downloaded (UAE)", _ddmm(datetime.now(timezone.utc))),
+             ("Downloaded by", f"{names.get(me) or actor.get('name') or ''} ({me})")]
+    day = (datetime.now(timezone.utc) + timedelta(hours=4)).strftime("%Y-%m-%d")
+    return Response(content=tickets_excel(rows, about), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="tickets-{day}.xlsx"'})
 
 
 async def _build_visibility_query(viewer_id: str) -> dict:
@@ -1489,6 +1625,7 @@ async def get_ticket(ticket_id: str, request: Request):
     from routes.ticket_delete import can_delete   # pt.585 — SuperAdmin / 007: delete a test or mistaken ticket
     ticket["can_delete"] = can_delete(_actor)
     ticket["can_send_to_procurement"] = await can_send_to_procurement(ticket, _viewer)   # pt.626
+    ticket["proc_action"] = await proc_action_for(ticket, _viewer)   # approved purchase waiting for its PO → work for the PO handler
     from routes.ticket_edit import edit_rights   # pt.588 — raiser edits · approver / IT fix the type within the department
     ticket["edit_rights"] = await edit_rights(ticket, _actor)
     from routes.ticket_extra_approval import can_ask_extra   # pt.595
@@ -1496,6 +1633,12 @@ async def get_ticket(ticket_id: str, request: Request):
     from routes.ticket_training import training_state   # pt.612 — escalate to the L&D planner · training date + plan
     ticket["training_state"] = await training_state(ticket, request)
     ticket["confirmation"] = await confirmation_state(ticket)
+    from routes.ticket_purchase_gate import gate_state   # pt.650 — Supply Chain purchase: approval → Procurement
+    ticket["purchase_gate_state"] = await gate_state(ticket, _viewer)
+    from routes.ticket_item_handover import handover_state, person_may_confirm   # pt.650 — an item was handed over
+    ticket["item_handover_state"] = await handover_state(ticket, _actor)
+    if ticket["confirmation"]:
+        ticket["confirmation"]["person_may_confirm"] = await person_may_confirm(ticket, _viewer)
     from routes.ticket_jobs import sla_state
     ticket["sla"] = sla_state(ticket, datetime.now(timezone.utc))
     from routes.ticket_rating import rating_state  # pt.330
@@ -1586,6 +1729,9 @@ async def may_send_to_procurement(ticket: dict, eid: str) -> bool:
     cat = str(ticket.get("category") or "")
     if not eid or not proc_ticket(ticket):
         return False
+    if cat.startswith("inventory_"):   # pt.650 — Supply Chain: Vibin approves the purchase first, then the person in Procurement who has the ticket raises the request
+        from routes.ticket_purchase_gate import may_raise
+        return may_raise(ticket, eid)
     if eid in PROC_ALL or eid in PROC_SENDERS.get(cat, ()):
         return True
     if not cat.startswith("it_"):
@@ -1601,11 +1747,31 @@ async def can_send_to_procurement(ticket: dict, eid: str) -> bool:
     """The button on the ticket: the right person, and the ticket still open, not with Procurement already, not their own,
     and a hardware ticket decided as 'Replace (buy)'."""
     lp = ticket.get("linked_pr") or {}
-    if ticket.get("status") not in PROC_OPEN or (lp and lp.get("status") not in ("cancelled", "rejected")) or str(ticket.get("created_by") or "") == eid:
+    if lp and lp.get("status") not in ("cancelled", "rejected"):
+        return False
+    if str(ticket.get("category") or "").startswith("inventory_"):   # pt.650 — approved by the SCM head and held by this person in Procurement
+        return await may_send_to_procurement(ticket, eid)
+    if ticket.get("status") not in PROC_OPEN or str(ticket.get("created_by") or "") == eid:
         return False
     if ticket.get("category") == "it_hardware" and (ticket.get("hardware_decision") or {}).get("decision") != "buy":
         return False
     return await may_send_to_procurement(ticket, eid)
+
+
+async def proc_action_for(ticket: dict, eid: str) -> Optional[dict]:
+    """The purchase request behind this ticket is fully approved and waits for its PO → the PO handler sees 'raise the PO' on the ticket."""
+    lp = ticket.get("linked_pr") or {}
+    if not eid or not lp.get("pr_id") or ticket.get("setup_for_pr") or ticket.get("status") in _DONE:
+        return None
+    from routes import procurement as proc
+    pr = await db.proc_requisitions.find_one({"pr_id": lp["pr_id"]}, {"_id": 0, "pr_id": 1, "number": 1, "status": 1, "po_id": 1, "external_po": 1, "request_type": 1, "category_id": 1, "category_owner_ids": 1, "approved_est_total": 1})
+    if not pr or pr.get("status") != "approved" or pr.get("po_id") or (pr.get("external_po") or {}).get("po_number") or (pr.get("request_type") or "purchase") != "purchase":
+        return None
+    from routes.ticket_purchase_gate import owner_id as _gate_owner
+    if eid not in await proc.po_handler_ids(pr) and eid != _gate_owner(ticket):
+        return None
+    return {"kind": "create_po", "pr_id": pr["pr_id"], "number": pr.get("number"), "approved_total": pr.get("approved_est_total"),
+            "label": f"{pr.get('number')} is fully approved — put the supplier's quotation on it and raise the purchase order"}
 
 
 @router.post("/tickets/{ticket_id}/hardware-decision")
@@ -1645,7 +1811,9 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     lp = ticket.get("linked_pr") or {}
-    if ticket.get("status") == "pending_procurement" or (lp and lp.get("status") not in ("cancelled", "rejected")):
+    from routes.ticket_purchase_gate import gate as _gate, scm_ticket
+    _approved = scm_ticket(ticket) and bool(_gate(ticket).get("approved"))   # pt.650 — approved by the SCM head; the purchase request is still to be raised
+    if (ticket.get("status") == "pending_procurement" and not _approved) or (lp and lp.get("status") not in ("cancelled", "rejected")):
         raise HTTPException(status_code=409, detail=f"This ticket is already with Procurement ({lp.get('number') or 'PR'})")
     if ticket.get("status") in ("closed", "resolved", "rejected", "pending_confirmation", "ready_for_collection"):
         raise HTTPException(status_code=400, detail=f"A ticket in status '{ticket.get('status')}' cannot be sent to Procurement")
@@ -1655,6 +1823,10 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
         raise HTTPException(status_code=401, detail="Please sign in to continue")
     eid = str(actor.get("employee_id") or "")
     _it = str(ticket.get("category") or "").startswith("it_")
+    if scm_ticket(ticket) and not await may_send_to_procurement(ticket, eid):
+        _own = (_gate(ticket).get("owner") or {}).get("name")
+        raise HTTPException(status_code=403, detail=(f"{_own} has this ticket in Procurement — take it over first to raise the purchase request" if _own else "Take this ticket over first to raise the purchase request")
+                            if _approved else "The Supply Chain head has to approve this purchase first — then Procurement raises the request")
     if not await may_send_to_procurement(ticket, eid):
         raise HTTPException(status_code=403, detail="Only the IT team handling this ticket can send it to Procurement" if _it else "Your account cannot send this ticket to Procurement"
                             if proc_ticket(ticket) else "This kind of ticket cannot be sent to Procurement")
@@ -1702,9 +1874,11 @@ async def get_ticket_tab_counts(employee_id: str, role: str = "employee"):
     has_full_access = "assign" in helpdesk_perms or "update" in helpdesk_perms
     
     # My Tickets - tickets created by user, assigned to user, or pending their approval
+    todo = await po_todo_ticket_ids(employee_id)
     my_query = {"$or": [
         {"created_by": employee_id},
         {"assigned_to": employee_id},
+        *([{"ticket_id": {"$in": todo}}] if todo else []),
     ]}
     my_query["status"] = {"$nin": ["closed", "resolved", "rejected"]}
     counts["my-tickets"] = await db.tickets.count_documents(my_query)
@@ -1764,9 +1938,12 @@ async def _guard_confirmer(ticket: dict, request: Request) -> None:
         return
     me = str(actor.get("employee_id") or "")
     raised = me == str(ticket.get("created_by") or "")
+    if ticket.get("setup_for_pr") and not raised:   # a device / software setup closes when the person who receives it confirms the hand-over — nobody else
+        raise HTTPException(status_code=403, detail=f"Only {ticket.get('created_by_name') or 'the person receiving this setup'} can confirm the hand-over — the ticket closes when they do")
     if not raised and me in (str(ticket.get("assigned_to") or ""), str(ticket.get("resolved_by") or "")):
         raise HTTPException(status_code=403, detail="You cannot confirm your own fix — the person who raised the ticket has to")
-    if not (raised or (actor.get("role") or "").strip().lower() in _CONFIRM_ROLES or await may_confirm_escalated(me)):
+    from routes.ticket_item_handover import extra_confirmer   # pt.650 — the named receiver of a hand-over · Head Office: the requester's manager
+    if not (raised or (actor.get("role") or "").strip().lower() in _CONFIRM_ROLES or await may_confirm_escalated(me) or await extra_confirmer(ticket, me)):
         raise HTTPException(status_code=403, detail="Only the person who raised this ticket (or the store head) can confirm it")
 
 
@@ -1835,13 +2012,13 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
     new_status = "approved"
     
     from routes.ticket_type_route import first_person, type_line   # pt.638 — the issue type's own person, else Level 1
-    first = await first_person(await type_line(ticket.get("category"), ticket.get("type_code")), routing, bool(ticket.get("emergency")))
+    owner = (ticket.get("payment_correction") or {}).get("owner") or {} if pm else {}
+    first = await first_person(await type_line(ticket.get("category"), ticket.get("type_code")), routing, bool(ticket.get("emergency")), commit=not owner.get("employee_id"))
+    why_first = first.get("note")
     if first["employee_id"]:
         assigned_to, assigned_to_name, type_route, new_status = first["employee_id"], first["name"], first["route"], "assigned"
-    if pm:  # the fixed owner takes it
-        owner = (ticket.get("payment_correction") or {}).get("owner") or {}
-        if owner.get("employee_id"):
-            assigned_to, assigned_to_name, new_status, type_route = owner["employee_id"], owner.get("name") or "", "assigned", None
+    if owner.get("employee_id"):  # the fixed owner takes it
+        assigned_to, assigned_to_name, new_status, type_route, why_first = owner["employee_id"], owner.get("name") or "", "assigned", None, None
     
     update_fields = {
         "status": new_status,
@@ -1861,7 +2038,7 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
         update_fields["assigned_at"] = now
         update_fields["type_route"] = type_route
         update_fields["escalation_level"] = 1
-        update_fields["escalation_history"] = [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat()}]
+        update_fields["escalation_history"] = [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat(), **({"reason": why_first} if why_first else {})}]
     if pm:
         update_fields["payment_correction.approved_at"] = now.isoformat()
         update_fields["payment_correction.approved_by"] = approved_by
@@ -1903,7 +2080,7 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
         "new_value": new_status,
         "performed_by": approved_by,
         "performed_by_name": approver.get("name", approved_by) if approver else approved_by,
-        "details": f"Ticket approved by {approver.get('name', approved_by) if approver else approved_by}" + (f" on behalf of {update_fields['approved_on_behalf_of']['name']}" if update_fields.get("approved_on_behalf_of") else "") + (f" and assigned to {assigned_to_name}" if assigned_to else ""),
+        "details": f"Ticket approved by {approver.get('name', approved_by) if approver else approved_by}" + (f" on behalf of {update_fields['approved_on_behalf_of']['name']}" if update_fields.get("approved_on_behalf_of") else "") + (f" and assigned to {assigned_to_name}" if assigned_to else "") + (f" ({why_first})" if why_first and assigned_to else ""),
         "created_at": now
     })
     if step:
@@ -2371,18 +2548,23 @@ async def reopen_not_fixed(ticket: dict, rejected_by: str, rejecter_name: str, r
     """Shared by the app's 'Not fixed' and the store's e-mail link (pt.593): back to IT, resolver told."""
     ticket_id = ticket["ticket_id"]
     now = datetime.now(timezone.utc)
-    
-    await db.tickets.update_one(
-        {"ticket_id": ticket_id},
-        {"$set": {
-            "status": "in_progress",  # Reopen for IT to work on again
-            "store_confirmed": False,
-            "resolution_rejected_at": now,
-            "resolution_rejected_by": rejected_by,
-            "resolution_rejection_reason": reason,
-            "updated_at": now
-        }}
-    )
+    sets = {
+        "status": "in_progress",  # Reopen for IT to work on again
+        "store_confirmed": False,
+        "resolution_rejected_at": now,
+        "resolution_rejected_by": rejected_by,
+        "resolution_rejection_reason": reason,
+        "updated_at": now
+    }
+    upd = {"$set": sets}
+    done = (ticket.get("payment_correction") or {}).get("corrected")
+    if done:   # a payment-mode correction the store says is not right: the owner corrects it again ("Corrected in JewelStep" is open again) and the store is asked again
+        sets["payment_correction.corrected"] = None
+        upd["$push"] = {"payment_correction.attempts": {**done, "not_fixed": {"by": rejected_by, "by_name": rejecter_name, "at": now.isoformat(), "reason": (reason or "")[:300]}}}
+    if ticket.get("item_handover"):   # pt.650 — 'not received': the hand-over record is kept in the history and IT records it again
+        sets["item_handover"] = None
+        upd.setdefault("$push", {})["item_handover_history"] = {**ticket["item_handover"], "not_received": {"by": rejected_by, "by_name": rejecter_name, "at": now.isoformat(), "reason": (reason or "")[:300]}}
+    await db.tickets.update_one({"ticket_id": ticket_id}, upd)
     
     # Log activity
     await db.ticket_activity.insert_one({
@@ -2683,7 +2865,10 @@ async def get_ticket_dashboard_overview(viewer_id: str):
 async def get_my_tickets(employee_id: str, role: str = "employee"):
     """Get tickets relevant to a user — always scoped to their own tickets (created by / assigned to them).
     pt.536 — every unfinished ticket comes back (the list filters + sorts them); finished ones only the latest 50."""
-    return await _worklist({"$or": [{"created_by": employee_id}, {"assigned_to": employee_id}, {"looped_in.employee_id": employee_id}, {"training.loop_ids": employee_id}]})  # pt.538 — + tickets I was looped into · pt.612 — + training tickets I am kept in the loop on
+    todo = await po_todo_ticket_ids(employee_id)   # + tickets whose approved purchase waits for a PO I raise
+    rows = await _worklist({"$or": [{"created_by": employee_id}, {"assigned_to": employee_id}, {"looped_in.employee_id": employee_id}, {"training.loop_ids": employee_id},
+                                    *([{"ticket_id": {"$in": todo}}] if todo else [])]})  # pt.538 — + tickets I was looped into · pt.612 — + training tickets I am kept in the loop on
+    return _stamp_po_todo(rows, todo)
 
 @router.get("/it-engineers")
 async def get_it_engineers():

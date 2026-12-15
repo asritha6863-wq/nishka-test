@@ -4,6 +4,8 @@
 - POST /api/ai/voice/speak {text}  → {url, chars, cached}           OpenAI gpt-4o-mini-tts (steerable, calm delivery),
                                                                      falls back to tts-1-hd; mp3 cached in `ai_tts_cache`
 - GET  /api/ai/voice/audio/{key}.mp3?_tk=…                          5-minute download token (never the session token)
+- GET  /api/ai/voice/wa/{code}.mp3 | .ogg                           pt.640 — a WhatsApp answer, spoken (no sign-in: a 48-character
+                                                                     random code, kept 7 days); .ogg is the voice note WhatsApp plays
 """
 import hashlib
 import logging
@@ -34,10 +36,15 @@ TTS_INSTRUCTIONS = ("Speak as a calm, confident retail operations advisor briefi
                     "Pause briefly between bullet points; no theatrical emphasis.")
 STT_PROMPT = ("Nishka Jewellery, Nishka One. Stores: Karama, Musaffah, Hamdan, Barsha, Al Quoz, Safari Mall. "
               "Terms: GP, gross profit, turnover, walk-ins, scheme customers, overdue, Direct, incentive slab, AED, SOP.")
+# pt.640 — WhatsApp voice messages: English or Malayalam. Without the Malayalam words the reader often writes Malayalam speech in Tamil script.
+STT_PROMPT_ML = ("A work question to Nishka One (Nishka Jewellery), spoken in English or in Malayalam. Malayalam speech is written in Malayalam script (മലയാളം), English speech in English. "
+                 "Stores: Karama കരാമ, Musaffah മുസഫ, Hamdan ഹംദാൻ, Barsha ബർഷ, Al Quoz അൽ ഖൂസ്, Safari Mall. "
+                 "Terms: sale സെയിൽ, sales സെയിൽസ്, ticket ടിക്കറ്റ്, helpdesk, stock സ്റ്റോക്ക്, duty ഡ്യൂട്ടി, scheme സ്കീം, GP, gross profit, turnover, walk-ins, overdue, incentive, AED, SOP.")
 MIN_BYTES = 2048
 MAX_BYTES = 25 * 1024 * 1024
-ALLOWED_EXT = {".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".wav", ".webm"}
+ALLOWED_EXT = {".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".wav", ".webm", ".ogg", ".flac"}
 AUDIO_PREFIX = "/api/ai/voice/audio/"
+WA_AUDIO, WA_PREFIX, WA_KEEP_DAYS = "ai_wa_audio", "/api/ai/voice/wa/", 7
 
 
 def _ext(name: str, content_type: str) -> str:
@@ -45,7 +52,7 @@ def _ext(name: str, content_type: str) -> str:
     if ext in ALLOWED_EXT:
         return ext
     ct = (content_type or "").lower()
-    for k, v in (("webm", ".webm"), ("mp4", ".m4a"), ("m4a", ".m4a"), ("aac", ".m4a"), ("wav", ".wav"), ("mpeg", ".mp3"), ("mp3", ".mp3")):
+    for k, v in (("ogg", ".ogg"), ("opus", ".ogg"), ("webm", ".webm"), ("mp4", ".m4a"), ("m4a", ".m4a"), ("aac", ".m4a"), ("wav", ".wav"), ("mpeg", ".mp3"), ("mp3", ".mp3")):
         if k in ct:
             return v
     return ".m4a"
@@ -61,29 +68,35 @@ async def transcribe(request: Request, audio: UploadFile = File(...), language: 
         return {"text": "", "reason": "too_short", "model": STT_MODEL}
     if len(raw) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="Recording too long (25 MB limit)")
+    try:
+        text = await transcribe_bytes(raw, _ext(audio.filename or "", audio.content_type or ""), language)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ai-voice] transcribe failed: %s", e)
+        raise HTTPException(status_code=502, detail="Could not understand the recording — please try again")
+    return {"text": text, "reason": None if text else "no_speech", "model": STT_MODEL}
+
+
+async def transcribe_bytes(raw: bytes, ext: str, language: Optional[str] = None, prompt: str = STT_PROMPT) -> str:
+    """A recording → what was said (the app's microphone and, pt.639, a WhatsApp voice message). Raises when the audio cannot be read."""
     from emergentintegrations.llm.openai import OpenAISpeechToText
     stt = OpenAISpeechToText(api_key=llm_key())
     path = None
     try:
-        with tempfile.NamedTemporaryFile(suffix=_ext(audio.filename or "", audio.content_type or ""), delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
             tmp.write(raw)
             path = tmp.name
         with open(path, "rb") as fh:
-            kwargs: Dict[str, Any] = {"file": fh, "model": STT_MODEL, "response_format": "json", "prompt": STT_PROMPT, "temperature": 0}
+            kwargs: Dict[str, Any] = {"file": fh, "model": STT_MODEL, "response_format": "json", "prompt": prompt, "temperature": 0}
             if language and re.fullmatch(r"[a-z]{2}", language.lower()):
                 kwargs["language"] = language.lower()
             resp = await stt.transcribe(**kwargs)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("[ai-voice] transcribe failed: %s", e)
-        raise HTTPException(status_code=502, detail="Could not understand the recording — please try again")
     finally:
         if path:
             try:
                 os.unlink(path)
             except OSError:
                 pass
-    text = (getattr(resp, "text", None) or (resp.get("text") if isinstance(resp, dict) else "") or "").strip()
-    return {"text": text, "reason": None if text else "no_speech", "model": STT_MODEL}
+    return (getattr(resp, "text", None) or (resp.get("text") if isinstance(resp, dict) else "") or "").strip()
 
 
 # ── text to speech ───────────────────────────────────────────────────
@@ -156,6 +169,60 @@ async def speak(body: Speak, request: Request):
             "model": hit.get("model"), "cached": cached}
 
 
+# ── pt.640 — a WhatsApp answer, spoken ───────────────────────────────
+def to_voice_note(mp3: bytes) -> bytes:
+    """MP3 → Ogg / Opus (mono) — the format WhatsApp shows and plays as a voice note."""
+    import io
+
+    import av
+    out = io.BytesIO()
+    with av.open(io.BytesIO(mp3)) as src, av.open(out, "w", format="ogg") as dst:
+        st = dst.add_stream("libopus", rate=48000)
+        st.layout = "mono"
+        st.bit_rate = 32000
+        res = av.AudioResampler(format=st.format.name, layout="mono", rate=48000)
+        for frame in src.decode(audio=0):
+            for f in res.resample(frame):
+                for pkt in st.encode(f):
+                    dst.mux(pkt)
+        for f in res.resample(None):
+            for pkt in st.encode(f):
+                dst.mux(pkt)
+        for pkt in st.encode(None):
+            dst.mux(pkt)
+    return out.getvalue()
+
+
+async def spoken_answer(text: str, employee_id: str = "") -> Optional[Dict[str, Any]]:
+    """The text read aloud → {mp3, ogg, path, chars}: two links to the same recording (`ogg` = the WhatsApp voice note, `mp3` plays in any browser).
+    None when there is nothing to read or the voice could not be made — the answer then simply stays text."""
+    import asyncio
+    import secrets
+    say = clean_for_tts(text)[:4000]
+    if len(say) < 2 or not llm_key():
+        return None
+    try:
+        gen = await _generate(say)
+        ogg = await asyncio.to_thread(to_voice_note, gen["audio"])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[ai-voice] spoken answer failed: %s", e)
+        return None
+    code = secrets.token_hex(24)
+    await db[WA_AUDIO].insert_one({"code": code, "mp3": gen["audio"], "ogg": ogg, "chars": len(say), "employee_id": employee_id, "model": gen["model"],
+                                   "created_at": datetime.now(timezone.utc)})
+    base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("REACT_APP_BACKEND_URL") or "").rstrip("/") + WA_PREFIX + code
+    return {"mp3": base + ".mp3", "ogg": base + ".ogg", "path": WA_PREFIX + code, "chars": len(say), "bytes": len(ogg)}
+
+
+@router.api_route("/wa/{name}", methods=["GET", "HEAD"])
+async def wa_audio(name: str):
+    m = re.fullmatch(r"([0-9a-f]{48})\.(mp3|ogg)", name)
+    d = await db[WA_AUDIO].find_one({"code": m.group(1)}, {"_id": 0, m.group(2): 1}) if m else None
+    if not d or not d.get(m.group(2)):
+        raise HTTPException(status_code=404, detail="This voice reply is no longer kept — please ask the question again")
+    return Response(content=bytes(d[m.group(2)]), media_type="audio/mpeg" if m.group(2) == "mp3" else "audio/ogg", headers={"Cache-Control": "private, max-age=3600"})
+
+
 @router.get("/audio/{key}.mp3")
 async def audio(key: str, request: Request):
     if not re.fullmatch(r"[0-9a-f]{64}", key):
@@ -170,5 +237,7 @@ async def ensure_indexes() -> None:
     try:
         await db[CACHE].create_index("key", unique=True)
         await db[CACHE].create_index("created_at", expireAfterSeconds=7 * 24 * 3600)
+        await db[WA_AUDIO].create_index("code", unique=True)
+        await db[WA_AUDIO].create_index("created_at", expireAfterSeconds=WA_KEEP_DAYS * 24 * 3600)
     except Exception as e:  # noqa: BLE001
         logger.info("[ai-voice] index: %s", e)

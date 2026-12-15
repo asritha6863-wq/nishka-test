@@ -285,7 +285,7 @@ async def portal_part(b, errs):
     head, rule = await txt(pg, "tt-head"), await txt(pg, "tt-rule")
     n_people = await pg.locator("#tt-people option").count()
     ok("portal · Edit: every issue type line has a 'Goes to' and a 'Backup' box filled with the saved person, under headings, with the rule spelled out; people are picked from the staff list",
-       vals == [f"9012 - {DIR}", f"9011 - {MGR}", "", ""] and head.split() == ["Code", "Issue", "Priority", "SLA", "(h)", "Goes", "to", "Backup"]
+       vals == [f"9012 - {DIR}", f"9011 - {MGR}", "", ""] and head.split() == ["Code", "Issue", "Priority", "SLA", "(h)", "Goes", "to", "Backup", "Backup", "after", "(h)"]
        and "empty = the department's Level 1 in Ticket Routing" in rule and "Level 2 and Level 3 follow after the backup" in rule and "Tickets that are already open stay with whoever has them" in rule
        and await pg.get_attribute(T("tt-handler-Q638C"), "placeholder") == "Level 1" and n_people > 20, (vals, head, n_people))
     await pg.locator(T("tt-rule")).scroll_into_view_if_needed()

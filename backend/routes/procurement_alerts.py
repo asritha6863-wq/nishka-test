@@ -888,6 +888,13 @@ async def _loop():
                             logger.info("[proc-budget] %s request(s) within AED %s left the Budget Controller step: %s", len(bres["moved"]), bres["limit"], [m["number"] for m in bres["moved"]])
                     except Exception as e:  # noqa: BLE001
                         logger.warning("[proc-budget] releasing the waiting requests failed: %s", e)
+                    try:   # pt.645 — subscriptions: the month's bill raised by itself on the bill day, or the one-tap reminder
+                        from routes.procurement_subscriptions import run_subscriptions
+                        ures = await run_subscriptions()
+                        if ures.get("raised") or ures.get("reminded"):
+                            logger.info("[proc-subscriptions] %s bill(s) raised by themselves, %s reminder(s)", ures["raised"], ures["reminded"])
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("[proc-subscriptions] the daily check failed: %s", e)
                 res = await run_aging_check()
                 if res.get("nudged"):
                     logger.info("[proc-aging] nudged %s requisition(s)", res["nudged"])

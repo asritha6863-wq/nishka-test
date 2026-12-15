@@ -6,47 +6,72 @@ import { showAlert as notify } from '../../utils/dialog';
 import Colors from '../../constants/Colors';
 
 // pt.538 — loop in another department (the handler keeps the ticket) or hand it over (they become the owner)
+// Transfer — a colleague of the SAME department becomes the handler (never for payment-mode corrections: fixed owner)
 type Person = { employee_id: string; name: string; level: number; looped_in?: boolean; is_owner?: boolean };
 type Dept = { category: string; name: string; people: Person[] };
-type Opts = { departments: Dept[]; can_loop_in: boolean; can_hand_over: boolean; hand_over_blocked: string };
+type Colleague = { employee_id: string; name: string; designation?: string };
+type Opts = { departments: Dept[]; can_loop_in: boolean; can_hand_over: boolean; hand_over_blocked: string; dept?: string; can_transfer?: boolean; transfer_blocked?: string; colleagues?: Colleague[] };
+type ModeKey = 'transfer' | 'loop-in' | 'hand-over';
 export type Looped = { employee_id: string; name: string; department: string; category?: string; by_name?: string; at?: string; note?: string; done_at?: string; done_note?: string };
 
 export function HandoffModal({ visible, ticketId, onClose, onDone }: { visible: boolean; ticketId: string; onClose: () => void; onDone: () => void }) {
   const [opts, setOpts] = useState<Opts | null>(null);
-  const [mode, setMode] = useState<'loop-in' | 'hand-over'>('loop-in');
+  const [mode, setMode] = useState<ModeKey>('loop-in');
   const [pick, setPick] = useState<{ category: string; employee_id: string; name: string } | null>(null);
   const [note, setNote] = useState('');
+  const [find, setFind] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!visible) return;
-    setOpts(null); setPick(null); setNote(''); setMode('loop-in');
-    api.get(`/tickets/${ticketId}/handoff-options`).then((r) => setOpts(r.data)).catch((e) => { notify('Not available', e?.response?.data?.detail || 'Could not load departments'); onClose(); });
+    setOpts(null); setPick(null); setNote(''); setFind(''); setMode('loop-in');
+    api.get(`/tickets/${ticketId}/handoff-options`).then((r) => { setOpts(r.data); if (r.data?.can_transfer && (r.data.colleagues || []).length) setMode('transfer'); })
+      .catch((e) => { notify('Not available', e?.response?.data?.detail || 'Could not load departments'); onClose(); });
   }, [visible, ticketId]);
   const send = async () => {
     if (!pick) return;
     setBusy(true);
     try {
-      await api.post(`/tickets/${ticketId}/${mode}`, { target_id: pick.employee_id, category: pick.category, note: note.trim() });
-      notify(mode === 'loop-in' ? 'Looped in' : 'Handed over', mode === 'loop-in' ? `${pick.name} was asked to help — you still handle the ticket.` : `The ticket is now with ${pick.name}.`);
+      if (mode === 'transfer') await api.post(`/tickets/${ticketId}/transfer`, { to: pick.employee_id, note: note.trim() });
+      else await api.post(`/tickets/${ticketId}/${mode}`, { target_id: pick.employee_id, category: pick.category, note: note.trim() });
+      notify(mode === 'transfer' ? 'Transferred' : mode === 'loop-in' ? 'Looped in' : 'Handed over',
+        mode === 'transfer' ? `${pick.name} now handles the ticket and has been told.` : mode === 'loop-in' ? `${pick.name} was asked to help — you still handle the ticket.` : `The ticket is now with ${pick.name}.`);
       onDone();
     } catch (e: any) { notify('Not done', e?.response?.data?.detail || 'Please try again'); } finally { setBusy(false); }
   };
-  const Mode = ({ m, label, sub, disabled }: { m: 'loop-in' | 'hand-over'; label: string; sub: string; disabled?: boolean }) => (
-    <TouchableOpacity key={m} disabled={disabled} onPress={() => setMode(m)} style={[styles.mode, mode === m && styles.modeOn, disabled && { opacity: 0.45 }]} testID={`handoff-mode-${m}`}>
+  const Mode = ({ m, label, sub, disabled }: { m: ModeKey; label: string; sub: string; disabled?: boolean }) => (
+    <TouchableOpacity key={m} disabled={disabled} onPress={() => { setMode(m); setPick(null); }} style={[styles.mode, mode === m && styles.modeOn, disabled && { opacity: 0.45 }]} testID={`handoff-mode-${m}`}>
       <Ionicons name={mode === m ? 'radio-button-on' : 'radio-button-off'} size={18} color={Colors.primary} />
       <View style={{ flex: 1 }}><Text style={styles.modeLabel}>{label}</Text><Text style={styles.sub}>{sub}</Text></View>
     </TouchableOpacity>
   );
+  const dept = opts?.dept || 'the department';
+  const colleagues = (opts?.colleagues || []).filter((c) => !find.trim() || `${c.name} ${c.employee_id} ${c.designation || ''}`.toLowerCase().includes(find.trim().toLowerCase()));
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}><View style={styles.sheet} testID="handoff-modal">
-        <View style={styles.head}><Text style={styles.title}>Involve another department</Text><TouchableOpacity onPress={onClose} testID="handoff-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity></View>
+        <View style={styles.head}><Text style={styles.title}>Transfer or involve others</Text><TouchableOpacity onPress={onClose} testID="handoff-close"><Ionicons name="close" size={22} color="#64748B" /></TouchableOpacity></View>
         {!opts ? <ActivityIndicator color={Colors.primary} style={{ marginVertical: 30 }} /> : (
-          <ScrollView contentContainerStyle={{ paddingBottom: 10 }}>
+          <ScrollView contentContainerStyle={{ paddingBottom: 10 }} keyboardShouldPersistTaps="handled">
+            {Mode({ m: 'transfer', label: `Transfer — a colleague in ${dept} takes it`, sub: opts.can_transfer ? `They become the handler; ${dept} keeps the ticket and the person who raised it is told` : opts.transfer_blocked || 'Not possible for this ticket', disabled: !opts.can_transfer })}
             {Mode({ m: 'loop-in', label: 'Loop in — you keep it', sub: 'They are told on WhatsApp + app, see it in My Tickets and can reply on it' })}
-            {Mode({ m: 'hand-over', label: 'Hand over — they take it', sub: opts.can_hand_over ? 'They become the owner; the store is told who has it now' : opts.hand_over_blocked || 'Not possible for this ticket', disabled: !opts.can_hand_over })}
+            {Mode({ m: 'hand-over', label: 'Hand over — another department takes it', sub: opts.can_hand_over ? 'That department becomes the owner; the store is told who has it now' : opts.hand_over_blocked || 'Not possible for this ticket', disabled: !opts.can_hand_over })}
             <Text style={styles.label}>Who?</Text>
-            {opts.departments.map((d) => (
+            {mode === 'transfer' ? (
+              <View testID="handoff-colleagues">
+                {(opts.colleagues || []).length > 8 && <TextInput value={find} onChangeText={setFind} placeholder={`Search ${dept}`} style={[styles.input, { marginTop: 0, minHeight: 0, marginBottom: 8 }]} testID="handoff-colleague-search" />}
+                {!colleagues.length && <Text style={styles.sub} testID="handoff-colleagues-empty">{(opts.colleagues || []).length ? 'Nobody matches' : `Nobody else in ${dept} to transfer to`}</Text>}
+                <View style={styles.chips}>
+                  {colleagues.map((c) => {
+                    const on = pick?.employee_id === c.employee_id;
+                    return (
+                      <TouchableOpacity key={c.employee_id} onPress={() => setPick({ category: '', employee_id: c.employee_id, name: c.name })} style={[styles.chip, on && styles.chipOn]} testID={`handoff-colleague-${c.employee_id}`}>
+                        <Text style={[styles.chipText, on && { color: '#fff' }]}>{c.name.split(' ').slice(0, 2).join(' ')}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : opts.departments.map((d) => (
               <View key={d.category} style={styles.dept} testID={`handoff-dept-${d.category}`}>
                 <Text style={styles.deptName}>{d.name}</Text>
                 <View style={styles.chips}>
@@ -62,11 +87,11 @@ export function HandoffModal({ visible, ticketId, onClose, onDone }: { visible: 
                 </View>
               </View>
             ))}
-            <TextInput value={note} onChangeText={setNote} placeholder="What do you need from them? (optional)" style={styles.input} multiline testID="handoff-note" />
+            <TextInput value={note} onChangeText={setNote} placeholder={mode === 'transfer' ? 'Why are you transferring it? (optional)' : 'What do you need from them? (optional)'} style={styles.input} multiline testID="handoff-note" />
           </ScrollView>
         )}
         <TouchableOpacity disabled={!pick || busy} onPress={send} style={[styles.send, (!pick || busy) && { opacity: 0.5 }]} testID="handoff-send">
-          <Text style={styles.sendText}>{busy ? 'Sending…' : mode === 'loop-in' ? `Loop in${pick ? ' ' + pick.name.split(' ')[0] : ''}` : `Hand over${pick ? ' to ' + pick.name.split(' ')[0] : ''}`}</Text>
+          <Text style={styles.sendText}>{busy ? 'Sending…' : mode === 'transfer' ? `Transfer${pick ? ' to ' + pick.name.split(' ')[0] : ''}` : mode === 'loop-in' ? `Loop in${pick ? ' ' + pick.name.split(' ')[0] : ''}` : `Hand over${pick ? ' to ' + pick.name.split(' ')[0] : ''}`}</Text>
         </TouchableOpacity>
       </View></View>
     </Modal>

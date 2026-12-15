@@ -319,6 +319,10 @@ from routes import procurement_suppliers_import  # pt.378 — supplier master im
 app.include_router(procurement_suppliers_import.router)
 from routes import procurement_po_docs  # pt.343 — PO logo, signature readiness, e-mail PO to supplier, supplier PO history
 app.include_router(procurement_po_docs.router)
+from routes import procurement_supplier_dedupe  # pt.643 — one company, one supplier card (same-company check, merge, 'not a supplier' names)
+app.include_router(procurement_supplier_dedupe.router)
+from routes import procurement_subscriptions  # pt.645 — subscriptions: listed once, the monthly bill raised by itself or with one tap
+app.include_router(procurement_subscriptions.router)
 from routes import procurement_po_signed  # pt.554 — supplier's signed & stamped PO copy (kept on record; counts as acceptance)
 app.include_router(procurement_po_signed.router)
 from routes import procurement_bankcheck, procurement_topups, procurement_import_dash  # pt.556 — bank check on bills · budget top-ups · import PO dashboard
@@ -361,6 +365,10 @@ from routes import ticket_actions  # pt.326 — quick replies · store reopen ·
 app.include_router(ticket_actions.router)
 from routes import ticket_handoff  # noqa: E402  pt.538 — loop in another department / hand over
 app.include_router(ticket_handoff.router)
+from routes import ticket_purchase_gate  # noqa: E402  pt.650 — Supply Chain purchase: the SCM head approves → Procurement takes it over
+app.include_router(ticket_purchase_gate.router)
+from routes import ticket_item_handover  # noqa: E402  pt.650 — an item was handed over: who received it · confirm or close
+app.include_router(ticket_item_handover.router)
 from routes import ticket_training  # noqa: E402  pt.612 — training tickets: escalate to the L&D planner · training date + plan
 app.include_router(ticket_training.router)
 from routes import ticket_training_after  # noqa: E402  pt.614 — training feedback · monthly attendance report · rebook the staff who missed
@@ -475,6 +483,8 @@ from routes import wa_links  # pt.547 — short uniform WhatsApp links (/l/<code
 app.include_router(wa_links.router)
 from routes import ticket_approval_speed  # pt.508 — Helpdesk approval speed (manager / director steps, slowest first)
 app.include_router(ticket_approval_speed.router)
+from routes import ticket_workload  # pt.639 — open tickets per person and issue type · 'Spread the load' between the Level 1 people
+app.include_router(ticket_workload.router)
 from routes import ticket_mistakes  # pt.516 — Helpdesk "who made the most mistakes" report
 app.include_router(ticket_mistakes.router)
 from routes import push_web  # pt.425 — browser / phone push subscriptions + storage health
@@ -1001,6 +1011,11 @@ async def _deferred_boot():
             logger.info("[tasks] recurring migration: %s", await migrate_legacy_recurring())
         except Exception as _tm:  # noqa: BLE001
             logger.warning("[tasks] status migration failed: %s", _tm)
+        try:   # pt.644 — requests changed while they waited (a store issue turned into a bill …): approval steps + approver put right once
+            from routes.procurement import repair_routes
+            await repair_routes()
+        except Exception as _rr:  # noqa: BLE001
+            logger.warning("[procurement] route repair failed: %s", _rr)
         if SAFETY_MODE_ENABLED:
             logger.warning(
                 "[safety-mode] SAFETY_MODE=true — ALL background schedulers are "

@@ -85,9 +85,10 @@ async def rule_part():
                                                  ("general", "General Support", "058"), ("hr_admin", "HR Department", "058"), ("it_software", "IT Department", "019"),
                                                  ("maintenance", "Maintenance Department", "105"), ("inventory_general", "Inventory Department", "006"), ("finance", "Finance Department", "081"),
                                                  ("operations", "Operations Department", "110"), ("investment", "Investment Department", "109"))}
-    ok("gold and diamond tickets: Vibin (006) and 007 · marketing: Nithin (005) and 007 · maintenance and general inventory: 007 only · HR, Finance, Operations, Investment, General: nobody (pt.627)",
-       got == {"inventory_gold": ["006", "007"], "inventory_diamond": ["006", "007"], "marketing": ["005", "007"], "general": [], "hr_admin": [],
-               "it_software": ["007", "019", "113", "9001"], "maintenance": ["007"], "inventory_general": ["007"], "finance": [], "operations": [], "investment": []}, got)
+    ok("marketing: Nithin (005) and 007 · maintenance: 007 only · HR, Finance, Operations, Investment, General: nobody (pt.627) · gold, diamond and general inventory: nobody sends them straight "
+       "to Procurement any more — Vibin approves the purchase on the ticket first, then the person in Procurement who has it raises the request (pt.650, covered by t650)",
+       got == {"inventory_gold": [], "inventory_diamond": [], "marketing": ["005", "007"], "general": [], "hr_admin": [],
+               "it_software": ["007", "019", "113", "9001"], "maintenance": ["007"], "inventory_general": [], "finance": [], "operations": [], "investment": []}, got)
     st = {"closed": {**it, "status": "closed"}, "with procurement": {**it, "status": "pending_procurement"}, "request open": {**it, "linked_pr": {"status": "pending_finance"}},
           "request cancelled": {**it, "linked_pr": {"status": "cancelled"}}, "own ticket": {**it, "created_by": "019"}, "no decision": {**it, "hardware_decision": None},
           "repair": {**it, "hardware_decision": {"decision": "repair"}}, "software": {**it, "category": "it_software", "hardware_decision": None, "status": "approved"}, "as it is": it}

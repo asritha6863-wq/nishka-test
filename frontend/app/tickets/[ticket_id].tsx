@@ -31,6 +31,9 @@ import { TicketAlerts } from '../../components/tickets/TicketAlerts';
 import { HandoffModal, LoopedInList, Looped } from '../../components/tickets/HandoffModal';
 import { TrainingPanel } from '../../components/tickets/TrainingPanel';
 import { PaymentCorrectionCard } from '../../components/tickets/PaymentCorrectionCard';
+import { PurchaseGateCard } from '../../components/tickets/PurchaseGateCard';
+import { ItemHandoverCard } from '../../components/tickets/ItemHandoverCard';
+import { ProcActionCard } from '../../components/tickets/ProcActionCard';
 import { SimPackageCard } from '../../components/tickets/SimPackageCard';
 import { RatingStrip } from '../../components/tickets/RatingStrip';
 import { LowRatingFollowUp } from '../../components/tickets/LowRatingFollowUp';
@@ -301,7 +304,18 @@ export default function TicketDetailPage() {
   const isHardware = ticket?.category === 'it_hardware';
   const decision = ticket?.hardware_decision?.decision;
   const decisionOpen = !!ticket && isITSide && isHardware && !prOpen && ['open', 'approved', 'assigned', 'in_progress', 'waiting_user', 'escalated'].includes(ticket.status);
-  const canSendToProcurement = !!(ticket as any)?.can_send_to_procurement;   // pt.626 — decided by the server: the IT team on IT tickets, 007, Vibin (gold / diamond), Nithin (marketing)
+  const canSendToProcurement = !!(ticket as any)?.can_send_to_procurement;   // pt.626 — decided by the server: the IT team on IT tickets, 007, Nithin (marketing); pt.650 — Supply Chain: the person in Procurement who has the approved purchase
+  const gate = (ticket as any)?.purchase_gate_state;   // pt.650 — Supply Chain purchase: the SCM head approves → Procurement takes it over
+  const openProcModal = () => {
+    const kinds: string[] = (ticket as any)?.device_kinds || [];
+    setProcLines(kinds.length > 1 ? linesFor(kinds, (ticket as any).sim_details?.it?.text?.replace('IT picked ', '') || (ticket as any).sim_details?.text) : []);
+    setProcDesc(ticket?.device_name || (gate?.approved ? ticket?.title : ticket?.type_name) || '');
+    setShowProcModal(true);
+  };
+  // pt.650 — who is asked to confirm by name (a hand-over's receiver · a Head Office requester) instead of 'the store'
+  const askedName = String((ticket as any)?.confirmation?.person_name || '').split(' ')[0];
+  const received = !!(ticket as any)?.confirmation?.received;
+  const sendLabel = ticket?.store_id === 'HO' ? `Finish & ask ${String(ticket?.created_by_name || 'the requester').split(' ')[0]} to confirm` : 'Finish & send to store';
 
   const notify = (title: string, msg: string) => {
     if (Platform.OS === 'web') window.alert(msg);
@@ -424,7 +438,7 @@ export default function TicketDetailPage() {
     try {
       const ids = await uploadFixPhotos(ticket_id!, user!.employee_id, fix.value);
       await ticketAPI.resolve(ticket_id!, user!.employee_id, resolution, rootCause, ids);
-      notify('Finished', 'Sent to the store for confirmation — with the before / after screenshots');
+      notify('Finished', `${ticket?.store_id === 'HO' ? `${String(ticket?.created_by_name || 'The requester').split(' ')[0]} is asked to confirm` : 'Sent to the store for confirmation'} — with the before / after screenshots`);
       setShowResolveModal(false);
       setResolution('');
       setRootCause('');
@@ -622,18 +636,18 @@ export default function TicketDetailPage() {
           testID="resolve-ticket-btn"
         >
           <Ionicons name="checkmark-done" size={20} color="#fff" />
-          <Text style={styles.actionButtonText}>Finish & send to store</Text>
+          <Text style={styles.actionButtonText}>{sendLabel}</Text>
         </TouchableOpacity>
       );
     }
 
     // pt.306 — IT hands a hardware / software need over to Procurement (becomes a Purchase Request)
-    if (canSendToProcurement) {
+    if (canSendToProcurement && !gate?.approved) {
       buttons.push(
         <TouchableOpacity
           key="send-to-procurement"
           style={[styles.actionButton, styles.procButton]}
-          onPress={() => { const kinds: string[] = (ticket as any).device_kinds || []; setProcLines(kinds.length > 1 ? linesFor(kinds, (ticket as any).sim_details?.it?.text?.replace('IT picked ', '') || (ticket as any).sim_details?.text) : []); setProcDesc(ticket.device_name || ticket.type_name || ''); setShowProcModal(true); }}
+          onPress={openProcModal}
           disabled={actionLoading}
           data-testid="send-to-procurement-btn"
           testID="send-to-procurement-btn"
@@ -663,7 +677,7 @@ export default function TicketDetailPage() {
     
     // Store Confirmation buttons when pending_confirmation (setup tickets: Confirm receipt lives in the hand-over card)
     const escalatedConfirm = !!ticket.confirmation?.escalated;
-    const mayConfirm = escalatedConfirm ? (isAdminLike || (ticket.confirmation?.confirmers || []).some((p) => p.employee_id === user.employee_id)) : ticket.created_by === user.employee_id;
+    const mayConfirm = (escalatedConfirm ? (isAdminLike || (ticket.confirmation?.confirmers || []).some((p) => p.employee_id === user.employee_id)) : ticket.created_by === user.employee_id) || !!(ticket.confirmation as any)?.person_may_confirm;
     if (ticket.status === 'pending_confirmation' && mayConfirm && !ticket.setup_for_pr) {
       buttons.push(
         <TouchableOpacity
@@ -674,7 +688,7 @@ export default function TicketDetailPage() {
           testID="confirm-fixed-btn"
         >
           <Ionicons name="checkmark-circle" size={20} color="#fff" />
-          <Text style={styles.actionButtonText}>Yes, Issue Fixed</Text>
+          <Text style={styles.actionButtonText}>{received ? 'Yes, received' : 'Yes, Issue Fixed'}</Text>
         </TouchableOpacity>
       );
       buttons.push(
@@ -686,7 +700,7 @@ export default function TicketDetailPage() {
           testID="reject-resolution-btn"
         >
           <Ionicons name="close-circle" size={20} color="#fff" />
-          <Text style={styles.actionButtonText}>No, Still Broken</Text>
+          <Text style={styles.actionButtonText}>{received ? 'Not received' : 'No, Still Broken'}</Text>
         </TouchableOpacity>
       );
     }
@@ -737,7 +751,7 @@ export default function TicketDetailPage() {
             <View style={styles.statusHeader}>
               <Chip
                 status={ticket.status}
-                label={STATUS_LABELS[ticket.status] || ticket.status}
+                label={ticket.status === 'pending_confirmation' && askedName ? `Awaiting ${askedName}'s confirmation` : STATUS_LABELS[ticket.status] || ticket.status}
                 dot
                 testID={`ticket-status-${ticket.status}`}
               />
@@ -785,6 +799,12 @@ export default function TicketDetailPage() {
 
             {/* pt.341 — "Where is my request?" — ticket hops + Procurement steps + delivery in one strip */}
             <RequestTimeline timeline={(ticket as any).timeline} />
+            {/* the purchase behind this ticket is approved and I raise its PO → the next step, right here */}
+            <ProcActionCard action={(ticket as any).proc_action} />
+            {/* pt.650 — Supply Chain purchase: the SCM head approves → with Procurement (take over · item & price) */}
+            <PurchaseGateCard ticketId={ticket.ticket_id} state={gate} onRaise={openProcModal} onDone={loadTicket} />
+            {/* pt.650 — an item was handed over: who received it · they confirm, or it closes on the record */}
+            <ItemHandoverCard ticketId={ticket.ticket_id} employeeId={user?.employee_id || ''} state={(ticket as any).item_handover_state} onDone={loadTicket} />
 
             {/* pt.329 — payment-mode correction details + the owner's "Corrected in JewelStep" action */}
             {isPm && <PaymentCorrectionCard ticket={ticket} employeeId={user?.employee_id || ''} isAdmin={isAdminLike} onDone={loadTicket} />}
@@ -814,7 +834,7 @@ export default function TicketDetailPage() {
                 <Text style={styles.confirmTxt}>
                   {ticket.confirmation.stage_label || "Waiting for the store's confirmation"} · {Math.floor(ticket.confirmation.waiting_hours || 0)} h since IT finished
                   {ticket.confirmation.nudges ? ` · ${ticket.confirmation.nudges} reminder${ticket.confirmation.nudges > 1 ? 's' : ''} sent` : ''}
-                  <Text testID="ticket-confirmation-ladder">{ticket.confirmation.escalated
+                  <Text testID="ticket-confirmation-ladder">{(ticket.confirmation as any).note ? `\n${(ticket.confirmation as any).note}` : ticket.confirmation.escalated
                     ? `\nStays open until ${(ticket.confirmation.confirmers || []).map((p) => p.name).join(' or ')} confirms it — the store can no longer close it.`
                     : `\nStore head from ${ticket.confirmation.head_from_ddmm || '—'} · not confirmed by ${ticket.confirmation.fine_on_ddmm || '—'} → store manager + store head fined, goes to Mr. Javeed — then it stays open until he confirms`}</Text>
                   {(ticket.confirmation.mails || []).map((m: any, i: number) => (
@@ -824,7 +844,7 @@ export default function TicketDetailPage() {
               </View>
             )}
             {ticket.status === 'pending_confirmation' && (isAdminLike || user?.employee_id === '007' || [ticket.assigned_to, (ticket as any).resolved_by].includes(user?.employee_id)) && (
-              <ResendConfirmMail ticketId={ticket.ticket_id} onDone={loadTicket} />
+              <ResendConfirmMail ticketId={ticket.ticket_id} onDone={loadTicket} who={askedName ? askedName.charAt(0) + askedName.slice(1).toLowerCase() : ''} />
             )}
             {ticket.confirm_mode === 'timeout' && (
               <View style={styles.confirmCard} testID="ticket-auto-closed-hint">
@@ -858,7 +878,7 @@ export default function TicketDetailPage() {
             {canResolve && !['closed', 'rejected', 'cancelled'].includes(ticket.status) && (
               <TouchableOpacity style={styles.handoffBtn} onPress={() => setShowHandoff(true)} testID="handoff-open">
                 <Ionicons name="people-circle-outline" size={18} color={Colors.primary} />
-                <Text style={styles.handoffText}>Loop in or hand over to another department</Text>
+                <Text style={styles.handoffText}>{ticket.fixed_owner ? 'Loop in another department' : 'Transfer to a colleague, loop in or hand over'}</Text>
                 <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
               </TouchableOpacity>
             )}
@@ -1020,6 +1040,7 @@ export default function TicketDetailPage() {
                         : 'The item is in — complete the setup / hand-over and resolve this ticket.')
                       : ticket.status === 'closed' ? 'Delivered — this ticket is closed.'
                       : ['cancelled', 'rejected'].includes(ticket.linked_pr.status) ? 'Back with IT — resolve it here, or send to Procurement again if a purchase is still needed.'
+                      : ticket.linked_pr.status === 'approved' && !ticket.linked_pr.po_number ? 'Fully approved — the purchase order is being raised; the ticket closes automatically once the item is delivered.'
                       : 'Procurement is handling this request; the ticket closes automatically once the item is delivered.'}
                   </Text>
                 </View>
@@ -1293,7 +1314,7 @@ export default function TicketDetailPage() {
               {actionLoading ? (
                 <ActivityIndicator size="small" color="#fff" />
               ) : (
-                <Text style={styles.modalButtonText}>Finish & send to store</Text>
+                <Text style={styles.modalButtonText}>{sendLabel}</Text>
               )}
             </TouchableOpacity>
           </ScrollView>
@@ -1305,13 +1326,13 @@ export default function TicketDetailPage() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent} testID="send-to-procurement-modal">
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Send to Procurement</Text>
+              <Text style={styles.modalTitle}>{gate?.approved ? 'Raise the purchase request' : 'Send to Procurement'}</Text>
               <TouchableOpacity onPress={() => setShowProcModal(false)} testID="send-to-procurement-close">
                 <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
             <Text style={styles.procHint}>
-              Raises a Purchase Request on behalf of {ticket.created_by_name}. Their Line Manager approves the need first, then the normal approval chain runs. This ticket moves to “With Procurement”.
+              {gate?.approved ? `${gate.approved.by_name} approved this purchase on the ticket. ` : ''}Raises a Purchase Request on behalf of {ticket.created_by_name}. Their Line Manager approves the need first, then the normal approval chain runs. This ticket moves to “With Procurement”.
             </Text>
             {procLines.length > 0 ? <ProcurementLines lines={procLines} onChange={setProcLines} /> : <>
             <Text style={styles.modalLabel}>Item *</Text>
@@ -1400,7 +1421,7 @@ export default function TicketDetailPage() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Confirm Resolution</Text>
+              <Text style={styles.modalTitle} testID="confirm-modal-title">{received ? 'Confirm you received it' : 'Confirm Resolution'}</Text>
               <TouchableOpacity onPress={() => setShowConfirmModal(false)}>
                 <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
@@ -1448,21 +1469,22 @@ export default function TicketDetailPage() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Reject Resolution</Text>
+              <Text style={styles.modalTitle} testID="reject-resolution-title">{received ? 'Not received' : 'Reject Resolution'}</Text>
               <TouchableOpacity onPress={() => setShowRejectResolutionModal(false)}>
                 <Ionicons name="close" size={24} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
-            <Text style={styles.modalLabel}>Why is the issue still not resolved? *</Text>
+            <Text style={styles.modalLabel}>{received ? 'What did you not receive? *' : 'Why is the issue still not resolved? *'}</Text>
             <TextInput
               style={styles.modalTextArea}
               value={rejectionReason}
               onChangeText={setRejectionReason}
-              placeholder="Describe what is still not working..."
+              placeholder={received ? 'e.g. nothing was given to me yet' : 'Describe what is still not working...'}
               placeholderTextColor={Colors.textDisabled}
               multiline
               numberOfLines={4}
               data-testid="rejection-reason-input"
+              testID="rejection-reason-input"
             />
             <TouchableOpacity 
               style={[styles.modalButton, styles.rejectModalButton]}

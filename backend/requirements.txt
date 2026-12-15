@@ -85,3 +85,4 @@ truststore==0.10.5
 fpdf2==2.9.0
 uharfbuzz==0.57.0
 python-pptx==1.0.2
+av==18.1.1

@@ -59,8 +59,9 @@ async def put_settings(body: LimitIn, request: Request):
 
 async def _it_team(ticket: dict, exclude: str) -> list:
     from routes.procurement_alerts import _contacts
-    r = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0, "level_1": 1, "level_2": 1}) or {}
-    ids = {str((r.get(k) or {}).get("employee_id") or "") for k in ("level_1", "level_2")} - {"", exclude}
+    from routes.ticket_type_route import level_1_ids
+    r = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0, "level_1": 1, "level_1_more": 1, "level_2": 1}) or {}
+    ids = ({str((r.get(k) or {}).get("employee_id") or "") for k in ("level_1", "level_2")} | level_1_ids(r)) - {"", exclude}
     creator = await db.users.find_one({"employee_id": ticket.get("created_by")}, {"_id": 0, "is_test_account": 1}) or {}
     q = {"employee_id": {"$in": list(ids)}, **({"is_test_account": True} if creator.get("is_test_account") else {})}
     return await _contacts(q) if ids else []

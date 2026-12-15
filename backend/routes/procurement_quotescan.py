@@ -21,9 +21,11 @@ from helpers import object_storage
 from helpers import proc_fx as fx
 from routes import procurement_alerts as alerts
 from routes import procurement_catalog as catalog
-from routes.procurement import (ConvertIn, PRLine, QuotationIn, QuoteLine, RequisitionIn, SupplierIn, _apply_quote_selection, _audit, _clean,
-                                _create_quotation, _ctx, _hist, _make_po, _now, _r2, _submit_fields, _who, create_requisition, get_settings, next_number)
+from routes.procurement import (PR_STAGES, ConvertIn, PRLine, QuotationIn, QuoteLine, RequisitionIn, SupplierIn, _apply_quote_selection, _audit, _can_source, _clean,
+                                _create_quotation, _ctx, _get_pr, _hist, _make_po, _now, _r2, _submit_fields, _who, create_requisition, get_settings, next_number,
+                                quote_variance)
 from routes.procurement_billscan import _match_supplier
+from helpers import supplier_same as same  # pt.643
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/procurement", tags=["procurement-quotescan"])
@@ -97,6 +99,28 @@ class CreateIn(BaseModel):
 
 class FromFileIn(BaseModel):
     file_id: str
+
+
+class AttachLine(BaseModel):
+    line_id: str                                              # the line of the EXISTING request this price is for
+    unit_price: float = Field(default=0, ge=0)                # net price per unit (after any discount, before VAT)
+    line_total: Optional[float] = Field(default=None, ge=0)   # lines priced as a whole
+    list_price: Optional[float] = Field(default=None, ge=0)
+    discount: Optional[float] = Field(default=None, ge=0)
+
+
+class AttachIn(BaseModel):
+    pr_id: str
+    supplier: CreateSupplier
+    quote_ref: Optional[str] = ""
+    quote_date: Optional[str] = None
+    valid_until: Optional[str] = None
+    payment_terms: Optional[str] = ""
+    delivery_days: Optional[int] = None
+    expected_delivery: Optional[str] = None
+    notes: Optional[str] = ""
+    lines: List[AttachLine]
+    create_po: Optional[bool] = False
 
 
 # ─────────────────────────────── reading the document ───────────────────────────────
@@ -318,7 +342,9 @@ async def _scan_file(doc: dict) -> dict:
         raise HTTPException(status_code=404, detail="File is not available in storage")
     pages = await run_in_threadpool(_to_png_pages, res[0], ext)
     fields = await _extract(pages)
-    fields["supplier_match"] = await _match_supplier(fields["supplier"].get("name"))
+    sup = fields["supplier"]   # pt.643 — an existing card is offered by name (spaces / capitals / LLC ignored), TRN, phone or company e-mail
+    hit = await same.same_company(sup.get("name") or "", sup.get("trn") or "", sup.get("phone") or "", sup.get("email") or "") if not same.is_placeholder(sup.get("name")) else None
+    fields["supplier_match"] = {"supplier_id": hit["supplier_id"], "name": hit["name"], "why": hit["why"]} if hit and hit["active"] else await _match_supplier(sup.get("name"))
     await _match_items(fields["lines"])
     cats = await catalog.list_categories()
     fields["category_suggest"] = catalog.suggest_category(" ".join(l["description"] for l in fields["lines"]) + " " + fields.get("notes", ""), cats) or "other"
@@ -377,13 +403,17 @@ def _used_text(u: dict) -> str:
 
 # ─────────────────────────────── endpoints ───────────────────────────────
 @router.post("/quote-scan/upload")
-async def quote_scan_upload(request: Request, file: UploadFile = File(...), via: str = "app"):
-    """Upload + read in one go → a pending scan the UI shows for review."""
+async def quote_scan_upload(request: Request, file: UploadFile = File(...), via: str = "app", pr_id: str = ""):
+    """Upload + read in one go → a pending scan the UI shows for review. `pr_id` = the quotation is for an EXISTING request
+    (whoever sources that request may scan for it, also without the Scan-quotation page)."""
     actor, settings, caps = await _ctx(request)
-    await _gate(actor, caps, settings)
+    if pr_id:
+        await _attach_pr(pr_id, actor, caps)
+    else:
+        await _gate(actor, caps, settings)
     doc = await catalog._store(file, actor, None)
     fields = await _scan_file(doc)
-    return await _save_scan(doc, fields, actor, via if via in ("web", "app") else "app")
+    return await _save_scan(doc, {**fields, "for_pr_id": pr_id or None}, actor, via if via in ("web", "app") else "app")
 
 
 @router.post("/quote-scan/from-file")
@@ -425,19 +455,27 @@ def _ensure_check(scan: dict) -> dict:
 
 
 @router.get("/quote-scan/{scan_id}")
-async def get_quote_scan(scan_id: str, request: Request):
+async def get_quote_scan(scan_id: str, request: Request, pr_id: str = ""):
     actor, settings, caps = await _ctx(request)
-    await _gate(actor, caps, settings)
+    head = await db[SCANS].find_one({"scan_id": scan_id}, {"_id": 0, "for_pr_id": 1, "status": 1}) or {}
+    target = pr_id or head.get("for_pr_id") or ""
+    pr = await _attach_pr(target, actor, caps) if target and head.get("status") == "pending" else None
+    if not target:
+        await _gate(actor, caps, settings)
     scan = _ensure_check(await _get_scan(scan_id, actor, caps))
     used = await already_used(scan.get("ref_no") or "", (scan.get("supplier") or {}).get("name") or "", (scan.get("supplier_match") or {}).get("supplier_id") or "") if scan.get("status") == "pending" else None
-    return {**scan, "already_used": used, "already_used_text": _used_text(used) if used else "", "direct_po": bool(caps["admin"]), "default_branch": str(actor.get("branch_id") or settings.get("ho_branch") or "HO").upper()}
+    if used and pr and used["pr_id"] == pr["pr_id"]:
+        used = None
+    return {**scan, "already_used": used, "already_used_text": _used_text(used) if used else "", "direct_po": bool(caps["admin"]), "default_branch": str(actor.get("branch_id") or settings.get("ho_branch") or "HO").upper(),
+            "attach": _attach_view(pr, scan, settings) if pr else None}
 
 
 @router.post("/quote-scan/{scan_id}/discard")
 async def discard_quote_scan(scan_id: str, request: Request):
     actor, settings, caps = await _ctx(request)
-    await _gate(actor, caps, settings)
     scan = await _get_scan(scan_id, actor, caps)
+    if not scan.get("for_pr_id"):   # a scan made for one request belongs to whoever sources that request
+        await _gate(actor, caps, settings)
     if scan["status"] != "pending":
         raise HTTPException(status_code=400, detail=f"This scan is already {scan['status']}")
     await db[SCANS].update_one({"scan_id": scan_id}, {"$set": {"status": "discarded", "updated_at": _now(), "discarded_by": _who(actor)}})
@@ -455,7 +493,11 @@ async def _supplier_for(body: CreateSupplier, actor: dict, ref: str) -> dict:
     name = (body.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Who is the quotation from? Pick a supplier or type the name")
-    sup = await db.proc_suppliers.find_one({"name_lc": name.lower()}, {"_id": 0})
+    same.require_real_name(name)   # pt.643 — 'Subscription' is not who the quotation is from
+    sup = await db.proc_suppliers.find_one({"name_lc": name.lower(), "merged_into": {"$in": [None, ""]}}, {"_id": 0})
+    if not sup:   # the same company printed another way ('PRO DYNAMICS' / 'Prodynamics', same TRN) is the card already on the list
+        hit = await same.same_company(name, body.trn or "", sure_only=True)
+        sup = await db.proc_suppliers.find_one({"supplier_id": hit["supplier_id"]}, {"_id": 0}) if hit else None
     if sup:
         return sup
     sup = {**SupplierIn(name=name, contact_person=body.contact_person or "", phone=body.phone or "", email=body.email or "", address=body.address or "", trn=body.trn or "",
@@ -498,6 +540,124 @@ async def create_from_scan(scan_id: str, body: CreateIn, request: Request):
         else:
             await db[SCANS].update_one({"scan_id": scan_id}, {"$set": {"status": "pending", "updated_at": _now()}})
         raise
+
+
+# ─────────────────────────────── a scanned quotation on an EXISTING request ───────────────────────────────
+async def _attach_pr(pr_id: str, actor: dict, caps: dict) -> dict:
+    """The request a scanned quotation goes on: a purchase still open (in approval or approved) without a PO, opened by someone who sources it."""
+    pr = await _get_pr(pr_id, actor, caps)
+    if not _can_source(pr, caps, actor):
+        raise HTTPException(status_code=403, detail="Only procurement, this request's Category Head or its PO owner can put a quotation on it")
+    if (pr.get("request_type") or "purchase") != "purchase":
+        raise HTTPException(status_code=400, detail="Quotations are for purchase requests")
+    if pr.get("po_id") or (pr.get("external_po") or {}).get("po_number"):
+        raise HTTPException(status_code=400, detail=f"{pr.get('number')} already has a purchase order")
+    if pr["status"] not in (*PR_STAGES, "approved"):
+        raise HTTPException(status_code=400, detail="Quotations can only be added to a submitted, open request")
+    return pr
+
+
+def _words(*parts) -> set:
+    return {w for p in parts for w in _norm(p or "").split() if len(w) > 1}
+
+
+def match_pr_lines(pr_lines: list, scan_lines: list) -> dict:
+    """{request line_id: scanned line} — by shared words (description / brand / model); what is left pairs up in order when the counts agree."""
+    left, out = list(range(len(scan_lines))), {}
+    for ln in pr_lines:
+        a = _words(ln.get("description"), ln.get("brand"), ln.get("model"))
+        best, score = None, 0.0
+        for j in left:
+            b = _words(scan_lines[j].get("description"), scan_lines[j].get("brand"), scan_lines[j].get("model"))
+            sc = len(a & b) / max(1, min(len(a), len(b)))
+            if sc > score:
+                best, score = j, sc
+        if best is not None and score >= 0.34:
+            out[ln["line_id"]] = scan_lines[best]
+            left.remove(best)
+    open_ = [ln for ln in pr_lines if ln["line_id"] not in out]
+    if open_ and len(open_) == len(left):
+        for ln, j in zip(open_, list(left)):
+            out[ln["line_id"]] = scan_lines[j]
+            left.remove(j)
+    out["_unmatched"] = [scan_lines[j] for j in left]
+    return out
+
+
+def _attach_view(pr: dict, scan: dict, settings: dict) -> dict:
+    """What the review screen shows in 'attach' mode: the request's own lines, each with the price read off the quotation."""
+    m = match_pr_lines(pr.get("lines") or [], scan.get("lines") or [])
+    rows = []
+    for ln in pr.get("lines") or []:
+        q = m.get(ln["line_id"])
+        rows.append({"line_id": ln["line_id"], "description": ln.get("description"), "brand": ln.get("brand") or "", "model": ln.get("model") or "", "qty": ln.get("qty"), "unit": ln.get("unit") or "pcs",
+                     "price_is_total": bool(ln.get("price_is_total")), "est_unit_price": ln.get("est_unit_price"), "est_total": ln.get("est_total"),
+                     "quoted": {k: q.get(k) for k in ("description", "qty", "unit_price", "list_price", "discount", "total")} if q else None})
+    return {"pr_id": pr["pr_id"], "number": pr.get("number"), "status": pr.get("status"), "branch": pr.get("branch"), "category_name": pr.get("category_name") or "",
+            "currency": fx.norm(pr.get("currency")), "fx_per_aed": float(pr.get("fx_per_aed") or 1), "vat_pct": fx.vat_pct_for(pr, settings),
+            "approved_total": pr.get("approved_est_total"), "est_total": pr.get("est_total"), "lines": rows,
+            "unmatched": [{"description": x.get("description"), "total": x.get("total")} for x in m["_unmatched"]], "can_create_po": pr.get("status") == "approved"}
+
+
+async def _fill_blanks(sup: dict, body: CreateSupplier, actor: dict) -> dict:
+    """A registered supplier with gaps (phone / e-mail / TRN / address / contact) takes them from the reviewed quotation — nothing on file is overwritten."""
+    add = {k: (getattr(body, k) or "").strip() for k in ("contact_person", "phone", "email", "address", "trn")}
+    add = {k: v for k, v in add.items() if v and not str(sup.get(k) or "").strip()}
+    if add:
+        await db.proc_suppliers.update_one({"supplier_id": sup["supplier_id"]}, {"$set": {**add, "updated_at": _now()}})
+        await _audit(actor, "supplier_updated", "supplier", sup["supplier_id"], sup.get("code") or "", "Filled from a scanned quotation: " + ", ".join(sorted(add)))
+    return {**sup, **add}
+
+
+@router.post("/quote-scan/{scan_id}/attach")
+async def attach_scan(scan_id: str, body: AttachIn, request: Request):
+    """Reviewed prices → a quotation on an EXISTING request (the file is attached, the quotation selected, the request re-priced).
+    A quotation above the approved amount is allowed — the difference is returned and written to the history. `create_po` also raises
+    the PO from it when the request is fully approved (its approvers are asked again when the total is higher)."""
+    actor, settings, caps = await _ctx(request)
+    pr = await _attach_pr(body.pr_id, actor, caps)
+    scan = await _get_scan(scan_id, actor, caps)
+    if scan["status"] != "pending":
+        raise HTTPException(status_code=400, detail=f"This scan is already {scan['status']}" + (f" ({scan.get('po_number') or scan.get('pr_number')})" if scan.get("pr_number") else ""))
+    if body.create_po and pr["status"] != "approved":
+        raise HTTPException(status_code=400, detail=f"{pr['number']} can become a purchase order only once it is fully approved — attach the quotation for now")
+    known = {ln["line_id"] for ln in pr["lines"]}
+    lines = [l for l in body.lines if l.line_id in known and ((l.line_total or 0) > 0 or (l.unit_price or 0) > 0)]
+    if not lines:
+        raise HTTPException(status_code=400, detail="Type the quoted price for at least one item of the request")
+    ref = (body.quote_ref or scan.get("ref_no") or "").strip()
+    used = await already_used(ref, body.supplier.name or (scan.get("supplier") or {}).get("name") or "", body.supplier.supplier_id or "")
+    if used and used["pr_id"] != pr["pr_id"]:
+        raise HTTPException(status_code=409, detail=_used_text(used))
+    if not await db[SCANS].find_one_and_update({"scan_id": scan_id, "status": "pending"}, {"$set": {"status": "creating", "updated_at": _now()}}):
+        raise HTTPException(status_code=409, detail="This scan is being saved already — refresh in a moment")
+    q = None
+    try:
+        sup = await _fill_blanks(await _supplier_for(body.supplier, actor, ref), body.supplier, actor)
+        terms = (body.payment_terms or "").strip() or sup.get("payment_terms") or ""
+        q = await _create_quotation(pr, sup, QuotationIn(supplier_id=sup["supplier_id"], quote_ref=ref, quote_date=body.quote_date or scan.get("doc_date"), valid_until=body.valid_until or scan.get("valid_until"),
+                                                          delivery_days=body.delivery_days, payment_terms=terms, notes=(body.notes or "").strip() or "Read from the scanned quotation",
+                                                          lines=[QuoteLine(line_id=l.line_id, unit_price=l.unit_price, line_total=l.line_total, list_price=l.list_price, discount=l.discount) for l in lines]), actor, settings)
+        fdoc = await db[catalog.FILES].find_one({"file_id": scan["file_id"]}, {"_id": 0})
+        if fdoc and not any(a.get("file_id") == scan["file_id"] for a in pr.get("attachments") or []):
+            await db[catalog.FILES].update_one({"file_id": scan["file_id"]}, {"$set": {"pr_id": pr["pr_id"]}})
+            await db.proc_requisitions.update_one({"pr_id": pr["pr_id"]}, {"$push": {"attachments": {**catalog.public_file(fdoc), "kind": "quote"}}})
+        await _apply_quote_selection(pr, q, actor, "scanned quotation")
+    finally:
+        await db[SCANS].update_one({"scan_id": scan_id}, {"$set": {"status": "created", "mode": "attached", "pr_id": pr["pr_id"], "pr_number": pr["number"], "updated_at": _now()} if q
+                                                         else {"status": "pending", "updated_at": _now()}})
+    po, po_error = None, ""
+    if body.create_po:
+        expected = body.expected_delivery or ((datetime.now(timezone.utc) + timedelta(days=int(body.delivery_days))).date().isoformat() if body.delivery_days else None)
+        try:
+            fresh = await _get_pr(pr["pr_id"], actor, caps)
+            po = await _make_po(fresh, ConvertIn(quote_id=q["quote_id"], expected_delivery=expected, payment_terms=terms, notes=(body.notes or "").strip()), actor, settings, q["quote_id"])
+            await db[SCANS].update_one({"scan_id": scan_id}, {"$set": {"mode": "po_created", "po_id": po["po_id"], "po_number": po["number"], "updated_at": _now()}})
+        except HTTPException as e:   # the quotation is on the request; the PO can still be raised from the request itself
+            po_error = str(e.detail)
+    out = await db.proc_requisitions.find_one({"pr_id": pr["pr_id"]}, {"_id": 0})
+    return {"mode": "po_created" if po else "attached", "pr": _clean(out), "po": _clean(po) if po else None, "po_error": po_error,
+            "quote": {"quote_id": q["quote_id"], "supplier_name": q["supplier_name"], "total": q["total"], "currency": q["currency"]}, "variance": quote_variance(out, q)}
 
 
 def _net(ln: CreateLine) -> float:

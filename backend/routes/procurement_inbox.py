@@ -260,7 +260,8 @@ def _fresh(received) -> bool:
 
 async def poll_once(manual: bool = False) -> dict:
     """One pass over the Nishka One inbox since the cursor; safe on two pods (each message is claimed once)."""
-    from routes.travel_hotel_inbox import _get, _mailbox, configured
+    from routes import procurement_subscription_mail as sub_mail   # pt.646 — a seller's invoice forwarded by staff joins the subscription's bill
+    from routes.travel_hotel_inbox import _attachments, _get, _mailbox, configured
     if not configured():
         return {"configured": False}
     if _lock.locked():
@@ -274,10 +275,11 @@ async def poll_once(manual: bool = False) -> dict:
         newest = since
         await db[SEEN].create_index("msg_id", unique=True)
         try:
+            sub_ctx = await sub_mail.context()
             async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=10.0)) as client:
                 url, params, pages = f"/users/{mb}/mailFolders/inbox/messages", {
                     "$filter": f"receivedDateTime gt {since}", "$orderby": "receivedDateTime asc", "$top": "50",
-                    "$select": "id,receivedDateTime,subject,from,uniqueBody,body"}, 0
+                    "$select": "id,receivedDateTime,subject,from,uniqueBody,body,hasAttachments"}, 0
                 while url and pages < 6:
                     page = await _get(client, url, params=params, headers={"Prefer": 'IdType="ImmutableId", outlook.body-content-type="text"'})
                     params, pages = None, pages + 1
@@ -287,7 +289,10 @@ async def poll_once(manual: bool = False) -> dict:
                         frm = (m.get("from") or {}).get("emailAddress") or {}
                         subject = m.get("subject") or ""
                         body = ((m.get("uniqueBody") or {}).get("content") or (m.get("body") or {}).get("content") or "")
-                        if not (po_numbers(subject) or po_numbers(body[:6000]) or wants_statement(new_part(body))):
+                        whole = (m.get("body") or {}).get("content") or body   # a forward keeps the seller's own mail in the quoted part
+                        is_po = bool(po_numbers(subject) or po_numbers(body[:6000]) or wants_statement(new_part(body)))
+                        is_sub = sub_mail.maybe(sub_ctx, frm.get("address") or "", subject, whole, bool(m.get("hasAttachments")))
+                        if not (is_po or is_sub):
                             out["ignored"] += 1
                             continue
                         try:
@@ -295,13 +300,19 @@ async def poll_once(manual: bool = False) -> dict:
                         except DuplicateKeyError:
                             continue
                         try:
-                            r = await handle_mail({"subject": subject, "sender": frm.get("address") or "", "sender_name": frm.get("name") or "", "text": body[:20000], "received": m.get("receivedDateTime")}, own)
+                            r = None
+                            if is_sub:
+                                r = await sub_mail.handle_invoice_mail({"subject": subject, "sender": frm.get("address") or "", "sender_name": frm.get("name") or "", "text": whole[:20000],
+                                                                        "has_attachments": bool(m.get("hasAttachments"))}, lambda mid=m["id"]: _attachments(client, mb, mid))
+                            if r is None:   # not a subscription invoice → the purchase-order reply handling
+                                r = await handle_mail({"subject": subject, "sender": frm.get("address") or "", "sender_name": frm.get("name") or "", "text": body[:20000],
+                                                       "received": m.get("receivedDateTime")}, own) if is_po else {"status": "ignored"}
                         except Exception as e:  # noqa: BLE001
                             logger.error("[po-inbox] message %s failed: %s", m.get("id", "")[-12:], e)
                             r = {"status": "error", "error": str(e)[:200]}
                             out["errors"] += 1
                         if r.get("status") != "error":
-                            out["recorded" if r.get("status") in ("recorded", "statement_sent", "bounced") else "ignored"] += 1
+                            out["recorded" if r.get("status") in ("recorded", "statement_sent", "bounced", "sub_invoice_attached", "sub_invoice_kept", "sub_invoice_raised") else "ignored"] += 1
                         await db[SEEN].update_one({"msg_id": m["id"]}, {"$set": {"result": r}})
                     url = page.get("@odata.nextLink")
             await db[STATE].update_one({"key": "po_replies"}, {"$set": {"cursor": newest, "last_run": _now().isoformat(), "last_ok": _now().isoformat(), "last_error": None, "mailbox": mb,

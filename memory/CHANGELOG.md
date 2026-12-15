@@ -1,3 +1,72 @@
+## pt.645 — 2026-12-14
+- **Subscriptions page** (owner, on the SUBSCRIPTION supplier card with draft PO-2026-0021 · AED 78.75: "this was like part of subscription, this is monthly basis"). Owner's choice: Subscriptions page with BOTH ways of raising the monthly bill — "raised by itself" and "one-tap" — so it is chosen per subscription. Seller of that AED 78.75 charge: "I forgot, I will add later" → a subscription may be saved without its seller, but no bill is ever raised until the real seller is added.
+- New `routes/procurement_subscriptions.py` (collection `proc_subscriptions`, numbers SUB-YYYY-NNNN): GET/POST `/subscriptions`, PUT `/subscriptions/{id}`, POST `/subscriptions/{id}/state` (pause · resume · end · reopen), POST `/subscriptions/{id}/raise` (one tap), POST `/subscriptions/run-now` (Procurement / Finance / admin; `dry_run`, `sub_ids`).
+- A subscription = what it is · the company it is paid to ('Subscription' / 'Online' refused; matched to the supplier card when there is one) · amount a month (AED / USD / INR) · bill day 1–28 · first bill month · by itself / one tap · person responsible (must have Procurement) · category · store · for department · paid by · notes.
+- The month's bill is an ordinary **Bill request** (`create_pr`, shared with the request form) under the real seller, in the name of the person responsible, bill no. `SUB-…/YYYY-MM`, dated the bill day, submitted into the normal approval chain; it carries `subscription_id / subscription_number / subscription_name / sub_month / sub_raised`. One live bill a month (lock + check: a second tap or a second worker is refused). A rejected / cancelled bill is never raised again by itself — "Raise again" on the page.
+- Daily check `run_subscriptions()` in the hourly procurement loop (08:00–20:00 UAE, **live only** — not in preview / Safety Mode): 'by itself' subscriptions whose bill day has come are raised and the person responsible is told; one-tap ones (and ones without a seller) get ONE reminder a month with the link to the page. No first month given → this month if the bill day is still ahead, else next month (nothing is billed the moment a subscription is added).
+- Who: Procurement / Finance / admins see and manage all; everyone else only the subscriptions in their name (own store, own name).
+- Portal: **Procurement → Subscriptions** (menu, page access group "everyone"): running · every month in AED · bills due; rows with state (due / raised + bill link / next bill / seller missing / paused / ended), bills so far, edit · pause · end · show ended; card "Bills ticked Repeats monthly" → Add to Subscriptions (the pt.285 reminder on the 1st stops for a bill that is now a subscription). Suppliers → a not-a-supplier card has **It is a monthly subscription** (opens the window with the PO amount). The request shows a pill with its subscription.
+- Not used: Emergent platform crons — the live site runs on Render with the app's own hourly loop, and `.emergent/crons.yml` already holds more than the 5 allowed entries.
+- Tests: `tests/t645_subscriptions.py` (34) · `tests/ui645_subscriptions.py` (13) · regression t641, t643, ui643, t644.
+
+
+## pt.644 — 2026-12-14
+- **A request edited while it waits keeps its approver and takes the steps of what it is now** (owner's PR-2026-0196: a store issue turned into a bill at the 'Administration Dept Head' step — the portal said "waiting on the named approver — not you", the chain still showed HO store, the phone Home card kept ISSUE · 2,260 · "No supplier yet").
+- Root cause: `PUT /requisitions/{id}` on a waiting request overwrote `category_owner_ids` with the category's own heads (the department head added at submit fell off → nobody on the step) and never re-built `stages` after a type change.
+- Fix (`routes/procurement.py`): `_route_changed` (type / category / department / store / amount) → `_reroute` builds people + steps again with the submit rules; steps approved since it was submitted stay approved, it waits at the first step still to be given; history line "approval steps updated"; the step's people are told only when it moved or new people give it. A wording-only edit leaves the route alone.
+- `repair_routes()` runs once at server start (server.py `_deferred_boot`): waiting requests already left in that state (bill / purchase on the store-issue chain or the other way round, or the Category Head step with nobody on it) are put right and the approver is told. This repairs PR-2026-0196 on the live site after deploy.
+- The Category Head step is shown by its own name everywhere ("Administration Dept Head approval"); the request has a "Who is “… Dept Head” on this request?" box (portal + app) naming the person and where it is set (Masters → Departments → HOD · Procurement → Settings → Request categories); Settings lists "Department heads today".
+- App: Home "My requisitions" card and the Procurement Requests / Approvals lists re-load when the person comes back to the browser tab or re-opens the phone app (`hooks/useRefreshOnReturn.ts` → `useRefreshOnTabReturn`).
+- Tests: `tests/t644_edit_keeps_route.py` (22) · `tests/ui644_edit_keeps_route.py` (9) · regression t641, t643.
+
+
+## pt.643 — 2026-12-14
+- **One company, one supplier card** (owner: "why repeated suppliers in the same name, Subscription is not a supplier"). Owner's choices: Merge button on the Suppliers page · placeholder names refused, never a PO without a supplier.
+- Same-company check (`helpers/supplier_same.py`): same name with spaces / capitals / LLC-L.L.C-FZE ignored, same TRN, same phone or same company e-mail domain (gmail / yahoo … ignored). Used on New / Edit supplier, Excel import and scanned quotations — a sure match re-uses the card already on the list; a likely match asks, with "It is a different company — add it anyway".
+- 'Subscription', 'Online', 'Cash', 'Misc', 'Various' … are refused as a supplier name everywhere (supplier window, import, quote scan in portal + app); a card already carrying such a name cannot have a PO raised or issued until it is renamed to the real seller.
+- Suppliers page → **Suppliers to tidy up** card: companies added twice (card to keep is pre-ticked, each row shows where it is used), names that are not a company (Rename), **Merge** window (what moves, what the kept card takes, what is not carried over, swap, "cannot be undone"), "Different companies — keep both", a merge button on every row, closed card shows "merged into …" under Show inactive.
+- Merge (`routes/procurement_supplier_dedupe.py`: GET `/supplier-duplicates`, POST `/supplier-duplicates/merge`, POST `/supplier-duplicates/not-same`): POs, quotations, bills, requests and bill requests move to the kept card, empty fields on the kept card are filled from the closed one, the closed card stays inactive with `merged_into`, audited.
+- Tests: `tests/t643_supplier_one_card.py` 31/31 · `tests/ui643_supplier_one_card.py` 12/12 · regression t641. Preview data has no real duplicates — the owner's Prodynamics pair and the SUBSCRIPTION card are on the live site and will appear in the tidy-up card after deploy (nothing is merged automatically).
+
+
+## pt.642 — 2026-12-14
+- **Code e-mails name the employee**: every code e-mail (code after the password, OTP sign-in, Forgot password, account unlock) now has the full name and Employee ID in the subject ('Sign-in code for BIMAL KALARICKAL CHANDY (Employee ID 081)') and a highlighted line 'This code is for …' above the code. Made for mail IDs shared by several people (accounts@ today; SCM or any other works by itself).
+- Where the code goes is unchanged (owner's choice: shared mail only). WhatsApp code texts unchanged.
+- Live check (read-only): codes for 081 / 140 / 192 all go to accounts@ and were accepted by the mail server; nothing failed on the server side.
+- Tests: t642_code_mail_names_owner (9) · regression _t636_independent. A real e-mail arriving in the mailbox cannot be checked in the preview.
+
+
+## pt.641 — 2026-12-12
+- **Quotation on an existing request → purchase order**: scan or type the supplier's quotation on a request; its prices are matched to the request's own lines, the request is re-priced, and the difference against the approved amount is shown (above / below / same) on the request, the comparison, the PO window and the history. A higher quotation is allowed, never blocked. 'Create PO' from a chosen quotation carries its supplier and prices; the supplier's missing phone / TRN / address / contact are filled from the quotation (an e-mail on file is kept).
+- **IT purchase orders**: Prepared by = the person who raises the PO → Checked and Verified by = IT Head → Approved by = Operations Head, in that order; the preparer cannot approve his own PO. Older POs keep their boxes.
+- **Tickets**: an approved purchase waiting for its PO is 'your turn' work for the category's PO owners and Category Head in My Tickets. 'Transfer' moves a ticket to a colleague of the same department; 'Loop in' only adds a person; a payment-mode correction can never be transferred.
+- **Setup / device tickets** close when the named receiver confirms (at once when every step is ticked, otherwise on the last tick).
+- **Payment-mode correction**: when the store answers 'not fixed' the owner corrects again and the store is asked again; every try stays on the ticket.
+- Tests: t641_quote_po_transfer_receipt (46) · ui641_quote_po_transfer_receipt (72, phone + portal) · regression t624 · testing agent iteration_671 (no product defects; its 10 driver failures were fixed in ui641). Lint (ruff F) clean on the touched files.
+
+
+## pt.640 — 2026-12-11
+- **Chatbot understands Malayalam and English** on WhatsApp (Malayalam letters or Malayalam typed in English letters). Standard: the answer is always English, text only.
+- **Chatbot settings in the portal** (Nishka AI Assistant → WhatsApp replies, Super Admin): 'Language of the answer' — Always English / Same language as the question / English + Malayalam; 'Voice reply' — Text only / Text + WhatsApp voice note / Text + a Listen link (kept 7 days, plays without signing in). A refused voice note falls back to the Listen link.
+- **Malayalam voice messages**: read as Malayalam (re-read when written in Tamil / Telugu / Kannada letters); silent recordings get a 'record again' reply instead of a made-up question.
+- **Messaging Provider**: 'Voice note' test button; the reply tester plays the spoken answer.
+- **Roles & Permissions**: the old names 'Roles & Permissions', 'Module Permissions', 'User Permission Control' are gone from Portal Access; the one page is 'Permission Center' (old links still open it).
+- **Workload alert**, every morning 10:00 UAE: when one person holds at least twice as many open tickets as each of the others (and at least 3 more), the department's Level 2 and Level 3 and HR get one app note + WhatsApp + e-mail; again each morning while it stays uneven. Level 2, Level 3 and HR all get it — there is no switch to pick only one group.
+- Tests: t640_malayalam_voice_reply_roles_alert (62) · testing agent's _t640_independent (46, backend only, iteration_670: no defects) · regression t639 (64). Not verified in the preview: a real voice note delivered by the provider, the scheduler's own 10:00 run, Malayalam speech from real people (see PRD pt.640).
+
+
+## pt.639 — 2026-12-11
+- **Several people in Level 1**: Ticket Routing → under 'Level 1 - First Assignee' up to four more people; with two or more, new tickets are shared — per department either 'Whoever has the fewest open tickets' (default) or 'Strict turns, one after another'. One person in Level 1 works exactly as before. People on approved leave are skipped. Issue types with their own person are not shared.
+- **'Spread the load'** (Ticket Routing, per department): tickets nobody has started move from the busiest Level 1 person to the lightest, after a preview and a confirmation; started tickets, tickets sent to a named person and fixed-owner tickets never move. One note per person.
+- **Workload**: open tickets per person and issue type — portal (Ticket Routing) and phone app (Helpdesk → Workload). HR / admins see every department; a department's Level 1, 2 and 3 see their own.
+- **Backup after (h)** per issue type line (empty = its SLA hours); changing it touches new tickets only.
+- **Several lines at once**: tick lines in Ticket Categories → Edit and fill 'Goes to' / 'Backup' / 'Backup after' in one go (or empty them).
+- **Away cover**: a person on approved leave gets no new ticket — it goes to the line's backup, else Level 1; the ticket and the receiver's alert say whose it would have been.
+- **WhatsApp voice messages**: a voice message to the chatbot is turned into text and answered like a typed question; the reply starts with what was heard. Unreadable recordings get a 'send again or type it' reply.
+- **Tasks**: the Home card 'Task Management' opens the Tasks screen again (it did nothing / went blank for everyone since the Expo Router 58 upgrade).
+- Tests: t639_level1_share_workload_voice (64) · testing agent's _t639_independent (13, iteration_669: no defects) · regressions t638 (30) · _t638_independent (22) · _t627_independent all pass. Not verified on the live number: the provider's real inbound audio callback (see PRD pt.639).
+
+
 ## pt.638 — 2026-12-11
 - **A person per issue type**: portal → Ticket Categories → Edit — every issue type line has 'Goes to' (gets new tickets of that line instead of the category's Level 1; empty = Level 1) and 'Backup'. All departments.
 - **Backup first, then Level 2 / 3**: nothing done by the first person within the line's SLA hours → the ticket moves to the backup (WhatsApp + app + e-mail; first person and requester told in the app); Level 2 / 3 count their days from then. Shown in 'What happens next' on the ticket.
@@ -4652,3 +4721,36 @@ New **"Rules & Recipients"** tab added to the Notification Center (portal → No
 - Store mistakes report Tuesday 10:00 (e-mail + WhatsApp); all Monday messages to store heads held to Tuesday 10:00 on both channels
 - Fines report store-wise / employee-wise + Excel (portal Ticketing Dashboard)
 - Tests: t605.py 52/52, iteration_643, ui605_report.py
+
+## pt.646 — 2026-12-14
+- Set Targets: Guest Relations staff in a store are on the target list by themselves (Ellaine / Barsha); a store's manager can add a person of the own store who is hidden by job title ('Someone from your store missing?') and take them off again
+- Subscriptions billed monthly, every 3 months or yearly; renewal reminder a week before for the last two
+- Seller's invoice forwarded by e-mail (person responsible, Procurement, Finance) attaches itself to the bill — kept until the bill is raised, or raising it, per subscription
+- Spend by month chart with the year's total (portal + app); Subscriptions list with one-tap raise in the phone app
+- Tests: tests/t646_subs_freq_invoice_roster.py (37/37), tests/ui646_subs_app_roster.py (16/16), t645 34/34, ui645 13/13
+
+## pt.647 — 2026-12-14
+- Guest Relations: own-target incentive (pt.646) plus a store-pool share that HR adds — 'Guest Relations not in the store pool' with Add on the portal Pool Distribution page and in the app's Pool recipients panel; nobody's share changes until HR saves
+- Ticketing Dashboard: every ticket loaded (was the newest 50), search, Store / Raised by / Handled by / Department / Status / Priority filters, sortable columns, By Store and By Employee count tables that filter the list on tap
+- Add / edit a subscription on the phone (Procurement → Subscriptions → Add / Edit)
+- Tests: tests/t647_gr_pool_tickets.py (13/13), tests/ui647_tickets_pool_subform.py (19/19), ui646 16/16
+
+## pt.648 — 2026-12-14
+- Ticketing Dashboard: period bar (All time / This month / Last month / Month / From – To, by the UAE day the ticket was created) limits the tiles, By Department, By Store, By Employee and the list
+- Ticketing Dashboard: 'Download Excel' saves the list as shown (search + filters + period, on-screen order, every row) with an About sheet; POST /api/tickets/export.xlsx, portal-dashboard holders only
+- Created column shows the UAE day (was the UTC date)
+- Tests: tests/t648_ticket_export.py (9/9), tests/ui648_ticket_period_excel.py (15/15)
+
+## pt.649 — 2026-12-15
+- Ticketing Dashboard → ticket panel → Actions: 'Hand over to another department…' (department's Level 1 / Level 2 people) for admins and Mr. Javeed — same hand-over as the app (ticket moves under that department, new handler / raiser / old handler told)
+- Tests: tests/t649_portal_hand_over.py (14/14)
+
+## pt.650 — 2026-12-15
+- Supply Chain purchase on a ticket (every Inventory ticket: general, gold, diamond): Vibin (006) — Mr. Javeed (007) on his behalf — approves the purchase with one tap on the ticket ('Is this a purchase?' card) → ticket 'With Procurement', lands on Mansoor (019) first whatever the Procurement list says, the Procurement team is told and any of them can 'Take over'; only the person who has it fills in item & price (→ purchase request, then quotation / PO). Nobody sends an Inventory ticket straight to Procurement any more (replaces the pt.626 / 627 rule for 006 / 007 on gold, diamond, general inventory). The request's Category Head step is skipped when the SCM head already approved on the ticket. routes/ticket_purchase_gate.py, POST /api/purchase-gate/{id}/approve · /take-over
+- Item hand-over (charger, device, SIM …): the person handling the ticket records who received it (+ a photo when it is not the requester) — when finishing, or later on a ticket still waiting / escalated; the ticket closes ONLY when that person confirms 'Yes, received' ('Not received' sends it back, the record goes to the history). No 'close on IT's record' (owner chose: the receiver confirms). On a waiting ticket the wait starts over with the named person. routes/ticket_item_handover.py, POST /api/item-handover/{id}, GET /api/item-handover/people
+- Head Office tickets name the person instead of 'the store' on the waiting card, the timeline, the e-mail and the Finish button; after the person their manager is asked, then Mr. Javeed; no fine on Head Office tickets
+- Payment-mode correction sent back by the store (also one reopened after it had closed, and older tickets still marked CORRECTED while open): card says 'SENT BACK BY THE STORE', the owner answers with 'Corrected in JewelStep' again (new screenshots) or 'Already correct — please confirm again' (note only); every try stays on the ticket. POST /api/payment-corrections/{id}/confirm-again
+- Fixed while testing: the hand-over first accepted anyone holding 'IT Queue → Assign' (in the saved role permissions every Employee has it) — now only the assignee, the team the ticket is routed to, or an admin
+- NOT done: these three actions on the portal ticket panel (the portal has no Finish / Send-to-Procurement / correction actions today — app only)
+- Open point for the owner: POST /tickets/{id}/resolve still accepts anyone with 'IT Queue → Assign', which the saved Employee role has — any employee can finish a ticket they did not raise. Not changed (existing rule, role settings).
+- Tests: tests/t650_scm_gate_handover_confirm_again.py (41/41), tests/ui650_scm_gate_handover_confirm_again.py (14/14); regression t626 52/52 · _t626_independent 16/16 · t627 41/41 · t641 46/46 · t638 30/30 (the one 'who sends gold / diamond / general inventory to Procurement' assertion in t626, _t626_independent and t627 was changed to the new rule)

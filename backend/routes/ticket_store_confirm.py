@@ -134,6 +134,16 @@ async def recipients(t: dict, s: dict, who: str = "store") -> dict:
             mail = str(((s.get("head_emails") or {}).get(store) if role == "head" else "") or p.get("email") or "").strip()
             if mail and p.get("is_active") is not False:
                 people[role] = {"kind": role, "email": mail, "name": p.get("name") or "", "employee_id": p.get("employee_id") or ""}
+    from routes.ticket_item_handover import confirm_person   # pt.650 — a named receiver gets the mail himself · Head Office: the person's manager is the 'head'
+    cp = await confirm_person(t)
+    if cp["named"]:
+        rec = await _user(cp["employee_id"])
+        if rec.get("email") and rec.get("is_active") is not False:
+            base = [{"kind": "requester", "email": rec["email"], "name": rec.get("name") or cp["name"], "employee_id": rec.get("employee_id")}]
+    if not people.get("head") and cp["manager_id"]:
+        m = await _user(cp["manager_id"])
+        if m.get("email") and m.get("is_active") is not False:
+            people["head"] = {"kind": "head", "email": m["email"], "name": m.get("name") or "", "employee_id": m.get("employee_id") or ""}
     if who == "head" and people.get("head"):
         to, cc = [people["head"]], base + ([people["manager"]] if people.get("manager") else [])
     else:
@@ -143,7 +153,8 @@ async def recipients(t: dict, s: dict, who: str = "store") -> dict:
         if r["email"] and r["email"].lower() not in seen:
             seen.add(r["email"].lower())
             cc2.append(r)
-    return {"to": [r for r in to if r["email"]], "cc": cc2, "qa": bool(raiser.get("is_test_account")), "head": people.get("head"), "manager": people.get("manager")}
+    return {"to": [r for r in to if r["email"]], "cc": cc2, "qa": bool(raiser.get("is_test_account")), "head": people.get("head"), "manager": people.get("manager"),
+            "person": cp["name"] if cp["by_person"] else "", "received": cp["named"]}
 
 
 async def _mint(t: dict, kind: str, employee_id: str = "", email: str = "") -> str:
@@ -193,16 +204,16 @@ def _mail_html(t: dict, link: str, who: str, stage: str, info: dict, photos: boo
                f"Please check and confirm it on the store's behalf. <b>It stays open until you (or another person on the list) confirm it</b> — the store can no longer close it.</p>")
         btn = "CONFIRM ON THE STORE'S BEHALF"
     elif who == "head":
-        top = (f"<p style='font-size:22px;font-weight:900;color:#B91C1C;margin:0 0 10px'>STORE HEAD — PLEASE CONFIRM THIS TICKET</p>"
-               f"<p style='font-size:15px;margin:0 0 6px'><b>{e.get('head_name') or 'Store head'}</b>, IT finished the work below <b>{e['days']} days ago</b> and the store has not confirmed it. "
+        top = (f"<p style='font-size:22px;font-weight:900;color:#B91C1C;margin:0 0 10px'>{'' if info.get('person') else 'STORE HEAD — '}PLEASE CONFIRM THIS TICKET</p>"
+               f"<p style='font-size:15px;margin:0 0 6px'><b>{e.get('head_name') or 'Store head'}</b>, IT finished the work below <b>{e['days']} days ago</b> and {e.get('person') or 'the store'} has not confirmed it. "
                f"<b>Please check it and press the button</b> (day {e['n']} of {e['of']}).</p>"
                f"<p style='font-size:14px;margin:0 0 14px'>If nobody confirms by <b>{e['fine_on']}</b>,{fine} it goes to Mr. Javeed.</p>")
         btn = "✓ CONFIRM &amp; RATE"
     else:
         lead = "REMINDER — " if stage != "first" else ""
         day = f" (day {e['n']} of {e['of']})" if stage not in ("first", "resend") else ""
-        top = (f"<p style='font-size:22px;font-weight:900;color:#B91C1C;margin:0 0 10px;letter-spacing:.01em'>{lead}PLEASE CONFIRM THIS TICKET IS FIXED</p>"
-               f"<p style='font-size:15px;margin:0 0 6px'><b>Store team:</b> IT has finished the work below. <b>Please check it and press the button</b>{day}.</p>"
+        top = (f"<p style='font-size:22px;font-weight:900;color:#B91C1C;margin:0 0 10px;letter-spacing:.01em'>{lead}{'PLEASE CONFIRM YOU RECEIVED IT' if info.get('received') else 'PLEASE CONFIRM THIS TICKET IS FIXED'}</p>"
+               f"<p style='font-size:15px;margin:0 0 6px'><b>{e.get('person') or 'Store team'}:</b> IT has finished the work below. <b>Please check it and press the button</b>{day}.</p>"
                f"<p style='font-size:14px;margin:0 0 14px'>Pressing <b>Confirm</b> closes the ticket — choose 1 to 5 stars for the work. "
                f"Not fixed? Use the same button and choose <b>“Not fixed”</b>. Not confirmed by <b>{e['head_on']}</b> → it goes to the store head; "
                f"still not confirmed by <b>{e['fine_on']}</b> →{fine or ''} it goes to Mr. Javeed.</p>")
@@ -224,7 +235,7 @@ async def ladder_info(t: dict, s: dict, waited: float = 0.0) -> dict:
     """Dates and numbers the e-mails / WhatsApp texts quote."""
     since = _utc(t.get("resolved_at")) or datetime.now(timezone.utc)
     sd, hd = int(s["store_days"]), int(s["head_days"])
-    fine = float(s["no_confirm_fine"]) if s.get("no_confirm_fine_on") and fine_applies(t, s) else 0.0
+    fine = float(s["no_confirm_fine"]) if s.get("no_confirm_fine_on") and fine_applies(t, s) and str(t.get("store_id") or "").upper() not in ("", "HO") else 0.0
     return {"days": int(waited // 24), "head_on": _hhmm(since + timedelta(days=sd)), "fine_on": _hhmm(since + timedelta(days=sd + hd)), "fine": fine}
 
 
@@ -254,7 +265,7 @@ async def send_confirm_mail(ticket_id: str, stage: str, waited: float = 0.0, by:
     who = await recipients(t, s, "head" if who_kind == "head" else "store")
     info = await ladder_info(t, s, waited)
     keys = [k for k, w, _ in ladder(s) if w == who_kind]
-    info.update(n=(keys.index(stage) + 1) if stage in keys else 1, of=len(keys), head_name=(who.get("head") or {}).get("name") or "")
+    info.update(n=(keys.index(stage) + 1) if stage in keys else 1, of=len(keys), head_name=(who.get("head") or {}).get("name") or "", person=who.get("person") or "", received=bool(who.get("received")))
     test = "[TEST] " if t.get("is_test") else ""
     store = t.get("store_name") or t.get("store_id") or ""
     days = int(waited // 24)
@@ -268,7 +279,8 @@ async def send_confirm_mail(ticket_id: str, stage: str, waited: float = 0.0, by:
     else:
         first = who["to"][0] if who["to"] else {}
         sends = [(who["to"], who["cc"], await _mint(t, first.get("kind") or "store", first.get("employee_id") or "", first.get("email") or ""), "")]
-        subject = {"first": f"{test}ACTION NEEDED · Please confirm {ticket_id} is fixed · {store}", "resend": f"{test}RESENT · Please confirm {ticket_id} is fixed · {store}"}.get(stage) or (
+        done = "you received it" if who.get("received") else f"{ticket_id} is fixed"
+        subject = {"first": f"{test}ACTION NEEDED · Please confirm {done} · {ticket_id if who.get('received') else store}", "resend": f"{test}RESENT · Please confirm {done} · {ticket_id if who.get('received') else store}"}.get(stage) or (
             f"{test}STORE HEAD · {store} has not confirmed {ticket_id} for {days} days — please confirm ({info['n']}/{info['of']})" if who_kind == "head"
             else f"{test}REMINDER {info['n']}/{info['of']} · Please confirm {ticket_id} is fixed · {store}")
     photos = None
@@ -361,11 +373,15 @@ async def ladder_step(t: dict, waited: float, dry_run: bool = False) -> Optional
     pings, fines = [], []
     if who == "store" and stage != "first":
         b = await db.branches.find_one({"branch_id": str(t.get("store_id") or "").upper()}, {"_id": 0, "manager_id": 1}) or {}
-        for eid in dict.fromkeys(x for x in (str(t.get("created_by") or ""), str(b.get("manager_id") or "")) if x):
+        from routes.ticket_item_handover import named_person   # pt.650 — the person the item was handed to is reminded too
+        for eid in dict.fromkeys(x for x in (named_person(t)[0], str(t.get("created_by") or ""), str(b.get("manager_id") or "")) if x):
             msg = f"IT finished it {int(waited)} h ago. Please confirm 'Yes, fixed' or 'Not fixed' in the app (day {n} of {len(keys)}) — after {info['head_on']} it goes to the store head."
             pings.append(await _ping(eid, f"Please confirm the fix · {tid}", msg, f"✅ Please confirm · {what} | {msg} | Open: {link}", "ticket_confirm_nudge", tid))
     elif who == "head":
         head = (await db.branches.find_one({"branch_id": str(t.get("store_id") or "").upper()}, {"_id": 0, "director_id": 1}) or {}).get("director_id")
+        if not head:   # pt.650 — Head Office has no store head: the manager of the person who is asked
+            from routes.ticket_item_handover import confirm_person
+            head = (await confirm_person(t))["manager_id"]
         if head:
             fine = f" you and the store manager are each fined AED {info['fine']:g} and" if info["fine"] else ""
             msg = f"The store has not confirmed {tid} for {int(waited // 24)} days. Please check and confirm (day {n} of {len(keys)}). Not confirmed by {info['fine_on']} →{fine} it goes to Mr. Javeed."

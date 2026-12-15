@@ -45,7 +45,7 @@ async def reopen_allowed(ticket: dict, eid: str, user: Optional[dict]) -> bool:
     """Requester, the store's manager/director (branch record or own branch), or senior management / admins."""
     if not eid:
         return False
-    if eid == str(ticket.get("created_by") or ""):
+    if eid in (str(ticket.get("created_by") or ""), str((ticket.get("item_handover") or {}).get("to_id") or "")):   # pt.650 — + the person the item was handed to ('not received')
         return True
     user = user or {}
     role = (user.get("role") or "").lower()
@@ -104,6 +104,14 @@ async def do_reopen(ticket_id: str, eid: str, reason: str) -> dict:
     hist = {"at": now.isoformat(), "by": eid, "by_name": by_name, "reason": reason, "from_status": ticket.get("status"),
             "escalation_level_before": int(ticket.get("escalation_level") or 1), "nudges_before": len(ticket.get("reply_nudges") or []), "resolved_at_before": _dt(ticket.get("resolved_at")).isoformat() if _dt(ticket.get("resolved_at")) else None}
     push = {"reopen_history": hist}
+    back = {"by": eid, "by_name": by_name, "at": now.isoformat(), "reason": reason}
+    done = (ticket.get("payment_correction") or {}).get("corrected")
+    if done:   # pt.650 — a payment-mode correction reopened after it closed: "Corrected in JewelStep" is open again and the try is kept
+        set_fields["payment_correction.corrected"] = None
+        push["payment_correction.attempts"] = {**done, "not_fixed": back}
+    if ticket.get("item_handover"):   # pt.650 — 'not received': the hand-over record moves to the history, IT records it again
+        set_fields["item_handover"] = None
+        push["item_handover_history"] = {**ticket["item_handover"], "not_received": back}
     if assignee:
         push["escalation_history"] = {"level": 1, "employee_id": assignee, "employee_name": ticket.get("assigned_to_name"), "assigned_at": now.isoformat(), "reason": f"Reopened by {by_name} — clock restarted"}
     await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": set_fields, "$push": push})

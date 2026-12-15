@@ -165,6 +165,10 @@ async def notify_assigned(ticket: dict, assignee_id: str, approved_by_name: str 
     tid = ticket.get("ticket_id")
     due = f" Resolve within {EMERGENCY_HOURS} h (by {_ddmm(ticket.get('emergency_due'))})." if ticket.get("emergency") else ""
     lead = f"Raised by {ticket.get('created_by_name')}" + (f", approved by {approved_by_name}" if approved_by_name else "") + f". {ticket.get('title')}.{due}"
+    cover = (ticket.get("type_route") or {}).get("cover_for")   # pt.639 — away cover: say whose ticket this would have been
+    if cover:
+        from routes.ticket_type_route import dmy
+        lead += f" {cover.get('name')} is on leave until {dmy(cover.get('until') or '')}, so it came to you."
     wa = f"🎫 New ticket assigned to you · {_summary(ticket)} | {lead} | Open: {ticket_link(tid)}"
     rows = [await _ping(assignee_id, f"🎫 New ticket · {tid}" + (" · EMERGENCY" if ticket.get("emergency") else ""), lead, wa, "ticket_assigned", tid)]
     try:   # pt.627 — the same alert by e-mail; then a reminder e-mail every 24 hours until they do something on the ticket
@@ -441,7 +445,12 @@ def escalation_plan(ticket: dict, routing: Optional[dict]) -> dict:
     later = [s for s in steps[1:] if s["key"] != "backup"]
     parts += [f"moved to {s['who']} {s['on']}" if s.get("done") else f"moves to {s['who']} {s['on']} if not started" for s in steps[1:] if s["key"] == "backup" and not s.get("skipped")]
     parts += [f"{s['who']} informed {s['on']}" for s in later]
-    return {"emergency": em, "steps": steps, "sentence": " · ".join(parts) + (" if still open" if later and not closed else "")}
+    out = {"emergency": em, "steps": steps, "sentence": " · ".join(parts) + (" if still open" if later and not closed else "")}
+    cover = tr.get("cover_for")   # pt.639 — away cover: whose ticket this would have been
+    if cover and not closed and str(ticket.get("assigned_to") or "") == str(tr.get("handler_id") or ""):
+        from routes.ticket_type_route import dmy
+        out["cover"] = f"{cover.get('name')} is on leave until {dmy(cover.get('until') or '')} — {ticket.get('assigned_to_name')} has it instead."
+    return out
 
 
 async def escalation_plan_for(ticket: dict) -> dict:
@@ -463,7 +472,7 @@ async def board_access(actor: dict) -> bool:
     eid = str(actor.get("employee_id") or "")
     if actor_rank(actor) >= 1000 or (actor.get("role") or "").lower() in BOARD_ROLES or await is_it_head(eid):
         return True
-    return bool(await db.ticket_routing_settings.find_one({"$or": [{f"level_{n}.employee_id": eid} for n in (1, 2, 3)]}, {"_id": 1}))
+    return bool(await db.ticket_routing_settings.find_one({"$or": [{f"level_{n}.employee_id": eid} for n in (1, 2, 3)] + [{"level_1_more.employee_id": eid}]}, {"_id": 1}))
 
 
 def sla_state(t: dict, now: Optional[datetime] = None) -> Optional[dict]:
@@ -671,7 +680,8 @@ async def escalation_status(request: Request):
     rules = []
     async for r in db.ticket_routing_settings.find({}, {"_id": 0}):
         ed = emergency_days(r)
-        rules.append({"category": r["category"], "level_1": (r.get("level_1") or {}).get("employee_name"), "level_2": (r.get("level_2") or {}).get("employee_name"), "level_2_days": (r.get("level_2") or {}).get("escalate_after_days"),
+        from routes.ticket_type_route import level_1_people   # pt.639 — every Level 1 person of the department
+        rules.append({"category": r["category"], "level_1": ", ".join(p["name"] for p in level_1_people(r)) or None, "level_2": (r.get("level_2") or {}).get("employee_name"), "level_2_days": (r.get("level_2") or {}).get("escalate_after_days"),
                       "level_3": (r.get("level_3") or {}).get("employee_name"), "level_3_days": (r.get("level_3") or {}).get("escalate_after_days"), "emergency_level_2_days": ed["level_2_days"], "emergency_level_3_days": ed["level_3_days"]})
     s = await engine_settings()
     return {"rule": f"hourly {int(s['esc_start']):02d}:00–{int(s['esc_end']):02d}:00 UAE · day counts per category from Ticket Routing · emergency tickets use the emergency day counts · Level-1 assignee stays the owner",

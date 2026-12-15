@@ -128,12 +128,12 @@ _NEED_NOTE_JS = ("<script>document.querySelectorAll('button[data-need-note]').fo
 
 async def _form(token: str, rec: dict, pr: dict, mode: str = "", error: str = "", note: str = "") -> HTMLResponse:
     """pt.502 — the decide page. mode 'reject' (the e-mail / WhatsApp Reject link) opens straight on the short-reason box."""
-    from routes.procurement import _stage_label
+    from routes.procurement import _pr_stage_label
     user = await get_user_cached(rec["employee_id"]) or {}
     who = html.escape(user.get("name") or user.get("display_name") or rec["employee_id"])
     err = f"<div class='note' style='border-left-color:#B91C1C;background:#FEF2F2' data-testid='decide-error'>{html.escape(error)}</div>" if error else ""
     need = "<p id='decide-need-note' class='bad' style='display:none;font-size:13px;font-weight:700' data-testid='decide-need-note'>Please type a short reason first.</p>"
-    head = _summary(pr, rec, _stage_label(rec["stage"])) + f"<p class='muted'>Deciding as <b>{who}</b> · this link works once and expires {_hhmm(rec['expires_at'])} GST.</p>" + err
+    head = _summary(pr, rec, _pr_stage_label(pr, rec["stage"])) + f"<p class='muted'>Deciding as <b>{who}</b> · this link works once and expires {_hhmm(rec['expires_at'])} GST.</p>" + err
     app = f"<a class='alt' href='{html.escape(_app(pr['pr_id']))}' data-testid='decide-link-app'>Open the full request in the app</a>"
     if mode == "reject":
         other = html.escape(f"{_base()}/api/procurement/decide/{token}?a=approve")

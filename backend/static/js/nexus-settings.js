@@ -74,6 +74,7 @@ function _nxRender(c) {
     + '<button class="btn" onclick="_nxTest(\'template\')" data-testid="nx-test-template" style="font-size:12px;background:#25D366;color:#fff">WhatsApp template</button>'
     + '<button class="btn" onclick="_nxTest(\'document\')" data-testid="nx-test-document" style="font-size:12px;background:#0F766E;color:#fff">PDF template</button>'
     + '<button class="btn" onclick="_nxTest(\'text\')" data-testid="nx-test-text" style="font-size:12px;background:#64748b;color:#fff" title="only works if that person wrote to the business number in the last 24 h">Session text</button>'
+    + '<button class="btn" onclick="_nxTest(\'voice\')" data-testid="nx-test-voice" style="font-size:12px;background:#7E22CE;color:#fff" title="the chatbot\'s voice reply: the test message read aloud as a voice note — only works if that person wrote to the business number in the last 24 h">Voice note</button>'
     + '<button class="btn" onclick="_nxTest(\'sms\')" data-testid="nx-test-sms" style="font-size:12px;background:#1D4ED8;color:#fff">SMS</button></div>'
     + '<div id="nx-test-out" data-testid="nx-test-out" style="margin-top:10px;font-size:12px;color:#475569;min-height:18px;white-space:pre-wrap;word-break:break-word"></div></div>'
 
@@ -155,11 +156,12 @@ function _nxRepliesCard(d) {
   var inp = 'padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;box-sizing:border-box';
   return '<div class="card" style="padding:16px 20px;margin-top:14px;border-left:4px solid #7E22CE" data-testid="nx-replies-card">'
     + '<div style="font-weight:800;color:#1A1A2E">Briefing replies — WhatsApp questions answered by Nishka AI</div>'
-    + '<div style="font-size:12.5px;color:#64748b;margin-top:4px">When a director replies to the morning briefing (or any alert) with a question, Claude answers from their own stores\' data and the reply goes back on WhatsApp. '
+    + '<div style="font-size:12.5px;color:#64748b;margin-top:4px">When a director replies to the morning briefing (or any alert) with a question — typed or as a <b>voice message</b> — Claude answers from their own stores\' data and the reply goes back on WhatsApp. A voice message is turned into text first and the reply starts with what was heard. Questions may be in <b>English or Malayalam</b>; the language of the answer and voice replies are set in Nishka AI Assistant → WhatsApp replies. '
     + 'Nothing to configure on Nexus beyond the callback URL above — the same URL receives inbound messages. Only people who may use the assistant get answers; acknowledgements ("ok", "thanks") are ignored; 40 questions per person per day.</div>'
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">'
     + '<input id="nx-sim-phone" data-testid="nx-sim-phone" placeholder="Sender mobile, e.g. 9715xxxxxxx" style="' + inp + ';width:220px">'
     + '<input id="nx-sim-text" data-testid="nx-sim-text" placeholder="Their question, e.g. how many scheme customers are overdue?" style="' + inp + ';flex:1;min-width:260px">'
+    + '<input id="nx-sim-audio" data-testid="nx-sim-audio" data-keep-case placeholder="…or the link of a voice recording (ogg, mp3, m4a, wav)" style="' + inp + ';flex:1;min-width:260px">'
     + '<button class="btn" onclick="_nxSimulate()" data-testid="nx-sim-run" style="font-size:12.5px;border:1px solid #7E22CE;color:#7E22CE;background:#fff">Preview the reply</button></div>'
     + '<div id="nx-sim-out" data-testid="nx-sim-out" style="font-size:12.5px;color:#1A1A2E;margin-top:8px;white-space:pre-wrap"></div>'
     + '<div style="font-size:11px;font-weight:700;color:#64748b;margin-top:14px">LAST INBOUND QUESTIONS</div>'
@@ -174,19 +176,27 @@ async function _nxLoadInbound() {
     box.innerHTML = '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:#94A3B8;text-align:left"><th style="padding:4px 6px">When</th><th>From</th><th>Question</th><th>Outcome</th><th>Reply</th></tr></thead><tbody>'
       + d.rows.map(function (x) {
         var oc = x.outcome === 'answered' ? '<span style="color:#16A34A;font-weight:700">answered' + (x.suppressed ? ' (WhatsApp suppressed in preview)' : x.sent ? ' · sent' : (x.send_error ? ' · not sent: ' + _nxEsc(x.send_error) : '')) + '</span>' : '<span style="color:#92400E">' + _nxEsc(x.outcome) + '</span>';
-        return '<tr style="border-top:1px solid #f1f5f9;vertical-align:top"><td style="padding:6px;white-space:nowrap">' + _nxEsc(fmtDate(x.created_at)) + '</td><td style="white-space:nowrap">' + _nxEsc(x.employee_name || x.name || '?') + '<div style="color:#94A3B8">' + _nxEsc(x.phone_masked) + '</div></td><td>' + _nxEsc(x.text) + '</td><td>' + oc + '</td><td style="max-width:360px">' + _nxEsc((x.reply || '').slice(0, 220)) + ((x.reply || '').length > 220 ? '…' : '') + '</td></tr>';
+        return '<tr style="border-top:1px solid #f1f5f9;vertical-align:top"><td style="padding:6px;white-space:nowrap">' + _nxEsc(fmtDate(x.created_at)) + '</td><td style="white-space:nowrap">' + _nxEsc(x.employee_name || x.name || '?') + '<div style="color:#94A3B8">' + _nxEsc(x.phone_masked) + '</div></td><td>' + (x.voice ? '<span data-testid="nx-inbound-voice" title="Voice message" style="color:#7E22CE;font-weight:700">voice · </span>' : '') + _nxEsc(x.text || (x.voice ? '(not understood)' : '')) + '</td><td>' + oc + '</td><td style="max-width:360px">' + _nxEsc((x.reply || '').slice(0, 220)) + ((x.reply || '').length > 220 ? '…' : '') + '</td></tr>';
       }).join('') + '</tbody></table>';
   } catch (e) { box.textContent = e.message; }
 }
 async function _nxSimulate() {
   var out = document.getElementById('nx-sim-out'); var phone = document.getElementById('nx-sim-phone').value.trim(); var text = document.getElementById('nx-sim-text').value.trim();
-  if (!phone || !text) { out.style.color = '#B91C1C'; out.textContent = 'Enter the sender mobile and a question.'; return; }
-  out.style.color = '#64748b'; out.textContent = 'Claude is answering (nothing is sent)…';
+  var audio = document.getElementById('nx-sim-audio').value.trim();
+  if (!phone || (!text && !audio)) { out.style.color = '#B91C1C'; out.textContent = 'Enter the sender mobile and a question (or the link of a voice recording).'; return; }
+  out.style.color = '#64748b'; out.textContent = (audio ? 'Listening to the recording, then ' : '') + 'Claude is answering (nothing is sent)…';
   try {
-    var r = await fetch(API + '/whatsapp/inbound/simulate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: phone, text: text, send: false }) });
+    var r = await fetch(API + '/whatsapp/inbound/simulate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: phone, text: text, send: false, audio_url: audio || null }) });
     var d = await r.json(); if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
     out.style.color = '#1A1A2E';
     out.textContent = d.outcome === 'answered' ? ('Reply that would go to ' + (d.employee_id || '?') + ':\n' + d.reply) : ('Outcome: ' + d.outcome + (d.reply ? '\n' + d.reply : d.outcome === 'unknown_number' ? ' — no active employee has this mobile on file' : ''));
+    var vr = d.voice_reply;   // pt.640 — the spoken answer, when voice replies are switched on
+    if (vr) {
+      var box = document.createElement('div'); box.setAttribute('data-testid', 'nx-sim-voice'); box.style.cssText = 'margin-top:8px;font-size:12px;color:#475569;white-space:normal';
+      box.innerHTML = vr.made ? ('<div>' + (vr.mode === 'voice_note' ? 'Then this goes as a WhatsApp voice note:' : 'The Listen link plays this:') + '</div><audio controls preload="none" data-testid="nx-sim-voice-player" src="' + _nxEsc(vr.path + '.mp3') + '" style="margin-top:4px;height:34px"></audio>')
+        : 'The voice could not be made — the answer stays text only.';
+      out.appendChild(box);
+    }
     _nxLoadInbound();
   } catch (e) { out.style.color = '#B91C1C'; out.textContent = e.message; }
 }

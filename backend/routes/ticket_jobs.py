@@ -242,9 +242,15 @@ async def confirmation_state(ticket: dict) -> Optional[dict]:
     people = [{"employee_id": e, "name": (await db.users.find_one({"employee_id": e}, {"_id": 0, "name": 1}) or {}).get("name") or e} for e in escalate_ids(cs)]
     label = {"store": f"With the store — day {day} of {sd}", "head": f"With the store head — day {day} of {hd}",
              "escalate": "With " + ", ".join(p["name"] for p in people) + " — the store manager and store head did not confirm"}[who]
-    return {"waiting_hours": waited, "remind_after_hours": 24.0, "stage": who, "stage_label": label, "escalated": esc, "confirmers": people if esc else [],
-            "head_from_ddmm": _ddmm(since + timedelta(days=sd)), "fine_on_ddmm": _ddmm(since + timedelta(days=sd + hd)),
-            "nudges": len(ticket.get("confirm_nudges") or []), "mails": (ticket.get("confirm_mails") or [])[-3:]}
+    out = {"waiting_hours": waited, "remind_after_hours": 24.0, "stage": who, "stage_label": label, "escalated": esc, "confirmers": people if esc else [],
+           "head_from_ddmm": _ddmm(since + timedelta(days=sd)), "fine_on_ddmm": _ddmm(since + timedelta(days=sd + hd)),
+           "nudges": len(ticket.get("confirm_nudges") or []), "mails": (ticket.get("confirm_mails") or [])[-3:]}
+    from routes.ticket_item_handover import confirm_person, handover, is_ho, person_labels   # pt.650 — a person is asked, not 'the store'
+    p = await confirm_person(ticket)
+    if p["by_person"]:
+        out.update(person_labels(p, who, day, sd, hd, ", ".join(x["name"] for x in people), out["head_from_ddmm"], out["fine_on_ddmm"], is_ho(ticket)),
+                   by_person=True, person_name=p["name"], received=bool(handover(ticket)))
+    return out
 
 
 # ───────────────────────── pt.328 — SLA breach alerts (non-emergency) ─────────────────────────

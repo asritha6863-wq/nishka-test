@@ -183,13 +183,15 @@ async def request_unlock_code(body: UnlockRequest, request: Request = None):
                                            context={"module": "routes.account_unlock", "kind": "unlock_code", "employee_id": eid})
         else:
             from routes.email_service import send_email
+            from routes.signin_security import code_owner, owner_box
+            owner = await code_owner(eid)   # pt.642 — a shared official mail ID: the e-mail names whose code it is
             html_body = (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
                          f"<div style='background:#C04365;color:#fff;padding:14px 18px;font-size:13px;letter-spacing:1px;font-weight:700'>NISHKA ONE · ACCOUNT UNLOCK</div>"
-                         f"<div style='padding:18px;color:#374151;font-size:14px'><p style='margin:0 0 10px'>Hi {html.escape(first)}, your account unlock code is</p>"
+                         f"<div style='padding:18px;color:#374151;font-size:14px'>{owner_box(owner)}<p style='margin:0 0 10px'>Hi {html.escape(first)}, your account unlock code is</p>"
                          f"<p style='margin:0 0 12px;font-size:30px;letter-spacing:8px;font-weight:800;color:#111827'>{code}</p>"
                          f"<p style='margin:0 0 8px'>It expires in 5 minutes. Enter it on the sign-in page, then sign in with your password.</p>"
                          f"<p style='margin:0;color:#6B7280;font-size:12px'>If you did not request this, you can ignore this e-mail — nothing changes without the code.</p></div></div>")
-            res = await send_email([dest], "[Nishka One] Your account unlock code", html_body)
+            res = await send_email([dest], f"[Nishka One] Account unlock code for {owner}", html_body)
         status = "sent" if res.get("success") else "suppressed" if res.get("suppressed") else "failed"
     except Exception as e:  # noqa: BLE001
         logger.warning("[unlock] code delivery failed: %s", e)

@@ -111,16 +111,18 @@ async def summary(po: dict) -> dict:
     cur = current_step(po) or {}
     lines = po.get("lines") or []
     first = ", ".join(f"{(l.get('description') or '')[:40]} × {float(l.get('qty') or 0):g}" for l in lines[:3]) + (f" … +{len(lines) - 3} more" if len(lines) > 3 else "")
+    from routes.procurement import po_preparer
     rows = [("Purchase order", po.get("number")), ("Supplier", (po.get("supplier") or {}).get("name")), ("Store", po.get("branch")), ("Order value", fx.doc_money(po)),
-            ("Lines", f"{len(lines)} · {first}" if lines else "—"), ("Prepared by", (po.get("requested_by") or po.get("created_by") or {}).get("name")), ("Your box", cur.get("label"))]
+            ("Lines", f"{len(lines)} · {first}" if lines else "—"), ("Prepared by", po_preparer(po).get("name")), ("Your box", cur.get("label"))]
     return {"title": po.get("number"), "rows": rows, "details": po.get("notes") or "", "link": _portal(po["po_id"]), "test": await _is_test(po)}
 
 
 def _mail_html(po: dict, settings: dict, step: dict, link: str) -> str:
     from routes.approval_engine import _buttons
+    from routes.procurement import po_preparer
     co = settings.get("company_name") or "Nishka Jewellery LLC"
     sup = (po.get("supplier") or {}).get("name") or "the supplier"
-    prep = (po.get("requested_by") or po.get("created_by") or {}).get("name") or "Procurement"
+    prep = po_preparer(po).get("name") or "Procurement"
     td = "padding:5px 10px;border-bottom:1px solid #eee"
     lines = "".join(f"<tr><td style='{td}'>{i}</td><td style='{td}'>{_html.escape(l.get('description') or '')}{(' · ' + _html.escape(l['brand'])) if l.get('brand') else ''}</td>"
                     f"<td style='{td};text-align:right'>{float(l.get('qty') or 0):g} {_html.escape(l.get('unit') or '')}</td><td style='{td};text-align:right'>{alerts._money(l.get('total'), po.get('currency'))}</td></tr>"
@@ -296,6 +298,7 @@ async def decide(po: dict, actor_id: str, action: str, note: str = "", via: str 
 
 async def mine(eid: str) -> list:
     """Draft POs whose current approval step is this person — for the Approvals inbox (portal + app)."""
+    from routes.procurement import po_preparer
     out = []
     async for po in db.proc_purchase_orders.find({"status": "draft", "approval.status": "pending"}, {"_id": 0, "history": 0}).sort("created_at", 1):
         st = current_step(po)
@@ -303,7 +306,7 @@ async def mine(eid: str) -> list:
             out.append({"po_id": po["po_id"], "number": po.get("number"), "pr_number": po.get("pr_number"), "branch": po.get("branch"), "supplier": {"name": (po.get("supplier") or {}).get("name")},
                         "total": po.get("total"), "lines": [{"description": l.get("description"), "qty": l.get("qty"), "unit": l.get("unit"), "total": l.get("total")} for l in (po.get("lines") or [])[:6]],
                         "line_count": len(po.get("lines") or []), "my_label": st["label"], "asked_at": st.get("asked_at") or (po.get("approval") or {}).get("started_at"),
-                        "prepared_by": (po.get("requested_by") or po.get("created_by") or {}).get("name")})
+                        "prepared_by": po_preparer(po).get("name")})
     return out
 
 

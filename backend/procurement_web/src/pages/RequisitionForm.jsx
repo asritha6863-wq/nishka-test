@@ -401,7 +401,7 @@ export default function RequisitionForm() {
               </div>
               <label className="flex items-start gap-2 mt-4 text-[13px] font-semibold cursor-pointer" data-testid="pr-recurring-label">
                 <input type="checkbox" className="mt-0.5" checked={!!form.recurring} onChange={(e) => setForm({ ...form, recurring: e.target.checked })} data-testid="pr-recurring" />
-                <span><span className="inline-flex items-center gap-1.5"><Repeat size={13} /> Repeats monthly</span><span className="block text-[11.5px] text-ink/50 font-normal">Next month you'll get a one-tap "repeat" chip here (and a reminder on the 1st) with supplier, amount, category and department pre-filled.</span></span>
+                <span><span className="inline-flex items-center gap-1.5"><Repeat size={13} /> Repeats monthly</span><span className="block text-[11.5px] text-ink/50 font-normal">Next month you'll get a one-tap "repeat" chip here (and a reminder on the 1st) with supplier, amount, category and department pre-filled. An app or service paid every month? Add it once under <b>Subscriptions</b> instead — its bill is then raised every month by itself or with one tap.</span></span>
               </label>
             </Card>
           )}

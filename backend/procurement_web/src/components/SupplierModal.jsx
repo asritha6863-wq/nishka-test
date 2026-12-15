@@ -44,25 +44,26 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
   const { caps = {} } = useAuth();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  useEffect(() => { setErr(''); }, [edit?.supplier_id]);
+  const [likely, setLikely] = useState(false);   // pt.643 — same phone / company e-mail as a card already on the list
+  useEffect(() => { setErr(''); setLikely(false); }, [edit?.supplier_id]);
   const tax = TAX[edit?.country] || null;
   const taxBad = !!(tax && edit?.trn && !tax.ok(taxClean(edit.trn)));
   const iec = taxClean(edit?.iec_code);   // pt.552 — Indian exporter's IEC: 10 letters / numbers, required for India
   const iecBad = !!iec && !/^[A-Z0-9]{10}$/.test(iec);
   const iecMissing = edit?.country === 'India' && !iec;
-  const save = async () => {
-    setBusy(true); setErr('');
+  const save = async (different = false) => {
+    setBusy(true); setErr(''); setLikely(false);
     const body = { ...edit, lead_time_days: Number(edit.lead_time_days || 0), rating: Number(edit.rating || 0), categories: String(edit.categories || '').split(',').map((s) => s.trim()).filter(Boolean) };
     try {
-      const saved = edit.supplier_id ? await put(`/api/procurement/suppliers/${edit.supplier_id}`, body) : await post('/api/procurement/suppliers', body);
+      const saved = edit.supplier_id ? await put(`/api/procurement/suppliers/${edit.supplier_id}`, body) : await post(`/api/procurement/suppliers${different ? '?different_company=1' : ''}`, body);
       setEdit(null); await onSaved?.(saved);
-    } catch (e) { setErr(e.detail); } finally { setBusy(false); }
+    } catch (e) { setErr(e.detail); setLikely(e.code === 'likely_same_supplier'); } finally { setBusy(false); }
   };
   return (
     <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.supplier_id ? `Edit ${edit.name}` : 'New supplier'} testId="supplier-modal">
       {edit && (
         <>
-          {err && <div className="mb-3"><Notice tone="error" testId="supplier-error">{err}</Notice></div>}
+          {err && <div className="mb-3"><Notice tone="error" testId="supplier-error">{err}{likely && <div className="mt-2"><button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => save(true)} data-testid="supplier-different-company">It is a different company — add it anyway</button></div>}</Notice></div>}
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Name" className="sm:col-span-2"><Input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} data-testid="supplier-name" autoFocus /></Field>
             <Field label="Contact person" className="sm:col-span-2"><Input value={edit.contact_person} onChange={(e) => setEdit({ ...edit, contact_person: e.target.value })} data-testid="supplier-contact" /></Field>
@@ -94,7 +95,7 @@ export function SupplierModal({ edit, setEdit, onSaved }) {
             <label className="flex items-center gap-2 text-[13px] font-semibold"><input type="checkbox" checked={edit.is_active !== false} disabled={!caps.procurement && edit.is_active !== false} title={caps.procurement ? undefined : 'Only the Procurement team can deactivate a supplier'} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} data-testid="supplier-active" /> Active supplier</label>
             {edit.supplier_id && <RecentPos supplierId={edit.supplier_id} onClose={() => setEdit(null)} />}
           </div>
-          <div className="flex justify-end gap-2 mt-5"><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" disabled={busy || !edit.name.trim() || taxBad} onClick={save} data-testid="supplier-save"><Star size={14} /> Save supplier</button></div>
+          <div className="flex justify-end gap-2 mt-5"><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" disabled={busy || !edit.name.trim() || taxBad} onClick={() => save()} data-testid="supplier-save"><Star size={14} /> Save supplier</button></div>
         </>
       )}
     </Modal>

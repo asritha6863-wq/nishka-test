@@ -3,10 +3,11 @@ import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 export type PlanStep = { key: string; label: string; who?: string; ddmm?: string; on?: string; days?: number; done?: boolean; skipped?: boolean };
-export type EscalationPlan = { emergency?: boolean; steps: PlanStep[]; sentence: string } | null | undefined;
+export type EscalationPlan = { emergency?: boolean; steps: PlanStep[]; sentence: string; cover?: string } | null | undefined;
 
 /* pt.325 — "what happens next" strip: who resolves by when, and the dates Level 2 / 3 are informed if the ticket is still open.
-   pt.638 — step 'backup': when the issue type's backup gets the ticket if its first person has not started it. */
+   pt.638 — step 'backup': when the issue type's backup gets the ticket if its first person has not started it.
+   pt.639 — `cover`: the person this ticket would have gone to is on approved leave. */
 export function EscalationPlanStrip({ plan, testID = 'ticket-escalation-plan' }: { plan: EscalationPlan; testID?: string }) {
   if (!plan || !plan.sentence) return null;
   const em = !!plan.emergency;
@@ -16,6 +17,7 @@ export function EscalationPlanStrip({ plan, testID = 'ticket-escalation-plan' }:
         <Ionicons name={em ? 'alarm' : 'time-outline'} size={15} color={em ? '#B91C1C' : '#1D4ED8'} />
         <Text style={[styles.title, em && { color: '#B91C1C' }]}>{em ? 'Emergency timeline' : 'What happens next'}</Text>
       </View>
+      {!!plan.cover && <Text style={styles.cover} testID={`${testID}-cover`}>{plan.cover}</Text>}
       {plan.steps.length === 0 ? (
         <Text style={styles.sentence} testID={`${testID}-sentence`}>{plan.sentence}</Text>
       ) : (
@@ -39,6 +41,7 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 2 },
   title: { fontSize: 13, fontWeight: '700', color: '#1D4ED8' },
   sentence: { fontSize: 12.5, color: '#374151', lineHeight: 18 },
+  cover: { fontSize: 12.5, color: '#92400E', lineHeight: 18, fontWeight: '600' },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   rowTxt: { flex: 1, fontSize: 12.5, color: '#374151', lineHeight: 18 },
   rowStrong: { fontWeight: '800', color: '#111827' },

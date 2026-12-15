@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { useRefreshOnReturn } from '../hooks/useRefreshOnReturn';
 import { api } from '../services/api';
 import Colors from '../constants/Colors';
 import { Row, InboxRow, InboxItem, RequisitionRow, ActionModal, useRequisitionAction } from './procurement/shared';
@@ -23,8 +24,8 @@ export function MyRequisitionsCard({ embedded = false }: { embedded?: boolean })
     try { const r = await api.get('/procurement/my-summary', { timeout: 20000 }); setD(r.data); } catch { setD(null); }
   }, []);
   useEffect(() => { load(); }, [load]);
-  // pt.276 — refresh when coming back from the New Requisition screen
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  // pt.276 — refresh when coming back from the New Requisition screen; pt.644 — and when coming back to this browser tab (edited in the portal)
+  useRefreshOnReturn(load);
   const act = useRequisitionAction(load);
 
   if (!d || (!d.has_data && !d.can_raise)) return null;

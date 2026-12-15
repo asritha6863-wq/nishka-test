@@ -72,7 +72,10 @@ def waiting_with(t: dict) -> Optional[dict]:
         w = {"kind": "assignee", "label": "the work" if t.get("started_at") else "Start Work", "employee_id": t.get("assigned_to"), "name": t.get("assigned_to_name") or "nobody yet",
              "since": t.get("started_at") or t.get("assigned_at") or t.get("approved_at") or t.get("created_at")}
     elif st == "pending_confirmation":
-        w = {"kind": "store", "label": "the store's confirmation", "employee_id": t.get("created_by"), "name": f"{t.get('store_name') or t.get('store_id') or ''} store", "since": t.get("resolved_at")}
+        from routes.ticket_item_handover import named_person   # pt.650 — a named person is asked (a hand-over's receiver · a Head Office requester)
+        pid, pname = named_person(t)
+        w = {"kind": "store", "label": f"{pname}'s confirmation" if pid else "the store's confirmation", "employee_id": pid or t.get("created_by"),
+             "name": pname if pid else f"{t.get('store_name') or t.get('store_id') or ''} store", "since": t.get("resolved_at")}
     elif st == "pending_procurement":
         w = {"kind": "procurement", "label": "Procurement", "employee_id": None, "name": "Procurement", "since": t.get("updated_at")}
     else:
@@ -130,6 +133,15 @@ async def _it_people(t: dict) -> list:
     return sorted(rows, key=lambda r: (r["employee_id"] not in ids, r["name"]))
 
 
+async def _hand_over_to(t: dict) -> list:
+    """pt.649 — who a ticket can be handed over to from the portal: every routing department with its Level 1 / Level 2 people
+    (the same list as the app's 'Hand over'), without the person who has it now. A QA test ticket only offers QA accounts."""
+    from routes.ticket_handoff import _departments
+    qa = bool(await db.users.find_one({"employee_id": str(t.get("created_by") or ""), "is_test_account": True}, {"_id": 1}))
+    deps = [{**d, "people": [p for p in d["people"] if p["employee_id"] != str(t.get("assigned_to") or "")]} for d in await _departments(qa)]
+    return [d for d in deps if d["people"]]
+
+
 async def _log(t: dict, action: str, actor: dict, details: str) -> None:
     await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": t["ticket_id"], "action": action, "performed_by": str(actor.get("employee_id") or ""),
                                          "performed_by_name": actor.get("name") or actor.get("employee_id"), "details": details, "created_at": _now()})
@@ -180,10 +192,13 @@ async def desk_state(ticket_id: str, request: Request):
         "approve": {"ok": st == "pending_approval", "why": "" if st == "pending_approval" else "Not waiting for an approval"},
         "reassign": {"ok": st in REASSIGNABLE and not t.get("fixed_owner"), "why": "" if st in REASSIGNABLE and not t.get("fixed_owner") else
                      ("Payment-mode corrections stay with the fixed IT owner" if t.get("fixed_owner") else f"Only open tickets with {dept or 'the department'} can be reassigned")},
+        # pt.649 — another department takes the ticket (the app's 'Hand over', now on the portal too): POST /api/tickets/{id}/hand-over
+        "hand_over": {"ok": st in WORKING and not t.get("fixed_owner"), "why": "" if st in WORKING and not t.get("fixed_owner") else
+                      ("Payment-mode corrections stay with the fixed IT owner" if t.get("fixed_owner") else "Only open tickets can be handed over to another department")},
     }
     from routes.ticket_extra_approval import can_ask_extra
     return {"ticket_id": ticket_id, "status": st, "waiting": w, "can_act": can, "actions": acts, "last_reminder": last[0], "can_ask_extra": await can_ask_extra(t, actor), "dept": dept,
-            "it_people": await _it_people(t) if can and acts["reassign"]["ok"] else []}
+            "it_people": await _it_people(t) if can and acts["reassign"]["ok"] else [], "departments": await _hand_over_to(t) if can and acts["hand_over"]["ok"] else []}
 
 
 @router.post("/{ticket_id}/remind")

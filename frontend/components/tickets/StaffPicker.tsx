@@ -6,18 +6,18 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 
 export type Staff = { employee_id: string; name: string };
-interface Props { value: Staff[]; onChange: (v: Staff[]) => void; testID: string; chips?: boolean; placeholder?: string }
+interface Props { value: Staff[]; onChange: (v: Staff[]) => void; testID: string; chips?: boolean; placeholder?: string; endpoint?: string }
 
-export function StaffPicker({ value, onChange, testID, chips = true, placeholder = 'Add staff — type a name or employee ID' }: Props) {
+export function StaffPicker({ value, onChange, testID, chips = true, placeholder = 'Add staff — type a name or employee ID', endpoint = '/tickets/training/people' }: Props) {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<Staff[]>([]);
   useEffect(() => {
     if (q.trim().length < 2) return;
     let live = true;
-    const t = setTimeout(() => api.get('/tickets/training/people', { params: { q: q.trim() } })
+    const t = setTimeout(() => api.get(endpoint, { params: { q: q.trim() } })
       .then((r) => live && setRows(r.data.people || [])).catch(() => live && setRows([])), 250);
     return () => { live = false; clearTimeout(t); };
-  }, [q]);
+  }, [q, endpoint]);
   const has = new Set(value.map((p) => p.employee_id));
   const found = q.trim().length < 2 ? [] : rows.filter((p) => !has.has(p.employee_id)).slice(0, 6);
   return (

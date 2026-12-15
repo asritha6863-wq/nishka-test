@@ -6,7 +6,7 @@ import Colors from '../../constants/Colors';
 // pt.536 — My Tickets: work-to-do first (default), then waiting on others, waiting for the store, closed last
 export type Bucket = 'active' | 'pending' | 'confirm' | 'closed' | 'all';
 export type SortMode = 'urgent' | 'oldest';
-type T = { status: string; priority: string; created_at: string; emergency?: boolean };
+type T = { status: string; priority: string; created_at: string; emergency?: boolean; proc_todo?: boolean };
 
 const STATUS_BUCKET: Record<string, Bucket> = {
   pending_approval: 'pending', waiting_user: 'pending', pending_procurement: 'pending', ready_for_collection: 'pending',
@@ -19,7 +19,8 @@ const ORDER: Bucket[] = ['active', 'pending', 'confirm', 'closed'];
 const RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 const ts = (s: string) => { const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(s || '') ? s : `${s}Z`).getTime(); return isNaN(d) ? 0 : d; };
 
-export const bucketOf = (t: T): Bucket => STATUS_BUCKET[t.status] || 'active';
+// proc_todo — the purchase behind the ticket is fully approved and I raise its PO: that is work to do, not 'Pending'
+export const bucketOf = (t: T): Bucket => (t.proc_todo ? 'active' : STATUS_BUCKET[t.status] || 'active');
 
 export function arrangeTickets<X extends T>(list: X[], bucket: Bucket, sort: SortMode): X[] {
   const picked = bucket === 'all' ? list : list.filter((t) => bucketOf(t) === bucket);

@@ -33,12 +33,13 @@ async function renderTicketCategoriesMgmt(c) {
       // Show types in a compact table
       if(typeCount > 0) {
         html += '<details style="margin-top:8px"><summary style="cursor:pointer;color:#C04365;font-size:13px">View Issue Types ('+typeCount+')</summary>';
-        html += '<table style="width:100%;margin-top:8px;font-size:12px;border-collapse:collapse"><tr style="background:#f9f9f9"><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Code</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Name</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Priority</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">SLA (hrs)</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Goes to</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Backup</th></tr>';
+        html += '<table style="width:100%;margin-top:8px;font-size:12px;border-collapse:collapse"><tr style="background:#f9f9f9"><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Code</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Name</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Priority</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">SLA (hrs)</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Goes to</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Backup</th><th style="padding:6px;text-align:left;border-bottom:1px solid #eee">Backup after</th></tr>';
         for(const t of cat.types) {
           const pColor = {critical:'#EF4444',high:'#F97316',medium:'#EAB308',low:'#3B82F6'}[t.priority]||'#666';
           html += '<tr><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.code+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.name+'</td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0"><span style="color:'+pColor+';font-weight:600">'+t.priority+'</span></td><td style="padding:4px 6px;border-bottom:1px solid #f0f0f0">'+t.sla_hours+'</td>'
             + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-handler-'+_attr(t.code)+'">'+(t.handler ? '<b>'+_attr(t.handler.name)+'</b>' : '<span style="color:#9CA3AF">Level 1</span>')+'</td>'
-            + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-backup-'+_attr(t.code)+'">'+(t.backup ? _attr(t.backup.name) : '<span style="color:#9CA3AF">—</span>')+'</td></tr>';
+            + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-backup-'+_attr(t.code)+'">'+(t.backup ? _attr(t.backup.name) : '<span style="color:#9CA3AF">—</span>')+'</td>'
+            + '<td style="padding:4px 6px;border-bottom:1px solid #f0f0f0" data-testid="tt-view-hours-'+_attr(t.code)+'">'+(t.backup ? (t.backup_hours || t.sla_hours)+' h'+(t.backup_hours ? '' : ' <span style="color:#9CA3AF">(SLA)</span>') : '<span style="color:#9CA3AF">—</span>')+'</td></tr>';
         }
         html += '</table></details>';
       }
@@ -77,7 +78,7 @@ function showAddCategoryForm() {
     '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="new-cat-desc" placeholder="Brief description" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
     '<div class="form-group"><label>Routes To (department)</label><input type="text" id="new-cat-routes" value="general" style="width:100%;padding:8px;border:1px solid #F0D4DB;border-radius:6px"></div>'+
     '</div>'+
-    '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead() +
+    '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead('new-cat-types') +
     '<div id="new-cat-types"></div>'+
     '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'new-cat-types\')">+ Add Issue Type</button>'+
     '<div style="text-align:right;margin-top:16px">'+
@@ -87,7 +88,7 @@ function showAddCategoryForm() {
 }
 
 // pt.638 — a person per issue type: 'Goes to' gets new tickets of the line instead of the category's Level 1, 'Backup' gets the ticket when the first person has not started it in time
-const _TT_ROW = 'display:grid;grid-template-columns:84px minmax(150px,1fr) 100px 58px minmax(190px,1fr) minmax(190px,1fr) 36px;gap:8px;margin-bottom:6px;align-items:center';
+const _TT_ROW = 'display:grid;grid-template-columns:20px 78px minmax(140px,1fr) 96px 54px minmax(170px,1fr) minmax(170px,1fr) 74px 34px;gap:8px;margin-bottom:6px;align-items:center';
 let _ttUsers = null;
 async function _ttPeople() {
   if (_ttUsers) return _ttUsers;
@@ -98,13 +99,43 @@ async function _ttPeople() {
   dl.innerHTML = _ttUsers.map(u => '<option value="' + _attr(u.employee_id + ' - ' + (u.name || '')) + '"></option>').join('');
   return _ttUsers;
 }
-function _ttHead() {
+function _ttHead(box) {
   const th = (t) => '<span style="font-size:11px;font-weight:700;color:#6B7280">' + t + '</span>';
+  const pick = (cls, ph, tid) => '<input type="text" list="tt-people" class="' + cls + '" placeholder="' + ph + '" autocomplete="off" data-keep-case data-testid="' + tid + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:170px;flex:1">';
   return '<p style="font-size:12.5px;color:#334155;background:#F0F9FF;border:1px solid #BAE6FD;border-radius:8px;padding:9px 12px;margin:0 0 10px;line-height:1.5" data-testid="tt-rule">'
     + '<b>Goes to</b> — the person who gets new tickets of that line (empty = the department\'s Level 1 in Ticket Routing). '
-    + '<b>Backup</b> — gets the ticket when the first person has done nothing on it within the line\'s SLA hours; Level 2 and Level 3 follow after the backup. '
-    + 'Tickets that are already open stay with whoever has them. Payment-mode corrections keep their fixed owner (no backup).</p>'
-    + '<div style="' + _TT_ROW + ';margin-bottom:4px" data-testid="tt-head">' + th('Code') + th('Issue') + th('Priority') + th('SLA (h)') + th('Goes to') + th('Backup') + '<span></span></div>';
+    + '<b>Backup</b> — gets the ticket when the first person has done nothing on it within <b>Backup after</b> hours (empty = the line\'s SLA hours); Level 2 and Level 3 follow after the backup. '
+    + 'While a person is on approved leave, their new tickets go straight to the backup (no backup, or the backup is away too → Level 1). '
+    + 'Tickets that are already open stay with whoever has them and keep the hours they were raised with. Payment-mode corrections keep their fixed owner (no backup).</p>'
+    // pt.639 — the same person / backup / hours on several lines in one go
+    + '<div id="' + box + '-bulk" data-testid="tt-bulk" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:9px 12px;margin:0 0 10px">'
+    + '<span style="font-size:12.5px;font-weight:700;color:#334155;flex-basis:100%">Several lines at once — tick the lines below, fill what should change, then Apply (an empty box changes nothing):</span>'
+    + pick('bulk-handler', 'Goes to…', 'tt-bulk-handler') + pick('bulk-backup', 'Backup…', 'tt-bulk-backup')
+    + '<input type="number" class="bulk-hours" min="0.5" step="0.5" placeholder="Backup after (h)" data-testid="tt-bulk-hours" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;width:130px">'
+    + '<button type="button" class="btn btn-primary" data-testid="tt-bulk-apply" onclick="_ttBulk(\'' + box + '\', false)" style="padding:6px 14px;font-size:12px">Apply to ticked lines</button>'
+    + '<button type="button" class="btn" data-testid="tt-bulk-clear" onclick="_ttBulk(\'' + box + '\', true)" style="padding:6px 14px;font-size:12px;background:#E5E7EB;color:#111">Empty the ticked lines</button>'
+    + '<span id="' + box + '-bulk-msg" data-testid="tt-bulk-msg" style="font-size:12px;color:#065F46;flex-basis:100%"></span></div>'
+    + '<div style="' + _TT_ROW + ';margin-bottom:4px" data-testid="tt-head"><input type="checkbox" title="Tick all lines" data-testid="tt-tick-all" onchange="document.querySelectorAll(\'#' + box + ' .type-tick\').forEach(x => x.checked = this.checked)">'
+    + th('Code') + th('Issue') + th('Priority') + th('SLA (h)') + th('Goes to') + th('Backup') + th('Backup after (h)') + '<span></span></div>';
+}
+// pt.639 — fills (or empties) 'Goes to' / 'Backup' / 'Backup after' on every ticked line; nothing is saved until Save
+function _ttBulk(box, empty) {
+  const bar = document.getElementById(box + '-bulk'), msg = document.getElementById(box + '-bulk-msg');
+  const rows = [...document.getElementById(box).children].filter(r => r.querySelector('.type-tick')?.checked);
+  const val = (cls) => (bar.querySelector(cls).value || '').trim();
+  msg.style.color = '#B91C1C';
+  if (!rows.length) { msg.textContent = 'Tick at least one line first.'; return; }
+  const h = val('.bulk-handler'), b = val('.bulk-backup'), hrs = val('.bulk-hours');
+  if (!empty && !h && !b && !hrs) { msg.textContent = 'Fill "Goes to", "Backup" or "Backup after" first.'; return; }
+  try { if (!empty) { _ttId(bar.querySelector('.bulk-handler'), '"Goes to" person', 'Several lines'); _ttId(bar.querySelector('.bulk-backup'), 'backup', 'Several lines'); } }
+  catch (e) { msg.textContent = e.message; return; }
+  rows.forEach(r => {
+    if (empty || h) r.querySelector('.type-handler').value = empty ? '' : h;
+    if (empty || b) r.querySelector('.type-backup').value = empty ? '' : b;
+    if (empty || hrs) r.querySelector('.type-bhours').value = empty ? '' : hrs;
+  });
+  msg.style.color = '#065F46';
+  msg.textContent = (empty ? 'Emptied ' : 'Filled ') + rows.length + ' line' + (rows.length === 1 ? '' : 's') + ' — press Save to keep it.';
 }
 function _ttPick(cls, person, code) {
   const v = person && person.employee_id ? person.employee_id + ' - ' + (person.name || '') : '';
@@ -116,11 +147,13 @@ function _ttRow(t) {
   const row = document.createElement('div');
   row.style.cssText = _TT_ROW;
   row.setAttribute('data-testid', 'tt-row-' + (t.code || 'new'));
-  row.innerHTML = '<input type="text" class="type-code" placeholder="Code" value="' + _attr(t.code) + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
+  row.innerHTML = '<input type="checkbox" class="type-tick" data-testid="tt-tick-' + _attr(t.code || 'new') + '">'+
+    '<input type="text" class="type-code" placeholder="Code" value="' + _attr(t.code) + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
     '<input type="text" class="type-name" placeholder="Issue name" value="' + _attr(t.name) + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
     '<select class="type-priority" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px"><option value="critical"' + sel('critical') + '>Critical</option><option value="high"' + sel('high') + '>High</option><option value="medium"' + sel('medium') + '>Medium</option><option value="low"' + sel('low') + '>Low</option></select>'+
     '<input type="number" class="type-sla" value="' + (t.sla_hours || 24) + '" min="1" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
     _ttPick('type-handler', t.handler, t.code) + _ttPick('type-backup', t.backup, t.code) +
+    '<input type="number" class="type-bhours" value="' + (t.backup_hours || '') + '" min="0.5" step="0.5" placeholder="SLA" title="Hours until the backup gets the ticket — empty = the SLA hours of this line" data-testid="tt-hours-' + _attr(t.code || 'new') + '" style="padding:6px;border:1px solid #ddd;border-radius:4px;font-size:12px;min-width:0">'+
     '<button onclick="this.parentElement.remove()" style="background:#EF4444;color:#fff;border:none;border-radius:4px;cursor:pointer;padding:4px 8px">X</button>';
   return row;
 }
@@ -148,7 +181,9 @@ function collectTypes(containerId) {
     if(!code || !name) continue;
     const handler_id = _ttId(row.querySelector('.type-handler'), '"Goes to" person', code), backup_id = _ttId(row.querySelector('.type-backup'), 'backup', code);
     if (backup_id && backup_id === handler_id) throw new Error(code + ': the backup must be a different person from "Goes to"');
-    types.push({code, name, priority, sla_hours: sla, handler_id, backup_id});
+    const bh = (row.querySelector('.type-bhours')?.value || '').trim();
+    if (bh && !(parseFloat(bh) > 0)) throw new Error(code + ': "Backup after" must be a number of hours (empty = the SLA hours)');
+    types.push({code, name, priority, sla_hours: sla, handler_id, backup_id, backup_hours: bh ? parseFloat(bh) : 0});
   }
   return types;
 }
@@ -191,7 +226,7 @@ async function editCategory(catId) {
       '<div class="form-group"><label>Routes To</label><input type="text" id="edit-cat-routes" value="'+_attr(cat.routes_to)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
       '<div class="form-group" style="grid-column:1/3"><label>Description</label><input type="text" id="edit-cat-desc" value="'+_attr(cat.description)+'" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:6px"></div>'+
       '</div>'+
-      '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead() +
+      '<h4 style="margin:16px 0 8px">Issue Types</h4>'+ _ttHead('edit-cat-types') +
       '<div id="edit-cat-types"></div>'+
       '<button class="btn" style="background:#3B82F6;color:#fff;margin:8px 4px 0 0" onclick="addTypeRow(\'edit-cat-types\')">+ Add Issue Type</button>'+
       '<div style="text-align:right;margin-top:16px">'+
@@ -455,12 +490,14 @@ async function _engDigest(dry) {
 
 async function renderTicketRouting(c) {
   try {
-    const [routingRes, usersRes, catsRes] = await Promise.all([
-      fetch(API+'/ticket-routing-settings'), fetch(API+'/users?light=true'), fetch(API+'/ticket-categories')
+    const [routingRes, usersRes, catsRes, loadRes] = await Promise.all([
+      fetch(API+'/ticket-routing-settings'), fetch(API+'/users?light=true'), fetch(API+'/ticket-categories'), fetch(API+'/ticket-workload')
     ]);
     const routing = await routingRes.json();
     const users = await usersRes.json();
     const categories = await catsRes.json();
+    const loadData = loadRes.ok ? await loadRes.json() : {departments: []};   // pt.639 — open tickets per person and issue type
+    const loads = {}; (loadData.departments || []).forEach(d => { loads[d.category] = d; });
     
     const catKeys = Object.keys(categories);
     
@@ -504,9 +541,20 @@ async function renderTicketRouting(c) {
         return s;
       }
       
-      // Level 1
+      // Level 1 — pt.639: up to 4 more people who share the new tickets (the box of buildSearchSelect is closed and reopened around each)
+      const more = (config.level_1_more || []).map(p => p.employee_id);
       let l1Html = buildSearchSelect('route-'+catKey+'-l1', 'l1', 'Level 1 - First Assignee', '#1D4ED8', config.level_1?.employee_id);
-      l1Html += '</div>';
+      l1Html += '<div data-testid="route-'+catKey+'-l1-more" style="margin-top:10px;padding-top:10px;border-top:1px dashed #CBD5E1">';
+      l1Html += '<div style="font-size:11.5px;color:#475569;line-height:1.45;margin-bottom:6px"><b>More Level 1 people</b> (optional) — with two or more, new tickets are shared between them. Anyone on approved leave is skipped.</div>';
+      ['b','c','d','e'].forEach((k, i) => {
+        const box = buildSearchSelect('route-'+catKey+'-l1'+k, 'l1', 'Level 1 — person '+(i+2), '#1D4ED8', more[i]);
+        l1Html += '<div style="margin-bottom:6px">' + box.replace('<div style="background:#F8FAFC;padding:12px;border-radius:8px">', '').replace('font-size:12px;font-weight:600;color:#1D4ED8;display:block;margin-bottom:6px', 'font-size:11px;font-weight:600;color:#64748B;display:block;margin-bottom:3px') + '</div>';
+      });
+      l1Html += '<label style="font-size:11px;color:#475569;font-weight:600;display:block;margin-top:8px">Who gets the next ticket</label>';
+      l1Html += '<select id="route-'+catKey+'-share" data-testid="route-'+catKey+'-share" style="width:100%;padding:7px;border:1px solid #ddd;border-radius:6px;font-size:12.5px;margin-top:3px">'
+        + '<option value="fewest"'+((config.share_by||'fewest')==='fewest'?' selected':'')+'>Whoever has the fewest open tickets</option>'
+        + '<option value="turns"'+(config.share_by==='turns'?' selected':'')+'>Strict turns, one after another</option></select>';
+      l1Html += '</div></div>';
       html += l1Html;
       
       // Level 2
@@ -530,6 +578,7 @@ async function renderTicketRouting(c) {
       html += '<div style="margin-top:10px;font-size:12.5px;color:#334155;line-height:1.6" data-testid="route-'+catKey+'-own">' + (own.length
         ? '<b>Issue types with their own person</b> (Ticket Categories → Edit): ' + own.map(t => _ebEsc(t.name) + ' → ' + (t.handler ? '<b>' + _ebEsc(t.handler.name) + '</b>' : 'Level 1') + (t.backup ? ', backup ' + _ebEsc(t.backup.name) : '')).join(' · ')
         : '<span style="color:#6B7280">Every issue type of this category goes to Level 1. To send one issue type to another person, open Ticket Categories → Edit → “Goes to” / “Backup”.</span>') + '</div>';
+      html += _routeLoad(catKey, loads[catKey]);
       // pt.324 — Emergency day counts (manager/director-flagged tickets) + how the engine behaves
       const em = config.emergency || {};
       html += '<div style="margin-top:12px;padding:12px;background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end" data-testid="route-'+catKey+'-emergency">';
@@ -560,12 +609,14 @@ async function renderTicketRouting(c) {
         level_1: l1 ? {employee_id:l1, escalate_after_days:0} : null,
         level_2: l2 ? {employee_id:l2, escalate_after_days:l2d} : null,
         level_3: l3 ? {employee_id:l3, escalate_after_days:l3d} : null,
-        emergency: {level_2_days:e2d, level_3_days:e3d}
+        emergency: {level_2_days:e2d, level_3_days:e3d},
+        level_1_more: ['b','c','d','e'].map(k => document.getElementById('route-'+catKey+'-l1'+k).value).filter(Boolean),
+        share_by: document.getElementById('route-'+catKey+'-share').value
       };
       
       try {
         const res = await fetch(API+'/ticket-routing-settings/'+catKey, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-        if(res.ok) { alert('Routing saved for '+catKey); }
+        if(res.ok) { alert('Routing saved for '+catKey); const y = window.scrollY; await renderTicketRouting(c); window.scrollTo(0, y); }
         else { const d=await res.json(); alert('Error: '+(d.detail||'Failed')); }
       } catch(e) { alert('Error: '+e.message); }
     };
@@ -573,6 +624,47 @@ async function renderTicketRouting(c) {
 }
 
 
+
+// pt.639 — Ticket Routing: who holds how many open tickets of the department (per issue type) + 'Spread the load' between the Level 1 people
+function _routeLoad(catKey, d) {
+  if (!d) return '';
+  const tid = String(catKey).replace(/[^a-z0-9_]+/gi, '-');
+  let s = '<div style="margin-top:12px;border:1px solid #E2E8F0;border-radius:8px;padding:12px" data-testid="route-'+tid+'-load">';
+  s += '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:8px"><strong style="font-size:13px;color:#0F172A">Open tickets now — '+d.open+(d.unassigned ? ' <span style="color:#B91C1C;font-weight:600">('+d.unassigned+' with nobody)</span>' : '')+'</strong>';
+  if (d.can_spread) s += '<button class="btn" data-testid="route-'+tid+'-spread" onclick="spreadLoad('+_catArg(catKey)+', this)" style="padding:6px 14px;font-size:12px;background:#0F766E;color:#fff">Spread the load</button>';
+  s += '</div>';
+  const people = (d.people || []).filter(p => p.open || p.role === 'Level 1');
+  if (!people.length) s += '<div style="font-size:12.5px;color:#6B7280">No Level 1 person is set and no ticket is open.</div>';
+  else {
+    s += '<table style="width:100%;font-size:12.5px;border-collapse:collapse"><tr style="background:#F8FAFC;text-align:left"><th style="padding:6px">Person</th><th style="padding:6px">Open</th><th style="padding:6px">Not started</th><th style="padding:6px">By issue type</th></tr>';
+    people.forEach(p => {
+      s += '<tr style="border-top:1px solid #F1F5F9" data-testid="route-'+tid+'-load-'+_attr(p.employee_id)+'"><td style="padding:6px"><b>'+_ebEsc(p.name)+'</b> <span style="color:#64748B">· '+_ebEsc(p.role)+'</span>'
+        + (p.away_until ? ' <span style="background:#FEF3C7;color:#92400E;font-size:11px;font-weight:700;padding:1px 7px;border-radius:6px">on leave until '+_ebEsc(p.away_until)+'</span>' : '')+'</td>'
+        + '<td style="padding:6px;font-weight:700">'+p.open+'</td><td style="padding:6px">'+p.not_started+'</td>'
+        + '<td style="padding:6px;color:#334155">'+((p.types || []).map(t => _ebEsc(t.name)+' × '+t.n).join(' · ') || '<span style="color:#9CA3AF">—</span>')+'</td></tr>';
+    });
+    s += '</table>';
+  }
+  return s + '<div id="route-'+tid+'-spread-out" data-testid="route-'+tid+'-spread-out" style="font-size:12.5px;margin-top:8px;line-height:1.6"></div></div>';
+}
+async function spreadLoad(catKey, btn) {
+  const tid = String(catKey).replace(/[^a-z0-9_]+/gi, '-'), out = document.getElementById('route-'+tid+'-spread-out');
+  const url = API + '/ticket-workload/' + String(catKey).split('/').map(encodeURIComponent).join('/') + '/spread';
+  const line = (rows) => rows.map(r => _ebEsc(r.name)+' '+r.open).join(' · ');
+  btn.disabled = true; out.style.color = '#334155'; out.textContent = 'Checking…';
+  try {
+    let res = await fetch(url + '?dry_run=1', {method:'POST'}), d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Failed');
+    if (!d.moves.length) { out.innerHTML = '<b>'+_ebEsc(d.note)+'</b> — '+line(d.before); return; }
+    const list = d.moves.map(m => m.ticket_id+': '+m.from.name+' → '+m.to.name).join('\n');
+    if (!confirm('Move '+d.moves.length+' ticket(s) that nobody has started yet?\n\n'+list+'\n\nBefore: '+d.before.map(r => r.name+' '+r.open).join(', ')+'\nAfter: '+d.after.map(r => r.name+' '+r.open).join(', '))) { out.textContent = 'Nothing was moved.'; return; }
+    res = await fetch(url, {method:'POST'}); d = await res.json();
+    if (!res.ok) throw new Error(d.detail || 'Failed');
+    out.style.color = '#065F46';
+    out.innerHTML = '<b>'+_ebEsc(d.note)+'</b> — now: '+line(d.after)+'<br>'+d.moves.map(m => _ebEsc(m.ticket_id)+': '+_ebEsc(m.from.name)+' → <b>'+_ebEsc(m.to.name)+'</b>').join(' · ');
+  } catch (e) { out.style.color = '#B91C1C'; out.textContent = 'Error: ' + e.message; }
+  finally { btn.disabled = false; }
+}
 
 // ========== TICKETING DASHBOARD ==========
 // ===== pt.325 — Escalation Board: emergency + escalated helpdesk tickets, who was informed and when, reply nudges =====
@@ -793,7 +885,7 @@ async function ebRun(job, dry) {
 async function renderTicketDashboard(c) {
   try {
     const [ticketsRes, usersRes, deptsRes] = await Promise.all([
-      fetch(API+'/tickets'), fetch(API+'/users?light=true'), fetch(API+'/departments')
+      fetch(API+'/tickets?fields=dash&limit=5000'), fetch(API+'/users?light=true'), fetch(API+'/departments')
     ]);
     if (!ticketsRes.ok) throw new Error('Tickets API failed (HTTP '+ticketsRes.status+'): ' + await ticketsRes.text().catch(()=>''));
     if (!usersRes.ok) throw new Error('Users API failed (HTTP '+usersRes.status+'): ' + await usersRes.text().catch(()=>''));
@@ -803,67 +895,22 @@ async function renderTicketDashboard(c) {
     const users = await usersRes.json();
     const depts = await deptsRes.json();
     
-    // pt.594 — every status lands in the right bucket (pending approvals were counted as "Resolved" before)
-    const bucket = s => s==='pending_approval' ? 'approval' : TK_WITH_TEAM.includes(s) ? 'team' : s==='pending_confirmation' ? 'store' : (s==='resolved'||s==='closed') ? 'done' : 'other';
-    const total = tickets.length;
-    const n = k => tickets.filter(t=>bucket(t.status)===k).length;
-    const critical = tickets.filter(t=>(t.priority==='critical'||t.priority==='high') && !['resolved','closed','rejected','cancelled'].includes(t.status)).length;
-    const byDept = {};
-    tickets.forEach(t => {
-      const dept = t.department || t.routed_to_department || 'Unassigned';
-      if(!byDept[dept]) byDept[dept] = {approval:0,team:0,store:0,done:0,other:0,total:0};
-      byDept[dept].total++; byDept[dept][bucket(t.status)]++;
-    });
-    
     let html = '<div class="card" data-testid="tk-dash"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="flex:1;margin:0">Ticketing Dashboard</h3><span style="font-size:12px;color:#6B7280" data-testid="tk-dash-updated">Updated '+new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})+' · refreshes every minute</span><button class="btn btn-secondary" style="font-size:12px;padding:5px 12px" onclick="tkDashRefresh(true)" data-testid="tk-dash-refresh">↻ Refresh</button></div>';
-    html += '<p style="font-size:12.5px;color:#6B7280;margin:6px 0 14px">Click a ticket ID to see its full progress, who it is waiting with and — for admins and Mr. Javeed — remind, escalate, approve on behalf or reassign.</p>';
+    html += '<p style="font-size:12.5px;color:#6B7280;margin:6px 0 14px">Click a ticket ID to see its full progress, who it is waiting with and — for admins and Mr. Javeed — remind, escalate, approve on behalf, reassign or hand over to another department.</p>';
     html += '<div id="tk-pending-box" data-testid="tk-pending-box"></div>';   // pt.572 — tickets waiting for MY approval (tick + Approve all)
-    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:20px">';
-    [['Total tickets', total, '#3B82F6', '#F0F9FF', 'total'], ['Waiting approval', n('approval'), '#B45309', '#FEF3C7', 'approval'], ['With the team', n('team'), '#2563EB', '#DBEAFE', 'team'],
-     ['Waiting store confirmation', n('store'), '#0F766E', '#CCFBF1', 'store'], ['Resolved / closed', n('done'), '#10B981', '#D1FAE5', 'done'], ['High priority open', critical, '#EF4444', '#FEE2E2', 'high']].forEach(([l, v, col, bg, k]) => {
-      html += '<div style="text-align:center;padding:16px;background:'+bg+';border-radius:8px" data-testid="tk-stat-'+k+'"><h2 style="color:'+col+';margin:0">'+v+'</h2><p style="color:#666;font-size:12px;margin:4px 0 0">'+l+'</p></div>';
-    });
-    html += '</div>';
-    
-    // Department breakdown
-    html += '<h4 style="color:#C04365;margin:16px 0 8px">By Department</h4>';
-    html += '<table data-testid="tk-dept-table"><tr><th>Department</th><th>Total</th><th>Waiting approval</th><th>With the team</th><th>Waiting store</th><th>Resolved / closed</th></tr>';
-    const pill = (v, bg, col) => '<td><span style="background:'+bg+';color:'+col+';padding:2px 8px;border-radius:4px;font-size:12px">'+v+'</span></td>';
-    Object.keys(byDept).sort().forEach(dept => {
-      const d = byDept[dept];
-      html += '<tr><td><strong>'+_ebEsc(dept)+'</strong></td><td>'+d.total+'</td>'+pill(d.approval,'#FEF3C7','#92400E')+pill(d.team,'#DBEAFE','#1D4ED8')+pill(d.store,'#CCFBF1','#115E59')+pill(d.done,'#D1FAE5','#065F46')+'</tr>';
-    });
-    html += '</table>';
-    
-    // Recent tickets
-    html += '<h4 style="color:#C04365;margin:16px 0 8px">All Tickets</h4>';
+    // pt.647 — counts per store and per employee (tap a row to filter), then the searchable, sortable list of every ticket
+    // pt.648 — a period (a month, or from – to, by the day the ticket was created) limits the tiles, the count tables and the list
+    window._tkData = {tickets: tkListPrep(tickets, users), meId: String((typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || ''), canDel: _tkCanDelete()};
+    window._tkSel = new Set();   // pt.586 — tick 1 to 5 tickets (no "select all"), then Delete selected
+    html += tkPeriodBarHtml();
+    html += '<div id="tk-stats-box"></div><div id="tk-dept-box"></div><div id="tk-store-box"></div>' + tkEmpHeadHtml();
+    html += '<h4 id="tk-list-anchor" style="color:#C04365;margin:20px 0 8px">All Tickets</h4>';
     if(tickets.length === 0) {
       html += '<p style="text-align:center;padding:20px;color:#999">No tickets found.</p>';
     } else {
-      const meId = String((typeof currentUser !== 'undefined' && currentUser && currentUser.employee_id) || '');
-      const canDel = _tkCanDelete();   // pt.585 — SuperAdmin / 007
-      window._tkSel = new Set();   // pt.586 — tick 1 to 5 tickets (no "select all"), then Delete selected
-      if(canDel) html += '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;position:sticky;top:0;z-index:5;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count" data-testid="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button> <button class="btn" style="padding:4px 10px;font-size:12px" data-testid="tk-bulk-clear" onclick="tkSelClear()">Untick all</button></div>';
-      html += '<table data-testid="tk-all-table"><tr>'+(canDel?'<th style="width:28px"></th>':'')+'<th>Ticket ID</th><th>Subject</th><th>Created By</th><th>Department</th><th>Priority</th><th>Status</th><th>Created</th><th>Now with</th>'+(canDel?'<th></th>':'')+'</tr>';
-      const priorityColors = {critical:'#EF4444',high:'#F97316',medium:'#F59E0B',low:'#10B981'};
-      const statusColors = TK_STATUS_COL;
-      tickets.sort((a,b) => new Date(b.created_at||0) - new Date(a.created_at||0)).forEach(t => {
-        const creator = users.find(u=>u.employee_id===t.created_by);
-        const creatorName = creator ? creator.name : (t.created_by||'-');
-        const ts = t.created_at ? fmtDate(t.created_at) : '-';
-        const pColor = priorityColors[t.priority] || '#999';
-        const sColor = statusColors[t.status] || '#999';
-        html += '<tr data-testid="tk-row-'+_ebEsc(t.ticket_id)+'">'+(canDel?'<td>'+_tkSelBox(t.ticket_id)+'</td>':'')+'<td><a href="#" onclick="tkOpen('+_catArg(t.ticket_id)+');return false;" data-testid="tk-open-'+_ebEsc(t.ticket_id)+'" style="font-weight:800;color:#C04365;text-decoration:underline">'+_ebEsc(t.ticket_id||'-')+'</a></td>';
-        html += '<td>'+(t.subject||t.title||'-')+'</td>';
-        html += '<td style="font-size:12px">'+creatorName+'</td>';
-        html += '<td>'+(t.department||'-')+'</td>';
-        html += '<td><span style="background:'+pColor+'20;color:'+pColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.priority||'medium').toUpperCase()+'</span></td>';
-        html += '<td><span style="background:'+sColor+'20;color:'+sColor+';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">'+(t.status||'open').replace(/_/g,' ').toUpperCase()+'</span></td>';
-        html += '<td style="font-size:12px">'+ts+'</td><td style="font-size:12px;min-width:170px">'+(t.status === 'pending_approval' && tkResendCell(t, meId) ? tkResendCell(t, meId) : tkWaitCell(t))+'</td>';
-        if(canDel) html += '<td><button class="btn" style="background:#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5;padding:3px 10px;font-size:11px" data-testid="tk-delete-'+t.ticket_id+'" onclick="tkDeleteTicket('+_catArg(t.ticket_id)+')">Delete</button></td>';
-        html += '</tr>';
-      });
-      html += '</table>';
+      html += '<div id="tk-list-bar" data-testid="tk-list-bar"></div>';
+      if(_tkCanDelete()) html += '<div id="tk-bulk-bar" data-testid="tk-bulk-bar" style="display:none;position:sticky;top:0;z-index:5;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:8px 12px;margin-bottom:8px;font-size:13px"><b id="tk-bulk-count" data-testid="tk-bulk-count">0</b> ticked (max 5) <button class="btn" style="background:#B91C1C;color:#fff;padding:4px 12px;font-size:12px;margin-left:10px" data-testid="tk-bulk-delete" onclick="tkBulkDelete()">Delete selected</button> <button class="btn" style="padding:4px 10px;font-size:12px" data-testid="tk-bulk-clear" onclick="tkSelClear()">Untick all</button></div>';
+      html += '<div id="tk-list-box" data-testid="tk-list-box"></div>';
     }
     html += '</div>';
     html += '<div class="card" id="tk-gal-card" data-testid="tk-gal-card" style="margin-top:16px;display:none"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"><h3 style="flex:1;margin:0;color:var(--primary)">Before / after photos · last 20 fixes per store</h3><select id="tk-gal-store" data-testid="tk-gal-store" onchange="tkGallery()" style="padding:6px;border:1px solid #ddd;border-radius:6px;font-size:12px"></select></div><div id="tk-gal"></div></div>';
@@ -875,6 +922,7 @@ async function renderTicketDashboard(c) {
     const fineMonth = (document.getElementById('tk-fine-month')||{}).value || '';
     const galStore = (document.getElementById('tk-gal-store')||{}).value || '';
     c.innerHTML = html;
+    tkPeriodSync(); tkStatsRender(); tkEmpRender(); tkListRender(true);
     window._tkDashC = c; _tkDashTimer();
     if (lbMonth) document.getElementById('tk-lb-month').value = lbMonth;
     if (fineMonth) document.getElementById('tk-fine-month').value = fineMonth;
@@ -1215,7 +1263,8 @@ function _tkDashTimer() {
 function tkDashRefresh(force) {
   const c = window._tkDashC;
   if (!c || !c.isConnected || !c.querySelector('[data-testid="tk-dash"]')) return;
-  const busy = document.getElementById('tk-desk-modal') || (window._tkSel && window._tkSel.size) || c.querySelector('.tk-pick:checked');
+  const ae = document.activeElement;   // pt.647 — never redraw under someone typing in the search boxes
+  const busy = document.getElementById('tk-desk-modal') || (window._tkSel && window._tkSel.size) || c.querySelector('.tk-pick:checked') || (ae && ae.closest && ae.closest('#tk-list-bar, #tk-emp-find')) || _tkPeriodTyping();
   if (!force && (busy || document.visibilityState !== 'visible')) return;
   renderTicketDashboard(c);
 }
@@ -1294,7 +1343,7 @@ function _tkDeskHtml(t, act, s, note) {
     };
     const who = (w && w.name) || '';
     const remindLabel = t.status === 'pending_confirmation' ? 'Re-send the confirmation e-mail to the store' : t.status === 'pending_approval' ? 'Send reminder to ' + _ebEsc(who) + ' (fresh approval link)' : 'Send reminder to ' + _ebEsc(who || 'the owner');
-    let body = '<textarea id="tk-desk-note" data-testid="tk-desk-note" rows="2" placeholder="Optional note — goes with the reminder / escalation / reassignment" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin-bottom:10px"></textarea>';
+    let body = '<textarea id="tk-desk-note" data-testid="tk-desk-note" rows="2" placeholder="Optional note — goes with the reminder / escalation / reassignment / hand-over" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;margin-bottom:10px"></textarea>';
     body += btn('remind', '⏰ ' + remindLabel, '#B45309');
     body += btn('escalate', '⚠ Escalate now' + ((a.escalate || {}).to ? ' → Level ' + a.escalate.level + ' · ' + _ebEsc(a.escalate.to) : ''), '#B91C1C');
     body += btn('approve', '✔ Approve on behalf of ' + _ebEsc(t.pending_approval_by_name || t.pending_approval_by || 'the approver'), '#047857');
@@ -1303,8 +1352,16 @@ function _tkDeskHtml(t, act, s, note) {
         + (s.it_people || []).filter(p => p.employee_id !== t.assigned_to).map(p => '<option value="' + _ebEsc(p.employee_id) + '">' + _ebEsc(p.name) + ' (' + _ebEsc(p.employee_id) + ')' + (p.designation ? ' · ' + _ebEsc(p.designation) : '') + '</option>').join('')
         + '</select><button class="btn" data-testid="tk-desk-reassign" onclick="tkDeskAct(' + _catArg(id) + ',\'reassign\')" style="background:#1D4ED8;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px">Reassign</button></div>';
     } else body += '<div style="font-size:11.5px;color:#9CA3AF" data-testid="tk-desk-reassign-why">Reassign: ' + _ebEsc((a.reassign || {}).why || '') + '</div>';
+    // pt.649 — another department takes the ticket (the app's 'Hand over'): its Level 1 / Level 2 people, department by department
+    if ((a.hand_over || {}).ok && (s.departments || []).length) {
+      body += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px"><select id="tk-desk-ho" data-testid="tk-desk-ho" style="padding:7px;border:1px solid #ddd;border-radius:8px;font-size:12.5px;min-width:240px"><option value="">Hand over to another department…</option>'
+        + s.departments.map(d => '<optgroup label="' + _attr(d.name) + '">' + d.people.map(p => '<option value="' + _attr(p.employee_id) + '" data-cat="' + _attr(d.category) + '" data-dept="' + _attr(d.name) + '" data-name="' + _attr(p.name) + '">'
+          + _ebEsc(p.name) + ' (' + _ebEsc(p.employee_id) + ') · Level ' + _ebEsc(p.level) + '</option>').join('') + '</optgroup>').join('')
+        + '</select><button class="btn" data-testid="tk-desk-hand-over" onclick="tkDeskHandOver(' + _catArg(id) + ')" style="background:#7C3AED;color:#fff;border:none;border-radius:8px;padding:8px 14px;font-weight:700;font-size:12.5px">Hand over</button></div>'
+        + '<div style="font-size:11.5px;color:#6B7280;margin-top:5px" data-testid="tk-desk-hand-over-hint">Hand over = the ticket was raised under the wrong department. That department becomes the owner: the ticket shows under it and escalates by its levels. The new handler, the store and the present handler are told.</div>';
+    } else if (!(a.hand_over || {}).ok) body += '<div style="font-size:11.5px;color:#9CA3AF;margin-top:6px" data-testid="tk-desk-hand-over-why">Hand over: ' + _ebEsc((a.hand_over || {}).why || '') + '</div>';
     h += sec('Actions · admins and Mr. Javeed', body, 'tk-desk-actions');
-  } else h += '<p style="font-size:12px;color:#6B7280;margin-top:10px" data-testid="tk-desk-readonly">Only admins and Mr. Javeed can remind, escalate, approve on behalf or reassign from here.</p>';
+  } else h += '<p style="font-size:12px;color:#6B7280;margin-top:10px" data-testid="tk-desk-readonly">Only admins and Mr. Javeed can remind, escalate, approve on behalf, reassign or hand over from here.</p>';
   // pt.595/596 — IT (Mr. Mansoor) asks one or several leaders (once per ticket, everyone must approve); back to the same IT person
   const ex = t.extra_approval && t.extra_approval.state === 'waiting' ? t.extra_approval : null;
   const ppl = x => (x.approvers && x.approvers.length) ? x.approvers : [{employee_id: x.approver_id, name: x.approver_name, state: x.state === 'waiting' ? 'waiting' : x.state, by_name: x.decided_by_name, at: x.decided_at, reason: x.reason}];
@@ -1365,6 +1422,21 @@ async function tkDeskAct(id, kind) {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
     await tkOpen(id, {ok: true, text: d.message || 'Done'});
+  } catch (e) { await tkOpen(id, {ok: false, text: e.message}); }
+}
+
+// pt.649 — hand the ticket over to another department's person (same rule and messages as 'Hand over' in the app)
+async function tkDeskHandOver(id) {
+  const sel = document.getElementById('tk-desk-ho'), o = sel && sel.selectedOptions[0];
+  if (!o || !o.value) return tkOpen(id, {ok: false, text: 'Pick the department and the person who should take the ticket'});
+  if (!confirm('Hand this ticket over to ' + o.dataset.name + ' (' + o.dataset.dept + ')?\n\nThat department becomes the owner of the ticket. ' + o.dataset.name.split(' ')[0] + ' is told now and must press Start Work.')) return;
+  const body = {target_id: o.value, category: o.dataset.cat, note: (document.getElementById('tk-desk-note') || {}).value || ''};
+  document.querySelectorAll('#tk-desk-panel button').forEach(b => { b.disabled = true; });
+  try {
+    const r = await fetch(API + '/tickets/' + encodeURIComponent(id) + '/hand-over', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+    await tkOpen(id, {ok: true, text: d.message || 'Handed over'});
   } catch (e) { await tkOpen(id, {ok: false, text: e.message}); }
 }
 
@@ -1458,4 +1530,261 @@ async function tkGallery(pick) {
     });
     out.innerHTML = h + '</div>';
   } catch (e) { card.style.display = ''; out.innerHTML = '<p style="color:#B91C1C" data-testid="tk-gal-error">' + _ebEsc(e.message) + '</p>'; }
+}
+
+
+// ===== pt.647 — All Tickets: search · store / employee / department / status / priority filters · sortable columns · counts per store and per employee =====
+const TK_PRI_RANK = {critical: 0, high: 1, medium: 2, low: 3};
+const TK_PRI_COL = {critical:'#EF4444', high:'#F97316', medium:'#F59E0B', low:'#10B981'};
+const TK_BUCKET_LABEL = {open: 'Open (not finished)', approval: 'Waiting approval', team: 'With the team', store: 'Waiting store confirmation', done: 'Resolved / closed', other: 'Rejected / cancelled'};
+const TK_LIST_COLS = [['id', 'Ticket ID'], ['subject', 'Subject'], ['raised', 'Created By'], ['store', 'Store'], ['dept', 'Department'], ['priority', 'Priority'], ['status', 'Status'], ['created', 'Created'], ['with', 'Now with']];
+const _tkSlug = v => String(v == null ? '' : v).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'none';
+function _tkBucket(st) { return st === 'pending_approval' ? 'approval' : TK_WITH_TEAM.includes(st) ? 'team' : st === 'pending_confirmation' ? 'store' : (st === 'resolved' || st === 'closed') ? 'done' : 'other'; }
+function _tkIsOpen(t) { return t._bucket !== 'done' && t._bucket !== 'other'; }
+function _tkListState() { return window._tkList || (window._tkList = {q: '', store: '', raised: '', handler: '', dept: '', bucket: '', priority: '', from: '', to: '', sort: 'created', dir: -1, shown: 100, empQ: '', empAll: false}); }
+
+// who raised it · who handles it (the person it is assigned to, and whoever must approve it right now) · the words the search looks through
+function tkListPrep(tickets, users) {
+  const nameOf = {};
+  (users || []).forEach(u => { nameOf[String(u.employee_id)] = u.name; });
+  tickets.forEach(t => {
+    t._store = String(t.store_name || t.store_id || '').trim().toUpperCase() || 'NO STORE';
+    t._dept = t.department || t.routed_to_department || 'Unassigned';
+    t._raisedId = String(t.created_by || '');
+    t._raised = nameOf[t._raisedId] || t.created_by_name || t._raisedId || '-';
+    const h = [];
+    const add = (id, name) => { id = String(id || ''); if (id && !h.some(x => x[0] === id)) h.push([id, nameOf[id] || name || id]); };
+    add(t.assigned_to, t.assigned_to_name);
+    if (t.status === 'pending_approval') { add(t.pending_approval_by, t.pending_approval_by_name); (t.pending_approval_ids || []).forEach(id => add(id)); }
+    t._handlers = h;
+    t._bucket = _tkBucket(t.status);
+    t._day = _tkDay(t.created_at);   // the day it was created, UAE time
+    t._subject = t.subject || t.title || '-';
+    t._hay = [t.ticket_id, t._subject, t.type_name, t._raised, t._raisedId, t._store, t._dept, String(t.status || '').replace(/_/g, ' '), t.priority, (t.waiting || {}).name].concat(h.map(x => x[0] + ' ' + x[1])).join(' ').toLowerCase();
+  });
+  return tickets;
+}
+
+// the tiles on top, By Department and By Store — of the tickets created in the chosen period
+function tkStatsRender() {
+  const d = window._tkData;
+  if (!d) return;
+  const rows = _tkPeriodRows(), n = k => rows.filter(t => t._bucket === k).length, put = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+  const critical = rows.filter(t => (t.priority === 'critical' || t.priority === 'high') && !['resolved', 'closed', 'rejected', 'cancelled'].includes(t.status)).length;
+  let html = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:20px">';
+  [['Total tickets', rows.length, '#3B82F6', '#F0F9FF', 'total'], ['Waiting approval', n('approval'), '#B45309', '#FEF3C7', 'approval'], ['With the team', n('team'), '#2563EB', '#DBEAFE', 'team'],
+   ['Waiting store confirmation', n('store'), '#0F766E', '#CCFBF1', 'store'], ['Resolved / closed', n('done'), '#10B981', '#D1FAE5', 'done'], ['High priority open', critical, '#EF4444', '#FEE2E2', 'high']].forEach(([l, v, col, bg, k]) => {
+    html += '<div style="text-align:center;padding:16px;background:' + bg + ';border-radius:8px" data-testid="tk-stat-' + k + '"><h2 style="color:' + col + ';margin:0">' + v + '</h2><p style="color:#666;font-size:12px;margin:4px 0 0">' + l + '</p></div>';
+  });
+  put('tk-stats-box', html + '</div>');
+  const pill = (v, bg, col) => '<td><span style="background:' + bg + ';color:' + col + ';padding:2px 8px;border-radius:4px;font-size:12px">' + v + '</span></td>';
+  const table = (key, field, head, byTotal) => {
+    const m = {};
+    rows.forEach(t => { const r = m[t[field]] || (m[t[field]] = {approval: 0, team: 0, store: 0, done: 0, other: 0, total: 0}); r.total++; r[t._bucket]++; });
+    const keys = Object.keys(m).sort((a, b) => (byTotal ? m[b].total - m[a].total : 0) || a.localeCompare(b));
+    if (!keys.length) return '<p style="color:#999;font-size:13px" data-testid="tk-' + key + '-none">No tickets in this period.</p>';
+    let h = '<table data-testid="tk-' + key + '-table"><tr><th>' + head + '</th><th>Total</th><th>Waiting approval</th><th>With the team</th><th>Waiting store</th><th>Resolved / closed</th></tr>';
+    keys.forEach(k => {
+      const r = m[k];
+      h += '<tr style="cursor:pointer" title="Show these tickets" onclick="tkListPick(\'' + key + '\',' + _catArg(k) + ')" data-testid="tk-' + key + '-row-' + _tkSlug(k) + '"><td><strong>' + _ebEsc(k) + '</strong></td><td data-testid="tk-' + key + '-total-' + _tkSlug(k) + '">' + r.total + '</td>'
+        + pill(r.approval, '#FEF3C7', '#92400E') + pill(r.team, '#DBEAFE', '#1D4ED8') + pill(r.store, '#CCFBF1', '#115E59') + pill(r.done, '#D1FAE5', '#065F46') + '</tr>';
+    });
+    return h + '</table>';
+  };
+  put('tk-dept-box', '<h4 style="color:#C04365;margin:16px 0 8px">By Department</h4>' + table('dept', '_dept', 'Department', false));
+  put('tk-store-box', '<h4 style="color:#C04365;margin:20px 0 4px">By Store</h4><p style="font-size:12px;color:#6B7280;margin:0 0 8px">Tap a store, an employee or a department to see only those tickets in the list below.</p>' + table('store', '_store', 'Store', true));
+}
+
+function tkEmpHeadHtml() {
+  return '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:20px 0 8px"><h4 style="color:#C04365;margin:0;flex:1">By Employee</h4>'
+    + '<input id="tk-emp-find" data-testid="tk-emp-find" placeholder="Find an employee — name or ID" value="' + _attr(_tkListState().empQ) + '" oninput="tkEmpFind(this.value)" style="padding:7px 10px;border:1px solid #E5E7EB;border-radius:8px;font-size:13px;width:260px;max-width:100%"></div>'
+    + '<div id="tk-emp-box" data-testid="tk-emp-box"></div>';
+}
+
+function tkEmpFind(v) { const s = _tkListState(); s.empQ = v; tkEmpRender(); }
+function tkEmpAll() { const s = _tkListState(); s.empAll = !s.empAll; tkEmpRender(); }
+function tkEmpRender() {
+  const box = document.getElementById('tk-emp-box'), d = window._tkData, s = _tkListState();
+  if (!box || !d) return;
+  const raised = {}, handled = {};
+  const bump = (map, id, name, t, extra) => { const r = map[id] || (map[id] = Object.assign({id, name, total: 0, open: 0, done: 0}, extra || {})); r.total++; if (_tkIsOpen(t)) r.open++; else if (t._bucket === 'done') r.done++; };
+  _tkPeriodRows().forEach(t => {
+    if (t._raisedId) bump(raised, t._raisedId, t._raised, t, {store: t._store});
+    t._handlers.forEach(h => bump(handled, h[0], h[1], t));
+  });
+  const q = s.empQ.trim().toLowerCase();
+  const rows = map => Object.values(map).filter(r => !q || (r.name + ' ' + r.id).toLowerCase().includes(q)).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  const num = (v, col) => '<td style="text-align:center' + (col && v ? ';font-weight:800;color:' + col : '') + '">' + v + '</td>';
+  const table = (key, title, hint, list, storeCol) => {
+    const shown = s.empAll || q ? list : list.slice(0, 10);
+    let h = '<div style="flex:1;min-width:320px"><div style="font-size:13px;font-weight:800;color:#374151;margin-bottom:2px">' + title + ' <span style="font-weight:600;color:#9CA3AF" data-testid="tk-' + key + '-people">· ' + list.length + (list.length === 1 ? ' person' : ' people') + '</span></div><div style="font-size:11.5px;color:#6B7280;margin-bottom:6px">' + hint + '</div>';
+    if (!list.length) return h + '<p style="color:#999;font-size:13px" data-testid="tk-' + key + '-empty">Nobody found.</p></div>';
+    h += '<table data-testid="tk-' + key + '-table"><tr><th>Employee</th>' + (storeCol ? '<th>Store</th>' : '') + '<th style="text-align:center">Tickets</th><th style="text-align:center">Open now</th><th style="text-align:center">Resolved / closed</th></tr>';
+    shown.forEach(r => {
+      const on = s[key] === r.id;
+      h += '<tr style="cursor:pointer' + (on ? ';background:#FDF2F5' : '') + '" title="Show these tickets" onclick="tkListPick(\'' + key + '\',' + _catArg(r.id) + ')" data-testid="tk-' + key + '-row-' + _tkSlug(r.id) + '"><td><strong>' + _ebEsc(r.name) + '</strong> <span style="color:#9CA3AF;font-size:11px">' + _ebEsc(r.id) + '</span></td>'
+        + (storeCol ? '<td style="font-size:12px">' + _ebEsc(r.store || '') + '</td>' : '') + '<td style="text-align:center;font-weight:800" data-testid="tk-' + key + '-total-' + _tkSlug(r.id) + '">' + r.total + '</td>' + num(r.open, '#B45309') + num(r.done, '#047857') + '</tr>';
+    });
+    h += '</table>';
+    if (!q && list.length > 10) h += '<button class="btn" onclick="tkEmpAll()" data-testid="tk-' + key + '-all" style="margin-top:6px;padding:4px 12px;font-size:12px">' + (s.empAll ? 'Show the top 10' : 'Show all ' + list.length) + '</button>';
+    return h + '</div>';
+  };
+  box.innerHTML = '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">'
+    + table('raised', 'Raised by', 'Who created the ticket', rows(raised), true)
+    + table('handler', 'Handled by', 'Who it is assigned to, or who must approve it now', rows(handled), false) + '</div>';
+}
+
+// tap a count row (or tap it again to undo): the list below shows only those tickets
+function tkListPick(key, value) {
+  const s = _tkListState();
+  s[key] = s[key] === value ? '' : value; s.shown = 100;
+  tkEmpRender(); tkListRender(true);
+  const a = document.getElementById('tk-list-anchor'); if (a && a.scrollIntoView) a.scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+function tkListSet(key, value) { const s = _tkListState(); s[key] = value; s.shown = 100; if (key !== 'q') tkEmpRender(); tkListRender(key !== 'q'); }
+function tkListClear() { const s = _tkListState(); Object.assign(s, {q: '', store: '', raised: '', handler: '', dept: '', bucket: '', priority: '', shown: 100}); tkEmpRender(); tkListRender(true); }
+function tkListSort(col) { const s = _tkListState(); if (s.sort === col) s.dir = -s.dir; else { s.sort = col; s.dir = (col === 'created') ? -1 : 1; } tkListRender(false); }
+function tkListMore() { _tkListState().shown += 100; tkListRender(false); }
+
+function _tkListRows() {
+  const d = window._tkData, s = _tkListState();
+  const words = s.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = _tkPeriodRows().filter(t => (!s.store || t._store === s.store) && (!s.raised || t._raisedId === s.raised) && (!s.handler || t._handlers.some(h => h[0] === s.handler)) && (!s.dept || t._dept === s.dept)
+    && (!s.bucket || (s.bucket === 'open' ? _tkIsOpen(t) : t._bucket === s.bucket)) && (!s.priority || (t.priority || 'medium') === s.priority) && words.every(w => t._hay.includes(w)));
+  const txt = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, {numeric: true, sensitivity: 'base'});
+  const cmp = {id: (a, b) => txt(a.ticket_id, b.ticket_id), subject: (a, b) => txt(a._subject, b._subject), raised: (a, b) => txt(a._raised, b._raised), store: (a, b) => txt(a._store, b._store), dept: (a, b) => txt(a._dept, b._dept),
+    priority: (a, b) => (TK_PRI_RANK[a.priority || 'medium'] ?? 9) - (TK_PRI_RANK[b.priority || 'medium'] ?? 9), status: (a, b) => txt(a.status, b.status),
+    created: (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0), with: (a, b) => txt((a.waiting || {}).name || '\uffff', (b.waiting || {}).name || '\uffff')}[s.sort] || (() => 0);
+  return rows.sort((a, b) => s.dir * cmp(a, b) || new Date(b.created_at || 0) - new Date(a.created_at || 0));
+}
+
+// the name behind a chosen filter value (also when no ticket of the period carries it)
+function _tkLabel(key, v) {
+  const d = window._tkData;
+  if (key === 'raised') return (d.tickets.find(t => t._raisedId === v) || {})._raised || v;
+  if (key === 'handler') { let nm = v; d.tickets.some(t => t._handlers.some(h => h[0] === v && ((nm = h[1]) || true))); return nm; }
+  return key === 'bucket' ? TK_BUCKET_LABEL[v] || v : key === 'priority' ? v.charAt(0).toUpperCase() + v.slice(1) : v;
+}
+
+function _tkListBarHtml() {
+  const s = _tkListState(), rows = _tkPeriodRows();
+  const uniq = (key, pairs) => { const m = {}; pairs.forEach(([v, label]) => { if (v) (m[v] = m[v] || {v, label, n: 0}).n++; }); if (s[key] && !m[s[key]]) m[s[key]] = {v: s[key], label: _tkLabel(key, s[key]), n: 0}; return Object.values(m).sort((a, b) => a.label.localeCompare(b.label)); };
+  const sel = (key, all, opts) => '<select data-testid="tk-list-' + key + '" onchange="tkListSet(\'' + key + '\', this.value)" style="padding:7px 8px;border:1px solid ' + (s[key] ? '#C04365' : '#E5E7EB') + ';border-radius:8px;font-size:12.5px;max-width:210px;background:' + (s[key] ? '#FDF2F5' : '#fff') + '">'
+    + '<option value="">' + all + '</option>' + opts.map(o => '<option value="' + _attr(o.v) + '"' + (s[key] === o.v ? ' selected' : '') + '>' + _ebEsc(o.label) + (o.n != null ? ' (' + o.n + ')' : '') + '</option>').join('') + '</select>';
+  const handlers = []; rows.forEach(t => t._handlers.forEach(h => handlers.push([h[0], h[1]])));
+  return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">'
+    + '<input id="tk-list-search" data-testid="tk-list-search" placeholder="Search — ticket number, subject, employee name or ID, store" value="' + _attr(s.q) + '" oninput="tkListSet(\'q\', this.value)" style="flex:1;min-width:260px;padding:8px 11px;border:1px solid #E5E7EB;border-radius:8px;font-size:13px">'
+    + sel('store', 'All stores', uniq('store', rows.map(t => [t._store, t._store])))
+    + sel('raised', 'Raised by — anyone', uniq('raised', rows.map(t => [t._raisedId, t._raised])))
+    + sel('handler', 'Handled by — anyone', uniq('handler', handlers))
+    + sel('dept', 'All departments', uniq('dept', rows.map(t => [t._dept, t._dept])))
+    + sel('bucket', 'Any status', Object.keys(TK_BUCKET_LABEL).map(k => ({v: k, label: TK_BUCKET_LABEL[k]})))
+    + sel('priority', 'Any priority', ['critical', 'high', 'medium', 'low'].map(k => ({v: k, label: k.charAt(0).toUpperCase() + k.slice(1)})))
+    + '<button class="btn" onclick="tkListClear()" data-testid="tk-list-clear" style="padding:6px 12px;font-size:12px">Clear</button>'
+    + '<button class="btn" onclick="tkListExcel(this)" data-testid="tk-list-excel" title="Download the tickets of this list — after the search, the filters and the period — as an Excel sheet" style="padding:6px 12px;font-size:12px;background:#166534;color:#fff">⬇ Download Excel</button>'
+    + '<span id="tk-list-count" data-testid="tk-list-count" style="font-size:12.5px;color:#6B7280;font-weight:700"></span></div>';
+}
+
+function tkListRender(withBar) {
+  const d = window._tkData, s = _tkListState(), box = document.getElementById('tk-list-box');
+  if (!d || !box) return;
+  const bar = document.getElementById('tk-list-bar');
+  if (withBar && bar) bar.innerHTML = _tkListBarHtml();
+  const rows = _tkListRows(), cnt = document.getElementById('tk-list-count');
+  if (cnt) cnt.textContent = rows.length === d.tickets.length ? d.tickets.length + ' tickets' : rows.length + ' of ' + d.tickets.length + ' tickets';
+  const xl = document.querySelector('[data-testid="tk-list-excel"]');
+  if (xl) { xl.disabled = !rows.length; xl.style.opacity = rows.length ? '1' : '.45'; }
+  if (!rows.length) { box.innerHTML = '<p style="text-align:center;padding:20px;color:#999" data-testid="tk-list-empty">No ticket matches — change the search or the filters, or press Clear' + (_tkPeriodWords() ? '. Only tickets ' + _tkPeriodWords() + ' are looked at — press “All time” for every ticket.' : '.') + '</p>'; return; }
+  const arrow = col => s.sort === col ? (s.dir > 0 ? ' ▲' : ' ▼') : '';
+  let html = '<table data-testid="tk-all-table"><tr>' + (d.canDel ? '<th style="width:28px"></th>' : '')
+    + TK_LIST_COLS.map(([k, label]) => '<th style="cursor:pointer;user-select:none;white-space:nowrap' + (s.sort === k ? ';color:#C04365' : '') + '" title="Sort" onclick="tkListSort(\'' + k + '\')" data-testid="tk-sort-' + k + '">' + label + arrow(k) + '</th>').join('') + (d.canDel ? '<th></th>' : '') + '</tr>';
+  rows.slice(0, s.shown).forEach(t => {
+    const pColor = TK_PRI_COL[t.priority] || '#999', sColor = TK_STATUS_COL[t.status] || '#999', id = _ebEsc(t.ticket_id);
+    html += '<tr data-testid="tk-row-' + id + '">' + (d.canDel ? '<td>' + _tkSelBox(t.ticket_id) + '</td>' : '') + '<td><a href="#" onclick="tkOpen(' + _catArg(t.ticket_id) + ');return false;" data-testid="tk-open-' + id + '" style="font-weight:800;color:#C04365;text-decoration:underline">' + _ebEsc(t.ticket_id || '-') + '</a></td>'
+      + '<td>' + _ebEsc(t._subject) + '</td><td style="font-size:12px">' + _ebEsc(t._raised) + '</td><td style="font-size:12px" data-testid="tk-cell-store-' + id + '">' + _ebEsc(t._store) + '</td><td>' + _ebEsc(t.department || '-') + '</td>'
+      + '<td><span style="background:' + pColor + '20;color:' + pColor + ';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">' + _ebEsc((t.priority || 'medium').toUpperCase()) + '</span></td>'
+      + '<td><span style="background:' + sColor + '20;color:' + sColor + ';padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600">' + _ebEsc((t.status || 'open').replace(/_/g, ' ').toUpperCase()) + '</span></td>'
+      + '<td style="font-size:12px" data-testid="tk-cell-created-' + id + '">' + (t._day ? fmtDate(t._day) : '-') + '</td><td style="font-size:12px;min-width:170px">' + (t.status === 'pending_approval' && tkResendCell(t, d.meId) ? tkResendCell(t, d.meId) : tkWaitCell(t)) + '</td>'
+      + (d.canDel ? '<td><button class="btn" style="background:#FEF2F2;color:#B91C1C;border:1px solid #FCA5A5;padding:3px 10px;font-size:11px" data-testid="tk-delete-' + id + '" onclick="tkDeleteTicket(' + _catArg(t.ticket_id) + ')">Delete</button></td>' : '') + '</tr>';
+  });
+  html += '</table>';
+  if (rows.length > s.shown) html += '<div style="text-align:center;margin-top:10px"><button class="btn" onclick="tkListMore()" data-testid="tk-list-more" style="padding:6px 16px;font-size:12.5px">Show 100 more (' + (rows.length - s.shown) + ' left)</button></div>';
+  box.innerHTML = html;
+}
+
+
+// ===== pt.648 — the period (by the day the ticket was created, UAE time) and the Excel sheet of the list =====
+function _tkDay(v) {
+  if (!v) return '';
+  const str = String(v), d = new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(str) ? str : str + 'Z');   // stored in UTC
+  return isNaN(d) ? str.slice(0, 10) : new Date(d.getTime() + 4 * 3600000).toISOString().slice(0, 10);
+}
+function _tkThisMonth(back) { const t = new Date(Date.now() + 4 * 3600000); return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() - (back || 0), 1)).toISOString().slice(0, 7); }
+function _tkMonthRange(ym) { const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return [ym + '-01', ym + '-' + String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')]; }
+function _tkPeriod() { const s = _tkListState(); let a = s.from || '', b = s.to || ''; if (a && b && a > b) [a, b] = [b, a]; return [a, b]; }
+function _tkWholeMonth() { const [a, b] = _tkPeriod(), r = a ? _tkMonthRange(a.slice(0, 7)) : []; return a && a === r[0] && b === r[1] ? a.slice(0, 7) : ''; }
+function _tkPeriodRows() { const [a, b] = _tkPeriod(), d = window._tkData; return !a && !b ? d.tickets : d.tickets.filter(t => t._day && (!a || t._day >= a) && (!b || t._day <= b)); }
+function _tkPeriodWords() { const [a, b] = _tkPeriod(); return !a && !b ? '' : a && b ? (a === b ? 'created on ' + fmtDate(a) : 'created ' + fmtDate(a) + ' – ' + fmtDate(b)) : a ? 'created from ' + fmtDate(a) : 'created up to ' + fmtDate(b); }
+// someone is in the middle of typing a date: the minute refresh waits
+function _tkPeriodTyping() {
+  const ae = document.activeElement, s = _tkListState();
+  if (!ae || !ae.matches || !ae.matches('#tk-period-bar input')) return false;
+  return (ae.validity && ae.validity.badInput) || ae.value !== ({'tk-period-from': s.from, 'tk-period-to': s.to, 'tk-period-month': _tkWholeMonth()}[ae.id] || '');
+}
+
+function tkPeriodBarHtml() {
+  const inp = 'padding:6px 8px;border:1px solid #E5E7EB;border-radius:8px;font-size:12.5px;margin-left:4px', lab = 'font-size:12px;color:#475569;white-space:nowrap';
+  const chip = (k, label) => '<button class="btn" data-period="' + k + '" data-testid="tk-period-' + k + '" onclick="tkPeriodQuick(\'' + k + '\')" style="padding:5px 12px;font-size:12px;border-radius:999px">' + label + '</button>';
+  return '<div id="tk-period-bar" data-testid="tk-period-bar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#F9FAFB;border:1px solid #E5E7EB;border-radius:10px;padding:9px 12px;margin-bottom:14px">'
+    + '<b style="font-size:12.5px;color:#374151">Tickets created</b>' + chip('all', 'All time') + chip('this', 'This month') + chip('last', 'Last month')
+    + '<label style="' + lab + '">Month<input type="month" id="tk-period-month" data-testid="tk-period-month" onchange="tkPeriodMonth(this.value)" style="' + inp + '"></label>'
+    + '<label style="' + lab + '">From<input type="date" id="tk-period-from" data-testid="tk-period-from" onchange="tkPeriodSet(\'from\', this.value)" style="' + inp + '"></label>'
+    + '<label style="' + lab + '">To<input type="date" id="tk-period-to" data-testid="tk-period-to" onchange="tkPeriodSet(\'to\', this.value)" style="' + inp + '"></label>'
+    + '<span id="tk-period-note" data-testid="tk-period-note" style="font-size:12.5px;font-weight:700;color:#C04365"></span></div>';
+}
+function tkPeriodQuick(k) { const s = _tkListState(); [s.from, s.to] = k === 'all' ? ['', ''] : _tkMonthRange(_tkThisMonth(k === 'last' ? 1 : 0)); tkPeriodApply(); }
+function tkPeriodMonth(v) { const s = _tkListState(); [s.from, s.to] = /^20\d\d-\d\d$/.test(v) ? _tkMonthRange(v) : ['', '']; tkPeriodApply(); }
+function tkPeriodSet(key, v) {
+  if (v && !/^20\d\d-\d\d-\d\d$/.test(v)) return;   // the year is still being typed
+  _tkListState()[key] = v; tkPeriodApply();
+}
+function tkPeriodApply() { _tkListState().shown = 100; tkPeriodSync(); tkStatsRender(); tkEmpRender(); tkListRender(true); }
+// the three boxes, the buttons and the note show the same period (the box being typed in is left alone)
+function tkPeriodSync() {
+  const s = _tkListState(), [a, b] = _tkPeriod(), whole = _tkWholeMonth(), ae = document.activeElement, d = window._tkData;
+  const on = !a && !b ? 'all' : whole === _tkThisMonth() ? 'this' : whole === _tkThisMonth(1) ? 'last' : '';
+  const set = (id, v) => { const el = document.getElementById(id); if (el && el !== ae && el.value !== v) el.value = v; };
+  set('tk-period-month', whole); set('tk-period-from', s.from || ''); set('tk-period-to', s.to || '');
+  document.querySelectorAll('#tk-period-bar [data-period]').forEach(el => {
+    const act = el.getAttribute('data-period') === on;
+    el.style.background = act ? '#C04365' : '#fff'; el.style.color = act ? '#fff' : '#374151'; el.style.border = '1px solid ' + (act ? '#C04365' : '#E5E7EB');
+    el.setAttribute('aria-pressed', act ? 'true' : 'false');
+  });
+  const note = document.getElementById('tk-period-note');
+  if (note && d) note.textContent = !a && !b ? '' : _tkPeriodRows().length + ' of ' + d.tickets.length + ' tickets ' + _tkPeriodWords();
+}
+
+// what the list is narrowed to, in words — written into the Excel file
+function _tkFilterWords() {
+  const s = _tkListState(), p = _tkPeriodWords(), bits = p ? [p.charAt(0).toUpperCase() + p.slice(1)] : [];
+  [['store', 'Store'], ['raised', 'Raised by'], ['handler', 'Handled by'], ['dept', 'Department'], ['bucket', 'Status'], ['priority', 'Priority']].forEach(([k, label]) => { if (s[k]) bits.push(label + ': ' + _tkLabel(k, s[k])); });
+  if (s.q.trim()) bits.push('Search: “' + s.q.trim() + '”');
+  return bits.join(' · ') || 'All tickets';
+}
+
+// every ticket of the list (not only the 100 on screen), in the order on screen
+async function tkListExcel(btn) {
+  const rows = _tkListRows();
+  if (!rows.length) return;
+  const was = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Preparing…';
+  try {
+    const r = await fetch(API + '/tickets/export.xlsx', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ticket_ids: rows.map(t => t.ticket_id), filters: _tkFilterWords()})});
+    if (!r.ok) { let e = {}; try { e = await r.json(); } catch (x) { /* not JSON */ } throw new Error(e.detail || 'Could not download (HTTP ' + r.status + ')'); }
+    const m = /filename="?([^";]+)"?/i.exec(r.headers.get('content-disposition') || ''), a = document.createElement('a');
+    a.href = URL.createObjectURL(await r.blob()); a.download = (m && m[1]) || 'tickets.xlsx';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  } catch (e) { alert(e.message); }
+  btn.disabled = false; btn.textContent = was;
 }

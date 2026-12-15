@@ -8,7 +8,6 @@ import io
 import logging
 import re
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -105,9 +104,12 @@ async def plan_import(rows: list) -> dict:
     headers_map = _map_headers(rows[0])
     if "name" not in headers_map.values():
         raise HTTPException(status_code=400, detail=f"Could not find a supplier-name column. Headers seen: {', '.join(str(h) for h in rows[0] if h)[:200]}")
-    existing = await db.proc_suppliers.find({}, {"_id": 0, "supplier_id": 1, "name": 1, "name_lc": 1, "trn": 1, "contact_person": 1, "phone": 1, "email": 1, "address": 1, "address2": 1, "website": 1, "payment_terms": 1, "lead_time_days": 1, "categories": 1, "notes": 1}).to_list(5000)
-    by_name = {(s.get("name_lc") or (s.get("name") or "").lower()): s for s in existing}
-    by_trn = {_digits(s.get("trn")): s for s in existing if _digits(s.get("trn"))}
+    from helpers import supplier_same as same   # pt.643 — one company, one card: spaces / capitals / LLC do not make a new supplier
+    existing = await db.proc_suppliers.find({}, {"_id": 0, "supplier_id": 1, "name": 1, "name_lc": 1, "aliases": 1, "merged_into": 1, "trn": 1, "contact_person": 1, "phone": 1, "email": 1, "address": 1, "address2": 1, "website": 1, "payment_terms": 1, "lead_time_days": 1, "categories": 1, "notes": 1}).to_list(5000)
+    by_id = {s["supplier_id"]: s for s in existing}
+    card = lambda s: by_id.get(s.get("merged_into")) or s   # noqa: E731 — a merged-away card answers with the card it was merged into
+    by_name = {k: card(s) for s in existing for k in same.keys(s)["names"]}
+    by_trn = {_digits(s.get("trn")): card(s) for s in existing if _digits(s.get("trn"))}
     plan, seen, seen_trn = [], set(), set()
     for n, row in enumerate(rows[1:], start=2):
         rec = _record(headers_map, row)
@@ -115,7 +117,10 @@ async def plan_import(rows: list) -> dict:
         if not name:
             plan.append({"row": n, "name": "", "action": "skipped", "reason": "no supplier name"})
             continue
-        key, trn = name.lower(), _digits(rec.get("trn"))
+        if same.is_placeholder(name):
+            plan.append({"row": n, "name": name, "action": "skipped", "reason": "not a company name — type the real seller"})
+            continue
+        key, trn = same.name_key(name) or name.lower(), _digits(rec.get("trn"))
         if key in seen or (trn and trn in seen_trn):
             plan.append({"row": n, "name": name, "action": "skipped", "reason": "duplicate row in the file" + (" (same TRN)" if trn and trn in seen_trn and key not in seen else "")})
             continue

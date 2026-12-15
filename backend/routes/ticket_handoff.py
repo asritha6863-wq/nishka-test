@@ -1,6 +1,8 @@
 """pt.538 — Helpdesk hand-offs: the person handling a ticket can LOOP IN another department (they are told, see it in
 My Tickets and reply — the handler keeps it) or HAND IT OVER (the other department becomes the owner; escalation then
-follows that department's routing). Payment-mode corrections keep their fixed owner — loop-in only."""
+follows that department's routing). Payment-mode corrections keep their fixed owner — loop-in only.
+TRANSFER — the ticket moves to a colleague of the SAME department (e.g. anyone in Finance & Accounts for a Finance ticket);
+the department keeps it, the colleague becomes the handler. Never for payment-mode corrections (fixed owner)."""
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
@@ -26,6 +28,30 @@ class DoneIn(BaseModel):
     note: str
 
 
+class TransferIn(BaseModel):
+    to: str
+    note: Optional[str] = ""
+
+
+async def _colleagues(t: dict) -> list:
+    """Who a ticket may be transferred to: active staff of the department it is with (+ that category's Level 1–3), never the present handler."""
+    if t.get("_qa"):   # a QA test ticket only ever moves between QA accounts (the preview shares the live database)
+        rows = [{"employee_id": u["employee_id"], "name": u.get("name") or u["employee_id"], "designation": u.get("designation") or ""}
+                async for u in db.users.find({"is_test_account": True, "is_active": {"$ne": False}}, {"_id": 0, "employee_id": 1, "name": 1, "designation": 1}).sort("employee_id", 1).limit(8)]
+    else:
+        from routes.ticket_desk import _it_people
+        rows = await _it_people(t)
+    return [r for r in rows if r["employee_id"] != str(t.get("assigned_to") or "")]
+
+
+def _transfer_blocked(t: dict) -> str:
+    if t.get("fixed_owner"):
+        return f"Payment-mode corrections stay with {t.get('assigned_to_name') or 'their fixed owner'} — they cannot be transferred"
+    if t.get("status") not in HANDOVER_OK:
+        return f"Only open tickets can be transferred (this one is '{t.get('status')}')"
+    return ""
+
+
 async def _departments(qa: bool = False) -> list:
     if qa:  # a QA test ticket is only ever shown to QA accounts (the preview shares the live database)
         people = [{"employee_id": u["employee_id"], "name": u.get("name") or u["employee_id"], "level": 1}
@@ -35,8 +61,7 @@ async def _departments(qa: bool = False) -> list:
     out = []
     async for r in db.ticket_routing_settings.find({}, {"_id": 0}):
         people, seen = [], set()
-        for lvl in ("level_1", "level_2"):
-            p = r.get(lvl) or {}
+        for lvl, p in [("level_1", r.get("level_1") or {}), *[("level_1", x) for x in r.get("level_1_more") or []], ("level_2", r.get("level_2") or {})]:
             if p.get("employee_id") and p["employee_id"] not in seen:
                 seen.add(p["employee_id"])
                 people.append({"employee_id": p["employee_id"], "name": p.get("employee_name") or p["employee_id"], "level": int(lvl[-1])})
@@ -72,8 +97,43 @@ async def handoff_options(ticket_id: str, request: Request):
         for p in d["people"]:
             p["looped_in"] = p["employee_id"] in looped
             p["is_owner"] = p["employee_id"] == t.get("assigned_to")
+    from routes.ticket_desk import dept_word
+    blocked = _transfer_blocked(t)
     return {"departments": deps, "can_loop_in": t.get("status") not in DONE, "can_hand_over": t.get("status") in HANDOVER_OK and not t.get("fixed_owner"),
-            "hand_over_blocked": "Payment-mode corrections stay with their fixed IT owner — loop someone in instead." if t.get("fixed_owner") else ""}
+            "hand_over_blocked": "Payment-mode corrections stay with their fixed IT owner — loop someone in instead." if t.get("fixed_owner") else "",
+            "dept": dept_word(t) or "the department", "can_transfer": not blocked, "transfer_blocked": blocked, "colleagues": [] if blocked else await _colleagues(t)}
+
+
+@router.post("/{ticket_id}/transfer")
+async def transfer(ticket_id: str, body: TransferIn, request: Request):
+    """The handler (or the department's team / an admin) moves the ticket to a colleague of the same department — they become the handler."""
+    from routes.ticket_escalation import notify_assigned
+    t, actor = await _load(ticket_id, request)
+    blocked = _transfer_blocked(t)
+    if blocked:
+        raise HTTPException(400, blocked)
+    to = str(body.to or "").strip()
+    if to == str(t.get("assigned_to") or ""):
+        raise HTTPException(400, "It is already with this person")
+    u = next((p for p in await _colleagues(t) if p["employee_id"] == to), None)
+    if not u:
+        from routes.ticket_desk import dept_word
+        raise HTTPException(400, f"Pick a colleague from {dept_word(t) or 'the department'} — a ticket can only be transferred inside the department it is with")
+    now, note = datetime.now(timezone.utc), (body.note or "").strip()[:300]
+    old_id, old_name, by = str(t.get("assigned_to") or ""), t.get("assigned_to_name") or "nobody", actor.get("name") or actor["employee_id"]
+    await db.tickets.update_one({"ticket_id": ticket_id}, {
+        "$set": {"status": "assigned", "assigned_to": to, "assigned_to_name": u["name"], "assigned_by": actor["employee_id"], "assigned_at": now, "started_at": None, "started_by": None, "updated_at": now},
+        "$push": {"reassignments": {"at": now.isoformat(), "from": old_id, "from_name": old_name, "to": to, "to_name": u["name"], "by": actor["employee_id"], "by_name": by, "note": note, "kind": "transfer"}}})
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "transferred", "old_value": old_id, "new_value": to, "performed_by": actor["employee_id"],
+                                         "performed_by_name": by, "details": f"Transferred from {old_name} to {u['name']}" + (f": {note}" if note else ""), "created_at": now})
+    t.pop("_qa", None)
+    rows = await notify_assigned({**t, "assigned_to": to, "assigned_to_name": u["name"], "status": "assigned"}, to, approved_by_name=by)
+    if old_id and old_id != actor["employee_id"]:
+        rows.append(await _ping(old_id, f"Ticket transferred · {ticket_id}", f"{by} transferred {ticket_id} ({t.get('title')}) to {u['name']}." + (f" {note}" if note else ""), "", "ticket_reassigned", ticket_id, whatsapp=False))
+    req = str(t.get("created_by") or "")
+    if req and req not in (actor["employee_id"], to):
+        rows.append(await _ping(req, f"Your ticket moved · {ticket_id}", f"Your ticket is now with {u['name']}.", "", "ticket_handed_over", ticket_id, whatsapp=False))
+    return {"success": True, "assigned_to": to, "assigned_to_name": u["name"], "message": f"Transferred to {u['name']} — they have been told", "notified": rows}
 
 
 @router.post("/{ticket_id}/loop-in")
@@ -130,7 +190,8 @@ async def hand_over(ticket_id: str, body: HandoffIn, request: Request):
     old = str(t.get("assigned_to") or "")
     if old and old not in (actor["employee_id"], p["employee_id"]):
         rows.append(await _ping(old, f"Ticket handed over · {ticket_id}", f"{actor.get('name')} handed {ticket_id} over to {p['name']} ({dep['name']}).", "", "ticket_handed_over", ticket_id, whatsapp=False))
-    return {"success": True, "assigned_to": p["employee_id"], "assigned_to_name": p["name"], "department": dep["name"], "notified": rows}
+    return {"success": True, "assigned_to": p["employee_id"], "assigned_to_name": p["name"], "department": dep["name"], "notified": rows,
+            "message": f"Handed over to {p['name']} ({dep['name']}) — they have been told"}
 
 
 @router.post("/{ticket_id}/loop-in/done")

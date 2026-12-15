@@ -236,6 +236,9 @@ export default function TabsLayout() {
   const { width: winW } = useWindowDimensions();
   const pathNow = usePathname();
   const hideBar = Platform.OS === 'web' && winW >= 1000 && (pathNow === '/' || pathNow === '/index');
+  // pt.639 — Tasks and My Incentives open from a Home card even when they are not in this person's tab bar. Since Expo Router 58
+  // `href: null` shuts the route itself (the card bounced back to Home / a blank screen), so these two only hide their tab button.
+  const offBar = (tab: string, path: string) => (isTabVisible(tab) ? { href: path as any } : { tabBarItemStyle: { display: 'none' as const } });
 
   // Get label for a tab
   const getTabLabel = (tabName: string) => config.labels[tabName] || (tabName === 'sales' ? 'Sales' : tabName);
@@ -277,7 +280,7 @@ export default function TabsLayout() {
           tabBarIcon: ({ color, focused }) => (
             <TabIcon emoji={tabIcons.incentives} focused={focused} color={color} />
           ),
-          href: isTabVisible('incentives') ? '/incentives' : null,
+          ...offBar('incentives', '/incentives'),
         }}
       />
       <Tabs.Screen
@@ -287,7 +290,7 @@ export default function TabsLayout() {
           tabBarIcon: ({ color, focused }) => (
             <TabIconWithBadge emoji={tabIcons.tasks} focused={focused} color={color} badgeCount={tasksUnread} />
           ),
-          href: isTabVisible('tasks') ? '/tasks' : null,
+          ...offBar('tasks', '/tasks'),
         }}
       />
       <Tabs.Screen

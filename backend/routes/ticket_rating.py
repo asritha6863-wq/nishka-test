@@ -45,7 +45,10 @@ async def can_rate(ticket: dict, eid: str) -> bool:
     if eid == str(ticket.get("created_by") or ""):
         return True
     b = await db.branches.find_one({"branch_id": str(ticket.get("store_id") or "").upper()}, {"_id": 0, "manager_id": 1, "director_id": 1}) or {}
-    return eid in (str(b.get("manager_id") or ""), str(b.get("director_id") or ""))
+    if eid in (str(b.get("manager_id") or ""), str(b.get("director_id") or "")):
+        return True
+    from routes.ticket_item_handover import extra_confirmer   # pt.650 — the named receiver of a hand-over · Head Office: the requester's manager
+    return eid not in (str(ticket.get("assigned_to") or ""), str(ticket.get("resolved_by") or "")) and await extra_confirmer(ticket, eid)
 
 
 async def can_follow_up(ticket: dict, actor: dict) -> bool:

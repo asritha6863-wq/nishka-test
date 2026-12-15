@@ -89,17 +89,29 @@ def code_destinations(user: dict, cfg: dict) -> dict:
     return dest
 
 
+async def code_owner(eid: str) -> str:
+    """pt.642 — 'FULL NAME (Employee ID 081)': several people can share one official mail ID, so every code e-mail names whose code it is."""
+    u = await db.users.find_one({"employee_id": eid}, {"_id": 0, "name": 1}) or {}
+    return f"{(u.get('name') or 'Employee').strip()} (Employee ID {eid})"
+
+
+def owner_box(owner: str) -> str:
+    return (f"<p style='margin:0 0 14px;padding:10px 12px;background:#FDF2F5;border-left:4px solid #C04365;border-radius:6px;color:#111827;font-size:14px'>"
+            f"This code is for <b>{html.escape(owner)}</b></p>")
+
+
 async def mail_code(eid: str, name: str, email: str, code: str, purpose: Optional[str], what: str = "sign-in code") -> dict:
     """One 6-digit code by e-mail; the send is written to the sign-in e-mail log (never the code)."""
     from routes.email_service import send_email
+    owner = await code_owner(eid)
     body = (f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden'>"
             f"<div style='background:#C04365;color:#fff;padding:14px 18px;font-size:13px;letter-spacing:1px;font-weight:700'>NISHKA ONE · {html.escape(what.upper())}</div>"
-            f"<div style='padding:18px;color:#374151;font-size:14px'><p style='margin:0 0 10px'>Hi {html.escape(name or 'there')}, your {html.escape(what)} is</p>"
+            f"<div style='padding:18px;color:#374151;font-size:14px'>{owner_box(owner)}<p style='margin:0 0 10px'>Hi {html.escape(name or 'there')}, your {html.escape(what)} is</p>"
             f"<p style='margin:0 0 12px;font-size:30px;letter-spacing:8px;font-weight:800;color:#111827'>{code}</p>"
             f"<p style='margin:0 0 8px'>It expires in 5 minutes. Enter it on the Nishka One sign-in screen.</p>"
             f"<p style='margin:0;color:#6B7280;font-size:12px'>If you did not try to sign in, change your password and tell IT — nobody can get in without this code.</p></div></div>")
     try:
-        res = await send_email([email], f"[Nishka One] Your {what}", body)
+        res = await send_email([email], f"[Nishka One] {what.capitalize()} for {owner}", body)
     except Exception as e:  # noqa: BLE001
         res = {"success": False, "error": str(e)[:200]}
     await db[EMAIL_LOG].insert_one({"employee_id": eid, "purpose": purpose, "to_masked": _mask_email(email), "sent_at": _now().isoformat(),

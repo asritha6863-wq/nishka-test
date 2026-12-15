@@ -47,12 +47,23 @@ function _aiPills(key, cur, opts) {
   }).join('') + '</div>';
 }
 
+/* pt.640 — what each voice-reply choice does, in one line */
+function _aiVoiceNote(mode) {
+  return ({ off: 'Every answer is text only.',
+    voice_note: 'After the text, the same answer comes as a WhatsApp voice note. If WhatsApp refuses the voice note, a link that plays it is sent instead.',
+    listen_link: 'The text ends with a “Listen” link that plays the answer (kept 7 days; anyone holding the link can play it).' })[mode] || '';
+}
+
 function _aiWaPanel(a) {
   var lbl = function (t) { return '<div style="font-size:11.5px;font-weight:800;color:#475569;margin-top:10px">' + t + '</div>'; };
   return '<div data-testid="ai-wa-panel" style="margin-top:12px;padding-top:10px;border-top:1px dashed #E2E8F0"><div style="font-size:12px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.4px">WhatsApp replies</div>'
     + lbl('Who may ask on WhatsApp') + _aiPills('whatsapp_access', a.whatsapp_access || 'management', [['management', 'Management (as above)'], ['everyone', 'Every staff member']])
     + '<div style="font-size:11px;color:#94A3B8;margin-top:4px">Staff get their own tickets, procurement requests (with Procurement access) and HR policies — sales stay with management.</div>'
     + lbl('Switched-off profiles') + _aiPills('inactive_mode', a.inactive_mode || 'full', [['full', 'Answer normally'], ['sales_only', 'Sales questions only'], ['note', "Short 'profile inactive' note"]])
+    + lbl('Language of the answer') + _aiPills('reply_language', a.reply_language || 'english', [['english', 'Always English'], ['same', 'Same language as the question'], ['both', 'English + Malayalam']])
+    + '<div data-testid="ai-reply-language-note" style="font-size:11px;color:#94A3B8;margin-top:4px">Questions are understood in English and Malayalam — typed in Malayalam, typed in English letters, or sent as a voice message. This only sets the language the answer is written in.</div>'
+    + lbl('Voice reply') + _aiPills('voice_reply', a.voice_reply || 'off', [['off', 'Text only'], ['voice_note', 'Text + voice note'], ['listen_link', 'Text + a Listen link']])
+    + '<div data-testid="ai-voice-reply-note" style="font-size:11px;color:#94A3B8;margin-top:4px">' + _aiVoiceNote(a.voice_reply || 'off') + '</div>'
     + lbl('Collection in “what is the sale for today?”') + '<div style="display:flex;gap:6px;margin-top:6px"><input id="ai-featured-input" data-testid="ai-featured-input" data-keep-case="1" value="' + _aiEsc(a.featured_collection || '') + '" placeholder="e.g. Spark of Diwali" style="flex:1;padding:5px 9px;border:1px solid #E2E8F0;border-radius:8px;font-size:12px">'
     + '<button class="btn" data-testid="ai-featured-save" onclick="_aiSetSetting(\'featured_collection\',document.getElementById(\'ai-featured-input\').value)" style="font-size:11.5px;border:1px solid #CBD5E1">Save</button></div>'
     + '<div id="ai-wa-msg" data-testid="ai-wa-msg" style="font-size:11px;color:#047857;margin-top:4px;min-height:14px"></div></div>';
@@ -64,7 +75,7 @@ async function _aiSetSetting(key, value) {
     var r = await fetch(API + '/ai/assistant/access', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     var d = await r.json();
     if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
-    Object.assign(_ai.access, { whatsapp_access: d.whatsapp_access, inactive_mode: d.inactive_mode, featured_collection: d.featured_collection });
+    Object.assign(_ai.access, { whatsapp_access: d.whatsapp_access, inactive_mode: d.inactive_mode, featured_collection: d.featured_collection, reply_language: d.reply_language, voice_reply: d.voice_reply });
     var p = document.querySelector('[data-testid=ai-access-panel]'); if (p) p.outerHTML = _aiAccessPanel();
     var m = document.getElementById('ai-wa-msg'); if (m) m.textContent = 'Saved.';
   } catch (e) { alert('Could not save: ' + e.message); }

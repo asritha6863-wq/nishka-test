@@ -122,7 +122,8 @@ async def create_setup_ticket(pr: dict, actor: dict, settings: dict, *, kind: Op
     t = res["ticket"]
     now = _now_dt()
     routing = await db.ticket_routing_settings.find_one({"category": "it_hardware"}, {"_id": 0}) or {}
-    l1, l2 = routing.get("level_1") or {}, routing.get("level_2") or {}
+    from routes.ticket_type_route import level_1_person   # pt.639 — several Level 1 people share the new tickets
+    l1, l2 = await level_1_person(routing, t), routing.get("level_2") or {}
     label = _pr_status_label(pr)
     upd = {"linked_pr": _linked_pr(pr, label), "setup_for_pr": {"pr_id": pr["pr_id"], "number": pr["number"], "kind": kind, "kind_label": KIND_LABEL[kind], "auto": auto, "by": _who(actor), "at": _now()},
            "tags": ["setup", kind], "updated_at": now}
