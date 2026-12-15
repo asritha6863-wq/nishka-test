@@ -217,11 +217,13 @@ class CompleteIn(BaseModel):
     after_photo: Optional[str] = ""
 
 
-@router.post("/{ticket_id}/complete")
-async def complete(ticket_id: str, body: CompleteIn, request: Request):
-    """The owner records 'Corrected in JewelStep' → ticket goes to the store for confirmation; Finance + store head told."""
+class AgainIn(BaseModel):
+    note: str = ""
+
+
+async def _owner_on_open(ticket_id: str, request: Request) -> tuple:
+    """(ticket, actor id, actor name) — the fixed owner (or an admin) on a payment-mode correction that is open for work."""
     from helpers.session_auth import current_actor, actor_rank
-    from routes.tickets import resolve_ticket
     actor = dict(current_actor(request) or {})
     if not actor:
         raise HTTPException(status_code=401, detail="Please sign in to continue")
@@ -233,8 +235,33 @@ async def complete(ticket_id: str, body: CompleteIn, request: Request):
         raise HTTPException(status_code=403, detail=f"Only {t.get('assigned_to_name') or 'the owner'} can record the correction")
     if t.get("status") not in OPEN_FOR_ESCALATION:
         raise HTTPException(status_code=400, detail="This ticket is not open for correction")
+    return t, eid, actor.get("name") or eid
+
+
+async def park_sent_back(t: dict) -> list:
+    """pt.650 — a ticket reopened before the reopen itself cleared 'corrected' (older tickets): that try moves to the list of tries
+    with who sent it back, so the owner can answer again. Returns every try so far."""
+    d = t.get("payment_correction") or {}
+    tries = list(d.get("attempts") or [])
+    old = d.get("corrected")
+    if old:
+        last = ((t.get("reopen_history") or [{}])[-1]) if t.get("reopened_at") else {}
+        back = {"by": last.get("by") or t.get("resolution_rejected_by") or "", "by_name": last.get("by_name") or t.get("reopened_by_name") or "the store",
+                "at": last.get("at") or _now().isoformat(), "reason": (last.get("reason") or t.get("resolution_rejection_reason") or "")[:300]}
+        tries.append({**old, "not_fixed": back})
+        await db.tickets.update_one({"ticket_id": t["ticket_id"]}, {"$set": {"payment_correction.corrected": None}, "$push": {"payment_correction.attempts": tries[-1]}})
+    return tries
+
+
+@router.post("/{ticket_id}/complete")
+async def complete(ticket_id: str, body: CompleteIn, request: Request):
+    """The owner records 'Corrected in JewelStep' → ticket goes to the store for confirmation; Finance + store head told."""
+    from routes.tickets import resolve_ticket
+    t, eid, _name = await _owner_on_open(ticket_id, request)
+    actor = {"name": _name}
     from routes.tickets import fix_photos_for
     fix_photos_for(t, body.before_photo, body.after_photo)   # checked before anything is written
+    await park_sent_back(t)
     d = t.get("payment_correction") or {}
     now = _now()
     note = (body.note or "").strip()[:500]
@@ -251,6 +278,34 @@ async def complete(ticket_id: str, body: CompleteIn, request: Request):
     for who in {str(fresh.get("created_by") or ""), str((d.get("approver") or {}).get("employee_id") or "")}:
         if who:
             told.append(await _ping(who, f"Payment mode corrected · {ticket_id}", lead, wa, "pm_corrected_store", ticket_id))
+    return {"success": True, "message": res.get("message"), "corrected": corrected, "notified": told}
+
+
+@router.post("/{ticket_id}/confirm-again")
+async def confirm_again(ticket_id: str, body: AgainIn, request: Request):
+    """pt.650 — the store sent a correction back but nothing needs changing: the owner says why and the store is asked to confirm again
+    (no new screenshots — the ones of the correction stay on the ticket)."""
+    from routes.tickets import finish_ticket
+    t, eid, name = await _owner_on_open(ticket_id, request)
+    note = (body.note or "").strip()[:500]
+    if len(note) < 5:
+        raise HTTPException(status_code=400, detail="Tell the store why it is already correct — a short note is needed")
+    tries = await park_sent_back(t)
+    if not tries:
+        raise HTTPException(status_code=400, detail="This is for a correction the store sent back — record the correction first with “Corrected in JewelStep”")
+    d = t.get("payment_correction") or {}
+    now = _now()
+    corrected = {"by": eid, "by_name": name, "at": now.isoformat(), "at_ddmm": _ddmm(now), "note": note, "already_correct": True, "first_at": tries[-1].get("at")}
+    await db.tickets.update_one({"ticket_id": ticket_id}, {"$set": {"payment_correction.corrected": corrected, "updated_at": now}})
+    await db.ticket_activity.insert_one({"log_id": str(uuid.uuid4()), "ticket_id": ticket_id, "action": "payment_confirm_again", "performed_by": eid, "performed_by_name": name,
+                                         "details": f"Checked again — already correct in JewelStep: Inv {d.get('invoice_no')} · {d.get('wrong_mode')} → {d.get('correct_mode')} · {note}", "created_at": now})
+    res = await finish_ticket({**t, "payment_correction": {**d, "corrected": corrected}}, eid, f"Checked again — already correct in JewelStep: {d.get('wrong_mode')} → {d.get('correct_mode')} on Inv {d.get('invoice_no')}. {note}",
+                              "payment_mode_correction", t.get("fix_photos"))
+    fresh = await db.tickets.find_one({"ticket_id": ticket_id}, {"_id": 0})
+    lead = f"{name} checked Inv {d.get('invoice_no')} again: it is recorded as {d.get('correct_mode')} (was {d.get('wrong_mode')}). {note} Please confirm on the ticket."
+    wa = f"💳 Checked again — already correct · {_summary(fresh)} | {lead} | Confirm: {ticket_link(ticket_id)}"
+    told = [await _ping(who, f"Please confirm again · {ticket_id}", lead, wa, "pm_corrected_store", ticket_id)
+            for who in {str(fresh.get("created_by") or ""), str((d.get("approver") or {}).get("employee_id") or "")} if who]
     return {"success": True, "message": res.get("message"), "corrected": corrected, "notified": told}
 
 

@@ -72,7 +72,10 @@ def waiting_with(t: dict) -> Optional[dict]:
         w = {"kind": "assignee", "label": "the work" if t.get("started_at") else "Start Work", "employee_id": t.get("assigned_to"), "name": t.get("assigned_to_name") or "nobody yet",
              "since": t.get("started_at") or t.get("assigned_at") or t.get("approved_at") or t.get("created_at")}
     elif st == "pending_confirmation":
-        w = {"kind": "store", "label": "the store's confirmation", "employee_id": t.get("created_by"), "name": f"{t.get('store_name') or t.get('store_id') or ''} store", "since": t.get("resolved_at")}
+        from routes.ticket_item_handover import named_person   # pt.650 — a named person is asked (a hand-over's receiver · a Head Office requester)
+        pid, pname = named_person(t)
+        w = {"kind": "store", "label": f"{pname}'s confirmation" if pid else "the store's confirmation", "employee_id": pid or t.get("created_by"),
+             "name": pname if pid else f"{t.get('store_name') or t.get('store_id') or ''} store", "since": t.get("resolved_at")}
     elif st == "pending_procurement":
         w = {"kind": "procurement", "label": "Procurement", "employee_id": None, "name": "Procurement", "since": t.get("updated_at")}
     else:

@@ -463,7 +463,7 @@ async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "")
     tid = pr.get("ticket_id")
     if not tid:
         return
-    t = await db.tickets.find_one({"ticket_id": tid}, {"_id": 0, "ticket_id": 1, "created_by": 1, "ticket_number": 1, "assigned_to": 1, "for_employee": 1, "store_id": 1, "store_name": 1, "type_name": 1, "title": 1, "priority": 1})
+    t = await db.tickets.find_one({"ticket_id": tid}, {"_id": 0, "ticket_id": 1, "created_by": 1, "ticket_number": 1, "assigned_to": 1, "for_employee": 1, "store_id": 1, "store_name": 1, "type_name": 1, "title": 1, "priority": 1, "purchase_gate": 1})
     if not t:
         return
     now = datetime.now(timezone.utc)
@@ -491,6 +491,8 @@ async def _sync_linked_ticket(pr: dict, event: str, actor: dict, note: str = "")
         upd.update({"status": "ready_for_collection", "ready_at": now})
     elif event in ("rejected", "cancelled", "handed_back"):
         upd["status"] = "assigned" if t.get("assigned_to") else "approved"  # back to IT (assignable when nobody holds it)
+        if (t.get("purchase_gate") or {}).get("approved"):   # pt.650 — a Supply Chain purchase stays with Procurement: the person who has it raises the request again
+            upd["status"] = "pending_procurement"
     elif event == "created":
         upd["status"] = "pending_procurement"
     await db.tickets.update_one({"ticket_id": tid}, {"$set": upd})
@@ -1691,9 +1693,13 @@ def _build_stages(pr: dict, settings: dict, heads: dict) -> tuple:
         validators = []
     if validators:
         stages.append("pending_tech_validation")  # pt.313 — e.g. IT assistant checks specs / stock, records a recommendation
+    gate = pr.get("purchase_approved_by") or {}   # pt.650 — the SCM head approved the purchase on the ticket: not asked again as Category Head
     if owners and pre and set(owners) <= {pre}:
         skipped.append("pending_category_head")
         notes.append(f"Category Head step skipped — {pre_note}")
+    elif owners and gate.get("employee_id") and set(owners) <= {str(gate["employee_id"])}:
+        skipped.append("pending_category_head")
+        notes.append(f"Category Head step skipped — {gate.get('name') or gate['employee_id']} already approved this purchase on Helpdesk {gate.get('ticket') or ''}".strip())
     elif owners and "pending_line_manager" in stages and not validators and set(owners) <= set(lm):
         skipped.append("pending_category_head")   # pt.514 — e.g. Vibin is Sinan's manager AND the Packaging head: he approves once
         notes.append("Line Manager is also the Category Head — one approval covers both")
@@ -4516,6 +4522,10 @@ async def create_pr_from_ticket(ticket: dict, actor: dict, *, description: str =
         "for_employee": ticket.get("for_employee") or {"employee_id": requester["employee_id"], "name": requester.get("name") or requester["employee_id"], "designation": "", "store_id": str(requester.get("branch_id") or "").upper(), "department": requester.get("department") or ""},  # pt.333
         "tech_checked_by": {"employee_id": str(actor.get("employee_id") or ""), "name": actor.get("name") or "", "ticket": ticket.get("ticket_number") or ticket["ticket_id"]} if actor.get("employee_id") else None,   # pt.591
     }
+    _ga = (ticket.get("purchase_gate") or {}).get("approved")   # pt.650 — Supply Chain: the SCM head approved this purchase on the ticket
+    if _ga:
+        doc["purchase_approved_by"] = {"employee_id": str(_ga.get("by") or ""), "name": _ga.get("by_name") or "", "ticket": ticket.get("ticket_number") or ticket["ticket_id"]}
+        doc["history"].append(_hist(actor, "note", f"{_ga.get('by_name')} approved this purchase on Helpdesk {ticket.get('ticket_number') or ticket['ticket_id']}" + (f" — “{_ga.get('note')}”" if _ga.get("note") else "")))
     doc.update(fx.request_totals(doc, settings))   # pt.580 — incl. VAT
     upd, hist = await _submit_fields(doc, actor, settings)
     doc.update(upd)

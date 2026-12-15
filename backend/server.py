@@ -328,6 +328,10 @@ from routes import ticket_actions  # pt.326 — quick replies · store reopen ·
 app.include_router(ticket_actions.router)
 from routes import ticket_handoff  # noqa: E402  pt.538 — loop in another department / hand over
 app.include_router(ticket_handoff.router)
+from routes import ticket_purchase_gate  # noqa: E402  pt.650 — Supply Chain purchase: the SCM head approves → Procurement takes it over
+app.include_router(ticket_purchase_gate.router)
+from routes import ticket_item_handover  # noqa: E402  pt.650 — an item was handed over: who received it · confirm or close
+app.include_router(ticket_item_handover.router)
 from routes import ticket_training  # noqa: E402  pt.612 — training tickets: escalate to the L&D planner · training date + plan
 app.include_router(ticket_training.router)
 from routes import ticket_training_after  # noqa: E402  pt.614 — training feedback · monthly attendance report · rebook the staff who missed

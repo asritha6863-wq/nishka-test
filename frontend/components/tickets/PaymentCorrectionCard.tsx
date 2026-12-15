@@ -18,8 +18,10 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
   const d = ticket?.payment_correction;
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const canComplete = !!d && (ticket.assigned_to === employeeId || !!isAdmin) && OPEN.includes(ticket.status) && !d.corrected;
-  const again = !!d && !d.corrected && (d.attempts || []).length > 0;   // the store said "not fixed" → correct again → the store is asked again
+  const sentBack = !!d && !!d.corrected && OPEN.includes(ticket.status);   // pt.650 — reopened after it closed: the last correction is on the card, the ticket is open again
+  const canComplete = !!d && (ticket.assigned_to === employeeId || !!isAdmin) && OPEN.includes(ticket.status);
+  const again = !!d && (sentBack || (d.attempts || []).length > 0);   // the store said "not fixed" → correct again → the store is asked again
+  const [why, setWhy] = useState('');
   const fix = useFixPhotos(canComplete);   // pt.594 — BEFORE / AFTER screenshots are required to finish
   if (!d) return null;
   const complete = async () => {
@@ -35,6 +37,17 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
     } catch (e: any) { notify('Error', e?.response?.data?.detail || e?.message || 'Could not record the correction'); }
     finally { setBusy(false); }
   };
+  const confirmAgain = async () => {   // pt.650 — nothing needed changing: say why, the store is asked to confirm again (no new screenshots)
+    if (why.trim().length < 5) return notify('Note needed', 'Tell the store why it is already correct');
+    setBusy(true);
+    try {
+      const r = await api.post(`/payment-corrections/${ticket.ticket_id}/confirm-again`, { note: why.trim() });
+      notify('Store asked again', r.data?.message || 'The store has been asked to confirm again.');
+      setWhy('');
+      onDone();
+    } catch (e: any) { notify('Error', e?.response?.data?.detail || e?.message || 'Could not ask the store again'); }
+    finally { setBusy(false); }
+  };
   const row = (k: string, v: any, tid: string, copy?: string) => (
     <View style={styles.r} key={k}><Text style={styles.k}>{k}</Text><Text style={styles.v} testID={tid} selectable>{v ?? '—'}</Text>
       {!!copy && <TouchableOpacity onPress={async () => { await Clipboard.setStringAsync(copy); notify('Copied', `${copy} copied — paste it in JewelStep`); }} style={styles.copy} testID={`${tid}-copy`}><Ionicons name="copy-outline" size={14} color={AMBER} /><Text style={styles.copyTxt}>Copy</Text></TouchableOpacity>}
@@ -45,7 +58,8 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
       <View style={styles.head}>
         <Ionicons name="card-outline" size={16} color={d.late ? '#B91C1C' : AMBER} />
         <Text style={[styles.title, d.late && { color: '#B91C1C' }]}>Payment-mode correction · {d.tier_label}</Text>
-        {d.corrected ? <View style={[styles.badge, { backgroundColor: '#047857' }]} testID="pm-corrected-badge"><Text style={styles.badgeTxt}>CORRECTED</Text></View>
+        {sentBack ? <View style={[styles.badge, { backgroundColor: '#B45309' }]} testID="pm-sent-back-badge"><Text style={styles.badgeTxt}>SENT BACK BY THE STORE</Text></View>
+          : d.corrected ? <View style={[styles.badge, { backgroundColor: '#047857' }]} testID="pm-corrected-badge"><Text style={styles.badgeTxt}>CORRECTED</Text></View>
           : d.late ? <View style={[styles.badge, { backgroundColor: '#B91C1C' }]} testID="pm-late-badge"><Text style={styles.badgeTxt}>LATE · FINANCE COPIED</Text></View> : null}
       </View>
       {row('Invoice / bill', `${d.invoice_no} · ${d.invoice_date_ddmm}`, 'pm-invoice', d.invoice_no)}
@@ -57,7 +71,8 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
       {(d.attempts || []).map((a: any, i: number) => (   // corrected before, the store said "not fixed" → corrected again below
         <Text key={i} style={styles.attempt} testID={`pm-attempt-${i}`}>Corrected {uaeDateTime(a.at)} by {a.by_name} — the store said it is not fixed{a.not_fixed?.by_name ? ` (${a.not_fixed.by_name})` : ''}{a.not_fixed?.reason ? `: “${a.not_fixed.reason}”` : ''}</Text>
       ))}
-      {d.corrected && row('Corrected in JewelStep', `${uaeDateTime(d.corrected.at)} by ${d.corrected.by_name}${d.corrected.note ? ` — ${d.corrected.note}` : ''}`, 'pm-corrected')}
+      {d.corrected && row(d.corrected.already_correct ? 'Checked again' : 'Corrected in JewelStep', `${uaeDateTime(d.corrected.at)} by ${d.corrected.by_name}${d.corrected.already_correct ? ' — already correct' : ''}${d.corrected.note ? ` — ${d.corrected.note}` : ''}`, 'pm-corrected')}
+      {sentBack && <Text style={styles.attempt} testID="pm-sent-back">{ticket.reopened_by_name || 'The store'} reopened the ticket{ticket.reopened_at ? ` on ${uaeDateTime(ticket.reopened_at)}` : ''} — the correction above was not accepted. Answer it below.</Text>}
       {(d.finance_notified || []).length > 0 && <Text style={styles.fin} testID="pm-finance">Finance told: {(d.finance_notified || []).map((f: any) => f.event.replace('_', ' ')).join(', ')}</Text>}
       {canComplete && (
         <View style={styles.action} testID="pm-complete-panel">
@@ -68,9 +83,19 @@ export function PaymentCorrectionCard({ ticket, employeeId, isAdmin, onDone }: {
           <TouchableOpacity style={[styles.btn, !fix.ready && { opacity: 0.55 }]} onPress={complete} disabled={busy} testID="pm-complete-btn">
             {busy ? <ActivityIndicator size="small" color="#fff" /> : <><Ionicons name="checkmark-done" size={16} color="#fff" /><Text style={styles.btnTxt}>Corrected in JewelStep — {d.wrong_mode} → {d.correct_mode}</Text></>}
           </TouchableOpacity>
+          {again && (
+            <View style={styles.already} testID="pm-already-panel">
+              <Text style={styles.actionTitle}>Nothing to change?</Text>
+              <Text style={styles.actionHint}>If it is already correct in JewelStep, tell the store why — they are asked to confirm again. No new screenshots are needed.</Text>
+              <TextInput style={styles.input} value={why} onChangeText={setWhy} placeholder="Why it is already correct — e.g. bill shows Card since 25/11, please re-open the day-end report" placeholderTextColor={Colors.textDisabled} testID="pm-already-note" />
+              <TouchableOpacity style={styles.btnGhost} onPress={confirmAgain} disabled={busy} testID="pm-already-btn">
+                <Ionicons name="refresh-circle-outline" size={17} color="#047857" /><Text style={styles.btnGhostTxt}>Already correct — please confirm again</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
       )}
-      {!canComplete && OPEN.includes(ticket.status) && !d.corrected && <Text style={styles.wait} testID="pm-waiting">Waiting for {d.owner?.name ? String(d.owner.name).split(' ')[0] : 'IT'} to correct it {again ? 'again ' : ''}in JewelStep.</Text>}
+      {!canComplete && OPEN.includes(ticket.status) && <Text style={styles.wait} testID="pm-waiting">Waiting for {d.owner?.name ? String(d.owner.name).split(' ')[0] : 'IT'} to correct it {again ? 'again ' : ''}in JewelStep.</Text>}
     </View>
   );
 }
@@ -94,5 +119,8 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 9, fontSize: 13, color: Colors.textPrimary, marginBottom: 10 },
   btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#047857', borderRadius: 10, paddingVertical: 12 },
   btnTxt: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  already: { marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#FDE68A' },
+  btnGhost: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1.5, borderColor: '#047857', backgroundColor: '#ECFDF5', borderRadius: 10, paddingVertical: 11 },
+  btnGhostTxt: { color: '#047857', fontWeight: '800', fontSize: 13 },
   wait: { fontSize: 12, color: Colors.textSecondary, fontStyle: 'italic', marginTop: 8 },
 });

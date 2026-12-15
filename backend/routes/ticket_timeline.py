@@ -121,6 +121,14 @@ async def build_timeline(t: dict) -> dict:
             steps.append(_step("decision", "Repair or buy — IT is checking", "current", None, "", "IT is checking spares in stock, repair or purchase" + (" (new device pre-set)" if preset else "")))
         else:
             steps.append(_step("decision", "Repair or buy", "todo" if status in ("pending_approval", "open", "approved") else "skipped"))
+    # pt.650 — Supply Chain purchase: the SCM head's approval, then the person in Procurement who has it
+    gate = t.get("purchase_gate") or {}
+    if gate.get("approved"):
+        ga, go = gate["approved"], gate.get("owner") or {}
+        steps.append(_step("purchase_approval", "Purchase approved", "done", ga.get("at"), ga.get("by_name"), ga.get("note") or "Approved — sent to Procurement"))
+        if not pr_open and status == "pending_procurement":
+            steps.append(_step("procurement_desk", "With Procurement", "current", go.get("at") or ga.get("at"), go.get("name") or "",
+                               f"{_first(go.get('name'))} fills in the item and the price and raises the purchase request" if go.get("name") else "Waiting for someone in Procurement to take it over"))
     # procurement
     if lp.get("pr_id"):
         pr = await db.proc_requisitions.find_one({"pr_id": lp["pr_id"]}, {"_id": 0, "status": 1, "stages": 1, "skipped_stages": 1, "approvals": 1, "history": 1, "request_type": 1, "category_owner_ids": 1, "category_id": 1,
@@ -141,7 +149,10 @@ async def build_timeline(t: dict) -> dict:
     elif status in ("closed", "resolved", "pending_confirmation"):
         if lap.get("tag") or la.get("tag") or t.get("ready_at"):
             steps.append(_step("ready", "Ready for collection", "done", t.get("ready_at"), "", f"{(la or lap).get('type_label') or 'Device'} {(la or lap).get('tag') or ''}".strip()))
-        lbl = {"closed": end_label, "resolved": "Resolved", "pending_confirmation": "Resolved — awaiting store confirmation"}[status]
+        from routes.ticket_item_handover import handover as _ho, named_person   # pt.650 — a person is asked, not 'the store'; 'handed over' instead of 'resolved'
+        asked = _first(named_person(t)[1])
+        lbl = {"closed": end_label, "resolved": "Resolved",
+               "pending_confirmation": (f"{'Handed over' if _ho(t) else 'Resolved'} — awaiting {asked}'s confirmation" if asked else "Resolved — awaiting store confirmation")}[status]
         steps.append(_step("closed", lbl, "done" if status == "closed" else "current", t.get("closed_at") or t.get("resolved_at"), t.get("resolved_by_name") or "", (t.get("resolution_notes") or "")[:140]))
     elif status in ("rejected", "cancelled"):
         if not any(s["state"] == "failed" for s in steps):

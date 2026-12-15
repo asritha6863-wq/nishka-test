@@ -1633,6 +1633,12 @@ async def get_ticket(ticket_id: str, request: Request):
     from routes.ticket_training import training_state   # pt.612 — escalate to the L&D planner · training date + plan
     ticket["training_state"] = await training_state(ticket, request)
     ticket["confirmation"] = await confirmation_state(ticket)
+    from routes.ticket_purchase_gate import gate_state   # pt.650 — Supply Chain purchase: approval → Procurement
+    ticket["purchase_gate_state"] = await gate_state(ticket, _viewer)
+    from routes.ticket_item_handover import handover_state, person_may_confirm   # pt.650 — an item was handed over
+    ticket["item_handover_state"] = await handover_state(ticket, _actor)
+    if ticket["confirmation"]:
+        ticket["confirmation"]["person_may_confirm"] = await person_may_confirm(ticket, _viewer)
     from routes.ticket_jobs import sla_state
     ticket["sla"] = sla_state(ticket, datetime.now(timezone.utc))
     from routes.ticket_rating import rating_state  # pt.330
@@ -1723,6 +1729,9 @@ async def may_send_to_procurement(ticket: dict, eid: str) -> bool:
     cat = str(ticket.get("category") or "")
     if not eid or not proc_ticket(ticket):
         return False
+    if cat.startswith("inventory_"):   # pt.650 — Supply Chain: Vibin approves the purchase first, then the person in Procurement who has the ticket raises the request
+        from routes.ticket_purchase_gate import may_raise
+        return may_raise(ticket, eid)
     if eid in PROC_ALL or eid in PROC_SENDERS.get(cat, ()):
         return True
     if not cat.startswith("it_"):
@@ -1738,7 +1747,11 @@ async def can_send_to_procurement(ticket: dict, eid: str) -> bool:
     """The button on the ticket: the right person, and the ticket still open, not with Procurement already, not their own,
     and a hardware ticket decided as 'Replace (buy)'."""
     lp = ticket.get("linked_pr") or {}
-    if ticket.get("status") not in PROC_OPEN or (lp and lp.get("status") not in ("cancelled", "rejected")) or str(ticket.get("created_by") or "") == eid:
+    if lp and lp.get("status") not in ("cancelled", "rejected"):
+        return False
+    if str(ticket.get("category") or "").startswith("inventory_"):   # pt.650 — approved by the SCM head and held by this person in Procurement
+        return await may_send_to_procurement(ticket, eid)
+    if ticket.get("status") not in PROC_OPEN or str(ticket.get("created_by") or "") == eid:
         return False
     if ticket.get("category") == "it_hardware" and (ticket.get("hardware_decision") or {}).get("decision") != "buy":
         return False
@@ -1754,7 +1767,8 @@ async def proc_action_for(ticket: dict, eid: str) -> Optional[dict]:
     pr = await db.proc_requisitions.find_one({"pr_id": lp["pr_id"]}, {"_id": 0, "pr_id": 1, "number": 1, "status": 1, "po_id": 1, "external_po": 1, "request_type": 1, "category_id": 1, "category_owner_ids": 1, "approved_est_total": 1})
     if not pr or pr.get("status") != "approved" or pr.get("po_id") or (pr.get("external_po") or {}).get("po_number") or (pr.get("request_type") or "purchase") != "purchase":
         return None
-    if eid not in await proc.po_handler_ids(pr):
+    from routes.ticket_purchase_gate import owner_id as _gate_owner
+    if eid not in await proc.po_handler_ids(pr) and eid != _gate_owner(ticket):
         return None
     return {"kind": "create_po", "pr_id": pr["pr_id"], "number": pr.get("number"), "approved_total": pr.get("approved_est_total"),
             "label": f"{pr.get('number')} is fully approved — put the supplier's quotation on it and raise the purchase order"}
@@ -1797,7 +1811,9 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
     lp = ticket.get("linked_pr") or {}
-    if ticket.get("status") == "pending_procurement" or (lp and lp.get("status") not in ("cancelled", "rejected")):
+    from routes.ticket_purchase_gate import gate as _gate, scm_ticket
+    _approved = scm_ticket(ticket) and bool(_gate(ticket).get("approved"))   # pt.650 — approved by the SCM head; the purchase request is still to be raised
+    if (ticket.get("status") == "pending_procurement" and not _approved) or (lp and lp.get("status") not in ("cancelled", "rejected")):
         raise HTTPException(status_code=409, detail=f"This ticket is already with Procurement ({lp.get('number') or 'PR'})")
     if ticket.get("status") in ("closed", "resolved", "rejected", "pending_confirmation", "ready_for_collection"):
         raise HTTPException(status_code=400, detail=f"A ticket in status '{ticket.get('status')}' cannot be sent to Procurement")
@@ -1807,6 +1823,10 @@ async def send_ticket_to_procurement(ticket_id: str, body: SendToProcurementIn, 
         raise HTTPException(status_code=401, detail="Please sign in to continue")
     eid = str(actor.get("employee_id") or "")
     _it = str(ticket.get("category") or "").startswith("it_")
+    if scm_ticket(ticket) and not await may_send_to_procurement(ticket, eid):
+        _own = (_gate(ticket).get("owner") or {}).get("name")
+        raise HTTPException(status_code=403, detail=(f"{_own} has this ticket in Procurement — take it over first to raise the purchase request" if _own else "Take this ticket over first to raise the purchase request")
+                            if _approved else "The Supply Chain head has to approve this purchase first — then Procurement raises the request")
     if not await may_send_to_procurement(ticket, eid):
         raise HTTPException(status_code=403, detail="Only the IT team handling this ticket can send it to Procurement" if _it else "Your account cannot send this ticket to Procurement"
                             if proc_ticket(ticket) else "This kind of ticket cannot be sent to Procurement")
@@ -1922,7 +1942,8 @@ async def _guard_confirmer(ticket: dict, request: Request) -> None:
         raise HTTPException(status_code=403, detail=f"Only {ticket.get('created_by_name') or 'the person receiving this setup'} can confirm the hand-over — the ticket closes when they do")
     if not raised and me in (str(ticket.get("assigned_to") or ""), str(ticket.get("resolved_by") or "")):
         raise HTTPException(status_code=403, detail="You cannot confirm your own fix — the person who raised the ticket has to")
-    if not (raised or (actor.get("role") or "").strip().lower() in _CONFIRM_ROLES or await may_confirm_escalated(me)):
+    from routes.ticket_item_handover import extra_confirmer   # pt.650 — the named receiver of a hand-over · Head Office: the requester's manager
+    if not (raised or (actor.get("role") or "").strip().lower() in _CONFIRM_ROLES or await may_confirm_escalated(me) or await extra_confirmer(ticket, me)):
         raise HTTPException(status_code=403, detail="Only the person who raised this ticket (or the store head) can confirm it")
 
 
@@ -2540,6 +2561,9 @@ async def reopen_not_fixed(ticket: dict, rejected_by: str, rejecter_name: str, r
     if done:   # a payment-mode correction the store says is not right: the owner corrects it again ("Corrected in JewelStep" is open again) and the store is asked again
         sets["payment_correction.corrected"] = None
         upd["$push"] = {"payment_correction.attempts": {**done, "not_fixed": {"by": rejected_by, "by_name": rejecter_name, "at": now.isoformat(), "reason": (reason or "")[:300]}}}
+    if ticket.get("item_handover"):   # pt.650 — 'not received': the hand-over record is kept in the history and IT records it again
+        sets["item_handover"] = None
+        upd.setdefault("$push", {})["item_handover_history"] = {**ticket["item_handover"], "not_received": {"by": rejected_by, "by_name": rejecter_name, "at": now.isoformat(), "reason": (reason or "")[:300]}}
     await db.tickets.update_one({"ticket_id": ticket_id}, upd)
     
     # Log activity

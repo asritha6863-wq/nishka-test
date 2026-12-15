@@ -78,8 +78,9 @@ async def rule_part():
     got = {c: await can(c, d, a) for c, d, a in (("maintenance", "Maintenance Department", "105"), ("inventory_general", "Inventory Department", "006"), ("inventory_gold", "Inventory Department", "058"),
                                                  ("inventory_diamond", "Inventory Department", "114"), ("marketing", "Marketing Department", "064"), ("it_software", "IT Department", "019"),
                                                  ("finance", "Finance Department", "081"), ("general", "General Support", "110"), ("operations", "Operations Department", "110"))}
-    ok("maintenance and general inventory: 007 only (not the person handling it, not Vibin) · gold / diamond: Vibin + 007 · marketing: Nithin + 007 · IT: the IT team + 007 · Finance / General / Operations: nobody",
-       got == {"maintenance": ["007"], "inventory_general": ["007"], "inventory_gold": ["006", "007"], "inventory_diamond": ["006", "007"], "marketing": ["005", "007"],
+    ok("maintenance: 007 only (not the person handling it) · marketing: Nithin + 007 · IT: the IT team + 007 · Finance / General / Operations: nobody · gold / diamond / general inventory: nobody "
+       "straight away — Vibin approves the purchase on the ticket, then the person in Procurement who has it raises the request (pt.650, covered by t650)",
+       got == {"maintenance": ["007"], "inventory_general": [], "inventory_gold": [], "inventory_diamond": [], "marketing": ["005", "007"],
                "it_software": ["007", "019", "113", "9001"], "finance": [], "general": [], "operations": []}, got)
 
 

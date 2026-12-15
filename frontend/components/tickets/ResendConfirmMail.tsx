@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../services/api';
 import { notify } from '../assets/shared';
 
-export function ResendConfirmMail({ ticketId, onDone }: { ticketId: string; onDone: () => void }) {
+export function ResendConfirmMail({ ticketId, onDone, who }: { ticketId: string; onDone: () => void; who?: string }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const send = async () => {
@@ -22,7 +22,7 @@ export function ResendConfirmMail({ ticketId, onDone }: { ticketId: string; onDo
     <View style={s.wrap}>
       <TouchableOpacity style={s.btn} onPress={send} disabled={busy} testID="resend-confirm-mail-btn">
         {busy ? <ActivityIndicator size="small" color="#0F766E" /> : <Ionicons name="mail-unread-outline" size={16} color="#0F766E" />}
-        <Text style={s.txt}>Store didn't get the e-mail? Re-send it</Text>
+        <Text style={s.txt}>{who || 'Store'} didn't get the e-mail? Re-send it</Text>
       </TouchableOpacity>
       {!!msg && <Text style={s.msg} testID="resend-confirm-mail-msg">{msg}</Text>}
     </View>
