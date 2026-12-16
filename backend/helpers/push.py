@@ -51,6 +51,9 @@ def _url_for(reference_type: Optional[str], reference_id: Optional[str], notific
         return f"/tickets/{reference_id}"
     if reference_type == "chat" and reference_id:
         return f"/chat/{reference_id}"   # pt.606 — Nishka Chat
+    if reference_type == "task" and reference_id:
+        from urllib.parse import quote
+        return f"/task/{quote(str(reference_id), safe='')}"   # Tasks phase 1 — a phone alert opens the task (a page, not a hidden tab)
     if reference_type == "duty_roster":
         return "/duty-roster"
     if notification_type == "proc_po_signature_needed":

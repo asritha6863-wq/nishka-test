@@ -4,6 +4,7 @@ import * as ScreenCapture from 'expo-screen-capture';
 import { useAuthStore } from '../store/authStore';
 import Colors from '../constants/Colors';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
+import { isScreenProtectionOn } from '../utils/screenProtection';
 
 interface PrivacyShieldProps {
   children: React.ReactNode;
@@ -28,8 +29,8 @@ export const PrivacyShield: React.FC<PrivacyShieldProps> = ({
   }, []);
 
   useEffect(() => {
-    // Screenshot prevention for native apps (Android & iOS)
-    if (Platform.OS !== 'web') {
+    // Screenshot prevention for native apps (Android & iOS): only when the server switches protection on
+    if (Platform.OS !== 'web' && isScreenProtectionOn()) {
       const enableProtection = async () => {
         try {
           // Prevent screenshots on native platforms
@@ -55,8 +56,8 @@ export const PrivacyShield: React.FC<PrivacyShieldProps> = ({
   }, []);
 
   useEffect(() => {
-    // Web: Blur content when tab is not visible (user switches tabs)
-    if (Platform.OS === 'web') {
+    // Web: blur / right-click / print blocking: only when the server switches protection on
+    if (Platform.OS === 'web' && isScreenProtectionOn()) {
       const handleVisibilityChange = () => {
         setIsBlurred(document.hidden);
       };
@@ -108,8 +109,8 @@ export const PrivacyShield: React.FC<PrivacyShieldProps> = ({
   }, []);
 
   useEffect(() => {
-    // Native: Handle app state changes (background/foreground)
-    if (Platform.OS !== 'web') {
+    // Native: blur when the app goes to the background: only when the server switches protection on
+    if (Platform.OS !== 'web' && isScreenProtectionOn()) {
       const handleAppStateChange = (nextAppState: AppStateStatus) => {
         if (nextAppState === 'background' || nextAppState === 'inactive') {
           setIsBlurred(true);
@@ -135,7 +136,7 @@ export const PrivacyShield: React.FC<PrivacyShieldProps> = ({
       </View>
 
       {/* Watermark Overlay (Web) */}
-      {showWatermark && user && Platform.OS === 'web' && (
+      {showWatermark && isScreenProtectionOn() && user && Platform.OS === 'web' && (
         <View style={styles.watermarkContainer} pointerEvents="none">
           {/* Multiple watermarks across the screen */}
           {[...Array(6)].map((_, rowIndex) => (

@@ -102,11 +102,21 @@ def _in_scope(rows: list, scope: Optional[list], key: str = "employee_id") -> li
     return [r for r in rows if r.get(key) in allowed]
 
 
+import os as _os
+
+
+def _protection_on() -> bool:
+    """Screenshot blocking, detection alerts and the on-screen watermark are OFF by default.
+    Set SCREENSHOT_PROTECTION=1 on the backend to bring them back (the admin settings below then apply again)."""
+    return (_os.environ.get("SCREENSHOT_PROTECTION") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _cfg_out(doc: dict) -> dict:
+    on = _protection_on()
     return {
-        "screenshot_protection_enabled": doc.get("enabled", True),
-        "blur_on_detect": doc.get("blur_on_detect", True),
-        "watermark": doc.get("watermark", True),
+        "screenshot_protection_enabled": on and bool(doc.get("enabled", True)),
+        "blur_on_detect": on and bool(doc.get("blur_on_detect", True)),
+        "watermark": on and bool(doc.get("watermark", True)),
         "watermark_opacity": float(doc.get("watermark_opacity", 0.11)),
         "repeat_offender_threshold": int(doc.get("repeat_offender_threshold", 3)),
         "repeat_offender_window_days": int(doc.get("repeat_offender_window_days", 7)),

@@ -38,8 +38,8 @@ UAE = timedelta(hours=4)
 NOTIFY_LOG = "proc_notify_log"
 AGING_LOG = "proc_aging_log"
 COO_ROLES = {"coo", "chairman", "md"}
-STAGES = ("pending_line_manager", "pending_store_head", "pending_cluster_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_issue")
-STAGE_LABEL = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_cluster_head": "Cluster Head approval", "pending_category_head": "Category Head approval", "pending_tech_validation": "Technical validation", "pending_md": "Managing Director approval", "pending_budget": "Budget Controller approval",
+STAGES = ("pending_line_manager", "pending_store_head", "pending_cluster_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_chairman", "pending_issue")
+STAGE_LABEL = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_cluster_head": "Cluster Head approval", "pending_category_head": "Category Head approval", "pending_tech_validation": "Technical validation", "pending_md": "Managing Director approval", "pending_chairman": "Chairman approval (over department budget)", "pending_budget": "Budget Controller approval",
                "pending_operations": "Operations Head approval", "pending_finance": "Finance approval", "pending_issue": "HO store issue",
                "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 SYSTEM = {"employee_id": "system", "name": "Nishka One"}
@@ -261,6 +261,8 @@ async def stage_approvers(stage: str, settings: dict, pr: Optional[dict] = None)
         ids = [str(x) for x in (settings.get("md_ids") or []) if str(x)]
         people = await _contacts({"employee_id": {"$in": ids}}) if ids else []
         return people or await _contacts({"role": "md"}) or await _contacts(coos)
+    if stage == "pending_chairman":   # over the department budget
+        return await _contacts({"role": "chairman"})
     if stage == "pending_issue":
         # pt.284 — named HO store-keepers (Settings issue_ids) + the request's issuer_ids (category / dept heads) get the alert;
         # procurement team + HR are the fallback only when nobody is named

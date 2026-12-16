@@ -29,6 +29,7 @@ const STATUS_COLORS: Record<string, string> = {
   created: '#90A4AE', accepted: '#42A5F5', in_progress: '#FFA726',
   under_review: '#AB47BC', approved: '#66BB6A', rejected: '#EF5350',
   cancelled: '#BDBDBD',
+  todo: '#90A4AE', in_review: '#AB47BC', done: '#66BB6A',   // Tasks phase 1 statuses
 };
 const STAGE_COLORS: Record<string, string> = {
   new: '#42A5F5', contacted: '#29B6F6', qualified: '#26C6DA',

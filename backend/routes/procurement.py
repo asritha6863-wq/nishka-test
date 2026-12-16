@@ -139,7 +139,7 @@ COO_ROLES = {"coo", "chairman", "md"}
 #   issue    : Store Head → [Category Head] → HO store issues (pending_issue) → issued
 # pt.305 — "pending_line_manager": the requester's own manager / HOD approves the NEED first (plain employees only;
 #   skipped when the requester is management or when that manager IS the Store Head of the request's store).
-PR_STAGES = ("pending_line_manager", "pending_store_head", "pending_cluster_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_issue")
+PR_STAGES = ("pending_line_manager", "pending_store_head", "pending_cluster_head", "pending_tech_validation", "pending_category_head", "pending_budget", "pending_operations", "pending_finance", "pending_md", "pending_chairman", "pending_issue")
 # pt.313 — the request keeps moving in the SAME record after approval: PO → goods → invoice → bill cleared → closed
 POST_APPROVAL = ("approved", "po_created", "goods_received", "invoice_submitted", "bill_cleared")
 PO_PHASE = (*POST_APPROVAL, "invoice_created", "closed")  # pt.532 — from final approval on (the PO team's part)
@@ -148,7 +148,7 @@ REQUEST_TYPES = ("purchase", "issue", "bill")
 TYPE_LABELS = {"purchase": "Purchase", "issue": "Issue from HO store", "bill": "Bill / expense approval"}
 LEGACY_STAGE_MAP = {"pending_procurement": "pending_store_head", "pending_coo": "pending_operations"}
 STAGE_LABELS = {"pending_line_manager": "Line Manager / HOD approval", "pending_store_head": "Store Head approval", "pending_cluster_head": "Cluster Head approval", "pending_tech_validation": "Technical validation", "pending_category_head": "Category Head approval", "pending_budget": "Budget Controller approval",
-                "pending_operations": "Operations Head approval", "pending_finance": "Finance approval", "pending_md": "Managing Director approval", "pending_issue": "HO store issue",
+                "pending_operations": "Operations Head approval", "pending_finance": "Finance approval", "pending_md": "Managing Director approval", "pending_chairman": "Chairman approval (over department budget)", "pending_issue": "HO store issue",
                 "pending_procurement": "Procurement review", "pending_coo": "COO approval"}
 PR_OPEN = ("draft", *PR_STAGES, *POST_APPROVAL, "invoice_created", "issued")
 DOCS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "docs")
@@ -348,6 +348,8 @@ def _can_act(pr: dict, caps: dict, actor: dict, heads: dict, own: bool = False) 
         return eid in [str(x) for x in (pr.get("category_owner_ids") or [])]
     if st == "pending_issue":
         return c["issuer"] or eid in [str(x) for x in (pr.get("issuer_ids") or [])]
+    if st == "pending_chairman":   # over the department budget: the Chairman (the Admin only "on behalf", above)
+        return str(actor.get("role") or "").strip().lower() == "chairman"
     if st == "pending_budget" and pr.get("budget_approver_ids"):  # pt.499 — the requester's department head only
         return eid in [str(x) for x in pr["budget_approver_ids"]]
     return bool({"pending_budget": c["budget"], "pending_operations": c["operations"], "pending_finance": c["finance"], "pending_md": c["md"]}.get(st))
@@ -373,6 +375,8 @@ def _inbox_filter(caps: dict, actor: dict) -> Optional[dict]:
     ors.append({"status": "pending_category_head", "category_owner_ids": eid})
     ors.append({"status": "pending_issue", "issuer_ids": eid})
     ors.append({"status": "pending_budget", "budget_approver_ids": eid})  # pt.499
+    if str(actor.get("role") or "").strip().lower() == "chairman":
+        ors.append({"status": "pending_chairman"})   # over the department budget
     return {"$or": ors} if ors else None
 
 
@@ -563,6 +567,8 @@ async def _visible_scope(actor: dict, caps: dict) -> Optional[dict]:
         ors.append({"category_id": {"$in": [*v["unowned"], None, ""]}, "status": {"$in": list(PO_PHASE)}})
     if v.get("md"):
         ors.append({"stages": "pending_md"})
+    if str(actor.get("role") or "").strip().lower() == "chairman":
+        ors.append({"stages": "pending_chairman"})   # over the department budget
     if actor.get("headed_branches") and not v.get("own_only"):
         ors.append({**other, "branch": {"$in": list(actor["headed_branches"])}})
     if caps["issuer"]:
@@ -578,7 +584,8 @@ def _sees_pr(pr: dict, actor: dict, caps: dict, po_issuers: list, cats: Optional
     cat = pr.get("category_id") or ""
     other = cat not in (v.get("grouped") or [])
     if cat in (v.get("cats") or []) or (v.get("unowned") and (not cat or cat in v["unowned"]) and pr.get("status") in PO_PHASE) \
-            or (other and v.get("depts") and (pr.get("department") in v["depts"] or pr.get("for_department") in v["depts"])) or (v.get("md") and "pending_md" in (pr.get("stages") or [])):
+            or (other and v.get("depts") and (pr.get("department") in v["depts"] or pr.get("for_department") in v["depts"])) or (v.get("md") and "pending_md" in (pr.get("stages") or [])) \
+            or (str(actor.get("role") or "").strip().lower() == "chairman" and "pending_chairman" in (pr.get("stages") or [])):   # over the department budget
         return True
     named = {str(x) for k in PR_PEOPLE_KEYS for x in (pr.get(k) or [])} | {str(x) for x in po_issuers}
     who = {str((pr.get(k) or {}).get("employee_id") or "") for k in ("requested_by", "created_by", "for_employee")}
@@ -808,6 +815,7 @@ class RequisitionIn(BaseModel):
     fx_per_aed: Optional[float] = None
     vat_applies: Optional[bool] = None
     payment_condition: Optional[str] = None
+    over_budget_reason: Optional[str] = None   # why a purchase over the department budget is needed (the Chairman reads it)
     company_seal: Optional[bool] = None   # pt.552 — stamp the company seal on the PO (default yes)
     supply_kind: Optional[str] = None     # pt.590 — purchases: "goods" or "service" (the requester picks it every time)
 
@@ -1572,7 +1580,8 @@ async def _request_fields(body: "RequisitionIn", actor: dict, settings: dict, ex
            "recurring": "monthly" if (body.recurring or "").lower() == "monthly" else None,
            "currency": cur, "fx_per_aed": round(rate, 6), "fx_text": fx.rate_text(cur, rate), "vat_applies": vat_applies,
            "payment_condition": (body.payment_condition if body.payment_condition is not None else (existing or {}).get("payment_condition") or "").strip()[:200],
-           "with_weights": with_weights}
+           "with_weights": with_weights,
+           "over_budget_reason": (getattr(body, "over_budget_reason", None) if getattr(body, "over_budget_reason", None) is not None else (existing or {}).get("over_budget_reason") or "").strip()[:500]}
     sk = (body.supply_kind or "").strip().lower() or ((existing or {}).get("supply_kind") if rtype == "purchase" else None)
     if rtype == "purchase":   # pt.590 — goods get a goods receipt (stock), services a 'service received / done' confirmation
         if sk and sk not in SUPPLY_KINDS:
@@ -1764,9 +1773,11 @@ async def _after_submit(pr: dict, actor: dict, settings: dict, reason: str = "su
         await alerts.notify_store_head_fyi(pr, actor, settings)
 
 
-async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None, again: bool = False) -> tuple:
+async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None, again: bool = False, strict_reason: bool = False) -> tuple:
     """($set fields, extra history rows) for moving a draft into the chain. again=True (pt.644): the same for a request that is
-    already waiting — the Line Manager(s) fixed when it was submitted stay."""
+    already waiting — the Line Manager(s) fixed when it was submitted stay.
+    Department budget (Internal Control): over the approved yearly budget -> a reason is required (strict_reason: the person submitting)
+    and the Chairman approves last."""
     heads = await alerts.branch_heads()
     settings = settings or await get_settings()
     # pt.283 — Category Head owners are read fresh from the category at submit time
@@ -1794,13 +1805,25 @@ async def _submit_fields(pr: dict, actor: dict, settings: Optional[dict] = None,
     pr = {**pr, "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": validators, "budget_approver_ids": budget_ids, "cluster_head_ids": cluster_ids, "budget": snap}
     stages, skipped, notes = _build_stages(pr, settings, heads)
     notes = extra_notes + notes
+    dept_chk, over_note = None, None
+    if (pr.get("request_type") or "purchase") in ("purchase", "bill"):
+        from routes.ic_budget import budget_check
+        dept_chk = await budget_check(pr)
+        if dept_chk.get("over"):
+            why = (pr.get("over_budget_reason") or "").strip()
+            if strict_reason and len(why) < 10:
+                raise HTTPException(status_code=400, detail=f"{dept_chk['headline']}. Write why it is needed in \"Why over budget\" (10 characters at least): the Chairman approves it.")
+            stages = [*stages, "pending_chairman"]
+            over_note = f"{dept_chk['headline']} — Chairman approval added" + (f". Reason: {why}" if why else " (no reason given: raised by the system)")
     ts = _now()
     upd = {"status": stages[0], "stages": stages, "submitted_at": ts, "stage_entered_at": ts, "updated_at": ts, "skipped_stages": skipped,
            "category_owner_ids": owners, "line_manager_ids": lm_ids, "tech_validator_ids": [v for v in validators if v != requester_id], "dept_head_id": str(dept_head) if dept_head else None, "category_head_label": head_label,
            "budget_approver_ids": budget_ids, "cluster_head_ids": cluster_ids if "pending_cluster_head" in stages else [],
-           "budget": snap,
+           "budget": snap, "dept_budget": dept_chk, "budget_department": (dept_chk or {}).get("department"),
            "issuer_ids": sorted({*owners, *[str(x) for x in (settings.get("issue_ids") or [])]}) if pr.get("request_type") == "issue" else []}
     hist = [_hist(actor, "submitted")]
+    if over_note:
+        hist.append({"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "over_department_budget", "note": over_note})
     if (upd["budget"] or {}).get("over"):
         hist.append({"at": ts, "by": {"employee_id": "system", "name": "Nishka One"}, "action": "over_budget", "note": upd["budget"]["headline"]})
     for n in notes:
@@ -2137,7 +2160,7 @@ async def create_pr(body: RequisitionIn, actor: dict, settings: dict, by: Option
     if doc["reorder_hold_warnings"]:
         doc["history"].append(_hist({"employee_id": "system", "name": "Nishka One"}, "reorder_hold_flagged", "; ".join(f"{w['category']} on hold — {w['note'] or 'no note'} ({w['by_name']})" for w in doc["reorder_hold_warnings"])))
     if body.submit:
-        upd, hist = await _submit_fields(doc, by or actor, settings)
+        upd, hist = await _submit_fields(doc, by or actor, settings, strict_reason=True)
         doc.update(upd)
         doc["history"].extend(hist)
     await db.proc_requisitions.insert_one(doc)
@@ -2274,7 +2297,7 @@ async def update_requisition(pr_id: str, body: RequisitionIn, request: Request):
         hist.append(_hist(actor, "attachment_added", ", ".join(a["name"] for a in new_files)))
     waiting, tell = pr["status"] in PR_STAGES, False
     if body.submit and pr["status"] == "draft":
-        s_upd, s_hist = await _submit_fields({**pr, **upd}, actor)
+        s_upd, s_hist = await _submit_fields({**pr, **upd}, actor, strict_reason=True)
         upd.update(s_upd)
         hist.extend(s_hist)
     elif waiting and _route_changed(pr, upd):   # pt.644 — type / category / department / store / amount changed while it waits: its route is built again
@@ -2303,7 +2326,7 @@ async def submit_requisition(pr_id: str, request: Request):
         raise HTTPException(status_code=400, detail="Only drafts can be submitted")
     if not (pr["requested_by"]["employee_id"] == str(actor.get("employee_id")) or caps["admin"]):
         raise HTTPException(status_code=403, detail="Only the requester can submit this draft")
-    upd, hist = await _submit_fields(pr, actor)
+    upd, hist = await _submit_fields(pr, actor, strict_reason=True)
     await db.proc_requisitions.update_one({"pr_id": pr_id}, {"$set": upd, "$push": {"history": {"$each": hist}}})
     await _audit(actor, "pr_submitted", "requisition", pr_id, pr["number"], "", pr["branch"])
     fresh = await db.proc_requisitions.find_one({"pr_id": pr_id}, {"_id": 0})
@@ -4582,7 +4605,7 @@ async def _access_sets() -> dict:
 
 
 # ─────────────────────────────── approvals inbox / dashboard / audit ───────────────────────────────
-_STEP_LABELS = {"draft": "Submitted", "pending_line_manager": "Line Manager", "pending_store_head": "Store Head", "pending_cluster_head": "Cluster Head", "pending_tech_validation": "Tech check", "pending_category_head": "Category Head", "pending_budget": "Budget", "pending_operations": "Operations",
+_STEP_LABELS = {"draft": "Submitted", "pending_line_manager": "Line Manager", "pending_store_head": "Store Head", "pending_cluster_head": "Cluster Head", "pending_tech_validation": "Tech check", "pending_category_head": "Category Head", "pending_budget": "Budget", "pending_chairman": "Chairman", "pending_operations": "Operations",
                 "pending_finance": "Finance", "pending_md": "MD", "pending_issue": "HO store", "approved": "Approved", "po_created": "PO created", "goods_received": "Goods received", "invoice_submitted": "Invoice", "bill_cleared": "Bill cleared", "closed": "Closed",
                 "invoice_created": "Bill approved", "issued": "Issued", "pending_procurement": "Procurement", "pending_coo": "COO"}
 _TERMINAL = {"purchase": ["approved", "po_created", "goods_received", "invoice_submitted", "bill_cleared", "closed"], "bill": ["invoice_created", "bill_cleared"], "issue": ["issued"]}

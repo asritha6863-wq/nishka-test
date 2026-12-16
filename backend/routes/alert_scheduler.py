@@ -56,6 +56,12 @@ async def _send_alert(recipient_id: str, title: str, message: str,
         "created_at": datetime.utcnow(),
     }
     await db.notifications.insert_one(doc)
+    if ref_type == "task":   # Tasks phase 1 — overdue task alerts also reach the phone
+        try:
+            from helpers.push import kick_push
+            kick_push([recipient_id], title, message, ref_type, ref_id, alert_type)
+        except Exception:  # noqa: BLE001
+            pass
     return doc
 
 
@@ -67,7 +73,7 @@ async def check_overdue_tasks() -> dict:
 
     overdue_tasks = await db.tasks.find({
         "due_date": {"$lt": today, "$nin": [None, ""]},
-        "status": {"$nin": ["approved", "cancelled"]},
+        "status": {"$nin": ["done", "approved", "cancelled"]},
     }, {"_id": 0}).to_list(2000)
 
     for t in overdue_tasks:
@@ -311,7 +317,7 @@ async def alert_summary():
     # Overdue tasks count
     overdue_tasks = await db.tasks.count_documents({
         "due_date": {"$lt": today, "$nin": [None, ""]},
-        "status": {"$nin": ["approved", "cancelled"]},
+        "status": {"$nin": ["done", "approved", "cancelled"]},
     })
 
     # SLA breached tickets

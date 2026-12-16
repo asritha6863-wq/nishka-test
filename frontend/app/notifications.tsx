@@ -55,6 +55,8 @@ export default function NotificationsScreen() {
       router.push('/(tabs)/profile');  // pt.343 — one tap to Profile → Signature
     } else if (n.reference_type === 'wa_delivery' && (user?.employee_id === '007' || String(user?.role || '').toLowerCase() === 'superadmin')) {
       router.push('/whatsapp-delivery' as any);  // pt.633 — WhatsApp credit / delivery notes open the delivery board (007 + Super Admin)
+    } else if (n.reference_type === 'task' && n.reference_id) {
+      router.push(`/task/${encodeURIComponent(n.reference_id)}` as any);  // Tasks phase 1 — assigned / mentioned / review / due / overdue open the task
     } else if (n.reference_type === 'chat' && n.reference_id) {
       router.push(`/chat/${n.reference_id}` as any);  // pt.606 — Nishka Chat
     } else if (n.reference_type === 'travel_request' && n.reference_id) {

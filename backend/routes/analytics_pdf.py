@@ -40,16 +40,16 @@ async def export_analytics_pdf():
     total_forms = await db.form_templates.count_documents({})
 
     # Task stats
-    task_statuses = ["created", "accepted", "in_progress", "under_review", "approved", "rejected", "cancelled"]
+    task_statuses = ["todo", "in_progress", "in_review", "done", "cancelled"]
     by_status = {}
     for st in task_statuses:
         by_status[st] = await db.tasks.count_documents({"status": st})
-    approved = by_status.get("approved", 0)
+    approved = by_status.get("done", 0)
     completion_rate = round((approved / total_tasks * 100)) if total_tasks else 0
     today = (datetime.utcnow() + UAE_OFFSET).strftime("%Y-%m-%d")
     overdue = await db.tasks.count_documents({
         "due_date": {"$lt": today, "$ne": None},
-        "status": {"$nin": ["approved", "cancelled"]}
+        "status": {"$nin": ["done", "approved", "cancelled"]}
     })
 
     # CRM stats
@@ -71,7 +71,7 @@ async def export_analytics_pdf():
         if not br:
             continue
         t_total = await db.tasks.count_documents({"branch": br})
-        t_approved = await db.tasks.count_documents({"branch": br, "status": "approved"})
+        t_approved = await db.tasks.count_documents({"branch": br, "status": {"$in": ["done", "approved"]}})
         l_total = await db.crm_leads.count_documents({"branch": br.upper()})
         l_won = await db.crm_leads.count_documents({"branch": br.upper(), "stage": "won"})
         score = round(((t_approved / t_total * 60) if t_total else 0) + ((l_won / l_total * 40) if l_total else 0))

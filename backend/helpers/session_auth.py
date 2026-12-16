@@ -100,6 +100,9 @@ _PUBLIC_EXACT = {
     ("POST", "/api/travel/inbound-quote"),         # pt.373 — inbound-mail hook (Mailgun / SendGrid / Power Automate); the route checks TRAVEL_INBOUND_SECRET itself
 }
 _PUBLIC_PREFIXES = (
+    "/api/public/activate/",  # HR step 4 - set the password from the activation / reset e-mail link (random token, 24 h, once)
+    "/api/public/candidate/",  # HR step 3B - the private candidate portal (secret link + one-time e-mail code)
+    "/api/public/careers/",  # HR step 2 - the public Careers page and Apply form (job list, job page, CV upload)
     "/api/portal-assets/",
     "/api/procurement-portal",
     "/api/procurement/go/",  # pt.280 — WhatsApp short links (302 → portal, which still needs login)

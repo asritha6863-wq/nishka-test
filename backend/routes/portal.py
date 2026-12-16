@@ -14,7 +14,7 @@ def render_portal_html() -> Response:
     the bare api subdomain (e.g. https://api.nishkaone.nishkajewellery.com) opens
     the Portal directly without needing the /api/portal suffix.
     """
-    with open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "portal.html"), "r") as f:
+    with open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "static", "portal.html"), "r", encoding="utf-8") as f:
         html = f.read()
     # Add cache-busting timestamp to all portal-assets script tags
     cache_buster = str(int(time.time()))

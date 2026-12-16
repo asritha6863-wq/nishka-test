@@ -3,6 +3,7 @@ from fastapi import APIRouter, Query, HTTPException
 from typing import Optional
 from datetime import datetime, timezone, timedelta
 from database import db
+from helpers.task_access import norm_status   # Tasks phase 1 — old task statuses read as the new 4-step ones
 
 router = APIRouter(prefix="/api/analytics", tags=["Analytics Dashboard"])
 
@@ -34,15 +35,15 @@ async def analytics_dashboard(branch_id: Optional[str] = Query(None)):
     task_by_category = {}
     task_overdue = 0
     for t in all_tasks:
-        s = t.get("status", "created")
+        s = norm_status(t.get("status"))
         task_by_status[s] = task_by_status.get(s, 0) + 1
         p = t.get("priority", "medium")
         task_by_priority[p] = task_by_priority.get(p, 0) + 1
         cat = t.get("category", "general")
         task_by_category[cat] = task_by_category.get(cat, 0) + 1
-        if t.get("due_date") and t["due_date"] < today and s not in ("approved", "cancelled"):
+        if t.get("due_date") and t["due_date"] < today and s not in ("done", "cancelled"):
             task_overdue += 1
-    task_approved = task_by_status.get("approved", 0)
+    task_approved = task_by_status.get("done", 0)
     task_completion_rate = round((task_approved / task_total * 100) if task_total > 0 else 0, 1)
 
     # Top assignees
@@ -56,7 +57,7 @@ async def analytics_dashboard(branch_id: Optional[str] = Query(None)):
         if aid not in assignee_map:
             assignee_map[aid] = {"total": 0, "approved": 0}
         assignee_map[aid]["total"] += 1
-        if t.get("status") == "approved":
+        if norm_status(t.get("status")) == "done":
             assignee_map[aid]["approved"] += 1
 
     top_assignees = []
@@ -105,7 +106,7 @@ async def analytics_dashboard(branch_id: Optional[str] = Query(None)):
         # Tasks for this branch
         br_tasks = [t for t in all_tasks if t.get("branch_id") == bid]
         br_total = len(br_tasks)
-        br_approved = sum(1 for t in br_tasks if t.get("status") == "approved")
+        br_approved = sum(1 for t in br_tasks if norm_status(t.get("status")) == "done")
         br_task_rate = round((br_approved / br_total * 100) if br_total > 0 else 0, 1)
         # CRM for this branch
         br_leads = [l for l in crm_leads if l.get("branch") == bid or l.get("branch") == bname]
@@ -179,11 +180,11 @@ async def branch_drilldown(branch_id: str, employee_id: Optional[str] = Query(No
     by_status = {}
     overdue = 0
     for t in tasks:
-        s = t.get("status", "created")
+        s = norm_status(t.get("status"))
         by_status[s] = by_status.get(s, 0) + 1
-        if t.get("due_date") and t["due_date"] < today and s not in ("approved", "cancelled"):
+        if t.get("due_date") and t["due_date"] < today and s not in ("done", "cancelled"):
             overdue += 1
-    approved = by_status.get("approved", 0)
+    approved = by_status.get("done", 0)
     task_rate = round((approved / len(tasks) * 100) if tasks else 0, 1)
 
     # Recent tasks (last 10)
@@ -210,7 +211,7 @@ async def branch_drilldown(branch_id: str, employee_id: Optional[str] = Query(No
     for emp in employees:
         eid = emp["employee_id"]
         emp_tasks = [t for t in tasks if t.get("assigned_to") == eid]
-        emp_approved = sum(1 for t in emp_tasks if t.get("status") == "approved")
+        emp_approved = sum(1 for t in emp_tasks if norm_status(t.get("status")) == "done")
         emp_stats.append({
             "employee_id": eid,
             "name": emp.get("name", eid),
@@ -261,11 +262,11 @@ async def employee_drilldown(employee_id: str):
     overdue = 0
     completed_times = []
     for t in tasks:
-        s = t.get("status", "created")
+        s = norm_status(t.get("status"))
         by_status[s] = by_status.get(s, 0) + 1
         p = t.get("priority", "medium")
         by_priority[p] = by_priority.get(p, 0) + 1
-        if t.get("due_date") and t["due_date"] < today and s not in ("approved", "cancelled"):
+        if t.get("due_date") and t["due_date"] < today and s not in ("done", "cancelled"):
             overdue += 1
         if t.get("completed_at") and t.get("created_at"):
             try:
@@ -277,7 +278,7 @@ async def employee_drilldown(employee_id: str):
             except Exception:
                 pass
 
-    approved = by_status.get("approved", 0)
+    approved = by_status.get("done", 0)
     total = len(tasks)
     completion_rate = round((approved / total * 100) if total > 0 else 0, 1)
     accepted = sum(1 for t in tasks if t.get("accepted_at"))

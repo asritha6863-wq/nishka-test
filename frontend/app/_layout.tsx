@@ -6,6 +6,7 @@ import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import * as SplashScreen from 'expo-splash-screen';
 import * as ScreenCapture from 'expo-screen-capture';
+import { setScreenProtection } from '../utils/screenProtection';
 import Colors from '../constants/Colors';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { SessionGuard } from '../components/SessionGuard';
@@ -90,7 +91,8 @@ function RootLayoutInner() {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [safetyMode, setSafetyMode] = useState(false);
   // pt.150 — screenshot protection state
-  const [ssEnabled, setSsEnabled] = useState(true);
+  const [ssEnabled, setSsEnabled] = useState(false);          // off unless the server turns it on (SCREENSHOT_PROTECTION=1)
+  const [wmOn, setWmOn] = useState(false);
   const [ssWarn, setSsWarn] = useState(false);
   const [ssBlur, setSsBlur] = useState(false);
   const [wmOpacity, setWmOpacity] = useState(0.11);
@@ -107,7 +109,9 @@ function RootLayoutInner() {
         const r = await fetch(`${apiBase}/api/security/config`);
         if (r.ok) {
           const d = await r.json();
-          setSsEnabled(d.screenshot_protection_enabled !== false);
+          setSsEnabled(d.screenshot_protection_enabled === true);
+          setWmOn(d.watermark === true);
+          setScreenProtection(d.screenshot_protection_enabled === true);
           if (typeof d.watermark_opacity === 'number') setWmOpacity(d.watermark_opacity);
         }
       } catch { /* default on */ }
@@ -355,7 +359,7 @@ function RootLayoutInner() {
       )}
 
       {/* Employee ID + Timestamp Watermark (Web only) - Subtle scattered marks */}
-      {Platform.OS === 'web' && user && (
+      {Platform.OS === 'web' && user && wmOn && (
         <View style={styles.userWatermarkContainer} pointerEvents="none">
           {Array.from({ length: 96 }).map((_, i) => (
             <Text key={i} style={[styles.wmTile, { opacity: wmOpacity }]} numberOfLines={1}>

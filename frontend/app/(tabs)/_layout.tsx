@@ -1,11 +1,11 @@
-import { Tabs, Redirect } from 'expo-router';
+import { Tabs, Redirect, usePathname } from 'expo-router';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { useModulesStore } from '../../store/modulesStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import Colors from '../../constants/Colors';
-import { Text, View, Platform } from 'react-native';
+import { Text, View, Platform, useWindowDimensions } from 'react-native';
 import { api } from '../../services/api';
 
 // Tab bar icons using emoji for web compatibility
@@ -232,6 +232,10 @@ export default function TabsLayout() {
     return true;
   };
   
+  // wide web Home has its own sidebar, so the phone-style bottom bar is hidden there
+  const { width: winW } = useWindowDimensions();
+  const pathNow = usePathname();
+  const hideBar = Platform.OS === 'web' && winW >= 1000 && (pathNow === '/' || pathNow === '/index');
   // pt.639 — Tasks and My Incentives open from a Home card even when they are not in this person's tab bar. Since Expo Router 58
   // `href: null` shuts the route itself (the card bounced back to Home / a blank screen), so these two only hide their tab button.
   const offBar = (tab: string, path: string) => (isTabVisible(tab) ? { href: path as any } : { tabBarItemStyle: { display: 'none' as const } });
@@ -256,6 +260,7 @@ export default function TabsLayout() {
           backgroundColor: Colors.cardBackground,
           borderTopColor: Colors.border,
           borderTopWidth: 1,
+          ...(hideBar ? { display: 'none' as const } : {}),
         },
       }}
     >
