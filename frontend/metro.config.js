@@ -1,15 +1,28 @@
 // metro.config.js
 const { getDefaultConfig } = require("expo/metro-config");
 const path = require('path');
-const { FileStore } = require('metro-cache');
-
 const config = getDefaultConfig(__dirname);
 
-// Use a stable on-disk store (shared across web/android)
-const root = process.env.METRO_CACHE_ROOT || path.join(__dirname, '.metro-cache');
-config.cacheStores = [
-  new FileStore({ root: path.join(root, 'cache') }),
-];
+// Use a stable on-disk store (shared across web/android) when metro-cache is reachable.
+// Some installs (e.g. Vercel) nest metro-cache under metro, so look there too,
+// and fall back to Metro's default cache if it still cannot be found.
+let FileStore = null;
+try {
+  ({ FileStore } = require('metro-cache'));
+} catch (e) {
+  try {
+    const metroDir = path.dirname(require.resolve('metro/package.json'));
+    ({ FileStore } = require(require.resolve('metro-cache', { paths: [metroDir] })));
+  } catch (e2) {
+    FileStore = null;
+  }
+}
+if (FileStore) {
+  const root = process.env.METRO_CACHE_ROOT || path.join(__dirname, '.metro-cache');
+  config.cacheStores = [
+    new FileStore({ root: path.join(root, 'cache') }),
+  ];
+}
 
 
 // // Exclude unnecessary directories from file watching
