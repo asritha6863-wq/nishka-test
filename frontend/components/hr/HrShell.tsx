@@ -6,8 +6,8 @@ import { useAuthStore } from '../../store/authStore';
 import { hrApi, HrAccess } from '../../services/hrApi';
 import { tr, useT } from '../../i18n';
 import { LanguageSwitch } from '../LanguageSwitch';
-import { Pill } from '../ui/TopBar';
-import { useFullPage } from '../ui/pageFrame';
+import { TopBar } from '../ui/TopBar';
+import { InPageFrame } from '../BackButton';
 
 /** The HR module's frame: dark sidebar (wide screens) or slide-out menu (phones), search bar on top, grey page behind white cards. */
 export const PLUM = '#2A0E15';
@@ -86,7 +86,6 @@ export function HrShell({ children }: { children: React.ReactNode }) {
     const hrSide = !!me && HR(me);
     router.push({ pathname: hrSide ? '/hr/candidates' : '/hr/vacancies', params: { q: t } } as any);
   };
-  useFullPage();   // the HR frame lays out its own sidebar and page
   const narrow = width < 600;
   const isActive = (i: Item) => (i.exact ? path === i.route : path.startsWith(i.route));
 
@@ -123,33 +122,17 @@ export function HrShell({ children }: { children: React.ReactNode }) {
     </View>
   );
 
+  // One page at a time: the page's own name in the dark header with Back / Home, and nothing else around it. The other HR and
+  // Accounts pages are reached from their Home tiles (Onboarding, People, Accounts), not from a sidebar.
+  const here = [...NAV].filter((i) => (i.exact ? path === i.route : path.startsWith(i.route))).sort((a, b) => b.route.length - a.route.length)[0];
+  void wide; void collapsed; void setCollapsed; void drawer; void search; void Menu; void narrow; void items;   // the old sidebar parts stay unused for now
   return (
-    <SafeAreaView style={s.root}>
-      <View style={s.row}>
-        {wide && <Menu compact={collapsed} />}
-        <View style={s.main}>
-          <View style={s.top}>
-            {!wide && <TouchableOpacity onPress={() => setDrawer(true)} style={s.iconBtn} testID="menu-open"><Ionicons name="menu" size={22} color="#fff" /></TouchableOpacity>}
-            <Pill label={tr('Back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)' as any))} testID="shell-back" />
-            <View style={s.searchWrap}>
-              <Ionicons name="search-outline" size={17} color="#9b8b90" />
-              <TextInput style={[s.search, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null]} placeholder={tr("Search for anything…")} placeholderTextColor="#9b8b90" value={q} onChangeText={setQ}
-                onSubmitEditing={search} returnKeyType="search" testID="shell-search" />
-            </View>
-            <LanguageSwitch />
-            <TouchableOpacity style={s.iconBtn} onPress={() => router.push('/notifications' as any)} testID="shell-bell"><Ionicons name="notifications-outline" size={21} color="#fff" /></TouchableOpacity>
-            {!narrow && <Pill label={tr('Home')} onPress={() => { try { router.dismissTo('/(tabs)' as any); } catch { router.replace('/(tabs)' as any); } }} testID="shell-home" />}
-          </View>
-          <View style={{ flex: 1 }} key={lang}>{children}</View>
-        </View>
-      </View>
-      {!wide && drawer && (
-        <View style={s.overlay}>
-          <TouchableOpacity style={StyleSheet.absoluteFill} onPress={() => setDrawer(false)} activeOpacity={1} testID="menu-close" />
-          <View style={s.drawer}><Menu compact={false} /></View>
-        </View>
-      )}
-    </SafeAreaView>
+    <View style={s.root} testID="hr-shell">
+      <TopBar compact title={tr(here?.label || (icMode ? 'Internal Control' : 'HR'))} />
+      <InPageFrame.Provider value={true}>
+        <View style={{ flex: 1 }} key={lang}>{children}</View>
+      </InPageFrame.Provider>
+    </View>
   );
 }
 

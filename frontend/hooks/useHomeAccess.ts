@@ -44,6 +44,7 @@ export function useHomeAccess() {
     if (!a) return false;
     const head = (a.departments_headed || []).length > 0;
     const staff = a.is_admin || a.is_hr_manager || a.is_recruiter;
+    const roles = a.hr_roles || [];
     switch (k) {
       case 'hr:vacancies': return head || a.is_admin || a.is_internal_controller || a.is_chairman || a.is_hr_manager || a.is_recruiter;
       case 'hr:interviews': return head || a.is_md || a.is_chairman || a.is_admin || a.is_hr_manager || a.is_recruiter;
@@ -51,6 +52,12 @@ export function useHomeAccess() {
       case 'hr:positions': return staff || head;
       case 'hr:people': return a.is_admin || a.is_hr_manager;
       case 'hr:any': return true;
+      case 'hr:approvals': return a.is_admin || a.is_hr_manager || a.is_post_approver;
+      case 'hr:admin': return a.is_admin;
+      case 'hr:ic': return a.is_admin || a.is_internal_controller || roles.includes('senior_internal_auditor');
+      case 'hr:ic-budget': return a.is_admin || a.is_internal_controller || a.is_chairman || a.is_md || head;
+      case 'hr:books': return a.is_admin || a.is_internal_controller || !!a.is_accountant || a.is_chairman || a.is_md || roles.includes('senior_internal_auditor') || roles.includes('finance_director');
+      case 'hr:journal': return a.is_admin || a.is_internal_controller || !!a.is_accountant;
     }
     return false;
   };

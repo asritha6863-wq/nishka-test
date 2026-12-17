@@ -18,8 +18,14 @@ interface BackButtonProps {
  * - default: Deep Plum arrow on Whisper-White circular chip (works on light backgrounds)
  * - light:   White arrow on translucent chip (use inside dark/branded headers)
  */
+/** Set by page frames whose dark header already has Back (HrShell): a plain back arrow inside the page is then not drawn twice.
+ *  An arrow with its own onPress (e.g. "close this detail") is always kept. */
+export const InPageFrame = React.createContext(false);
+
 export function BackButton({ onPress, label, variant = 'default', style, testID }: BackButtonProps) {
   const router = useRouter();
+  const framed = React.useContext(InPageFrame);
+  if (framed && !onPress) return null;
 
   const handlePress = () => {
     if (onPress) {
