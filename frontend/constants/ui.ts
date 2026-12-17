@@ -12,5 +12,7 @@ export const UI = {
   muted: '#7A6A70',
   accent: '#B83A5E',        // badges, primary buttons
   maxWidth: 760,            // content column on wide screens
+  wideWidth: 1240,          // wide Home: tiles + right-hand column
+  sideWidth: 250,           // wide Home: right-hand column
 };
 export default UI;

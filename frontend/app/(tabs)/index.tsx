@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Platform, TextInput } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Platform, TextInput, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../store/authStore';
@@ -12,11 +12,11 @@ import { AppUpdateBanner } from '../../components/home/AppUpdateBanner';
 import { PunchCard } from '../../components/PunchCard';
 import { MyWorkCard } from '../../components/home/MyWorkCard';
 import { LanguageSwitch } from '../../components/LanguageSwitch';
-import { TopBar, Pill } from '../../components/ui/TopBar';
+import { TopBar, Pill, NavLink } from '../../components/ui/TopBar';
 import { TileGrid } from '../../components/ui/Tiles';
 import { useHomeAccess } from '../../hooks/useHomeAccess';
 import { GroupCards } from '../../components/home/GroupCards';
-import { MODULE_GROUPS } from '../../constants/moduleGroups';
+import { MODULE_GROUPS, WORK_BADGE } from '../../constants/moduleGroups';
 import UI from '../../constants/ui';
 import { useT } from '../../i18n';
 
@@ -111,76 +111,132 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needle, a.groups]);
 
+  // "My work today" — the right-hand column on wide screens, and the counts on the tiles
+  const [work, setWork] = useState<{ items: any[] } | null>(null);
+  useEffect(() => { if (deferReady) api.get('/my-work').then((r) => setWork(r.data)).catch(() => setWork({ items: [] })); }, [deferReady, refreshing]);
+  const workByGroup = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const it of work?.items || []) {
+      const hit = WORK_BADGE.find(([p]) => String(it.path || '').startsWith(p));
+      if (hit) out[hit[1]] = (out[hit[1]] || 0) + (Number(it.count) || 0);
+    }
+    return out;
+  }, [work]);
+  const tileBadge = (key: string) => (workByGroup[key] || 0) + badge(key);
+  const { width: winW } = useWindowDimensions();
+  const wide = winW >= 1000;
+  const byKey = (k: string) => a.groups.find((g) => g.group.key === k);
+  const reports = a.modules.find((m) => m.key === 'reports');
+  const nav: NavLink[] = [
+    ...(byKey('accounts') ? [{ label: t('Transactions'), onPress: () => openGroup(byKey('accounts')!), testID: 'nav-transactions' }] : []),
+    ...(byKey('people') ? [{ label: t('People'), onPress: () => openGroup(byKey('people')!), testID: 'nav-people' }] : []),
+    ...(byKey('crm') ? [{ label: t('CRM'), onPress: () => openGroup(byKey('crm')!), testID: 'nav-crm' }] : []),
+    ...(reports?.route ? [{ label: t('Reports'), onPress: () => router.push(reports.route as any), testID: 'nav-reports' }] : []),
+    ...(adminGroup ? [{ label: t('Admin'), onPress: () => openGroup(adminGroup), testID: 'home-admin' }] : []),
+  ];
+
+  const header = (
+    <TopBar full={wide} nav={wide ? nav : undefined} greeting={greeting} name={user?.display_name || user?.name} right={<>
+      {!wide && !!adminGroup && <Pill label={t('Admin')} onPress={() => openGroup(adminGroup)} testID="home-admin" />}
+      <Pill label={globalUnreadCount > 0 ? `${t('Alerts')} ${globalUnreadCount > 99 ? '99+' : globalUnreadCount}` : t('Alerts')} onPress={() => router.push('/notifications')} testID="home-alerts" />
+      <TouchableOpacity style={styles.avatar} onPress={() => router.push('/(tabs)/profile' as any)} testID="home-profile" accessibilityLabel={t('Profile')}>
+        <Text style={styles.avatarTxt}>{initials}</Text>
+      </TouchableOpacity>
+    </>} />
+  );
+  const punch = <View style={[styles.punch, wide && { marginBottom: 0 }]}>{deferReady ? <PunchCard strip mini={wide} /> : <View style={{ height: 8 }} />}</View>;
+  const nudges = (<>
+    {/* pt.401 / pt.322 — app update and password go-live nudges */}
+    <AppUpdateBanner employeeId={user?.employee_id} />
+    <PasswordGoLiveBanner employeeId={user?.employee_id} />
+  </>);
+  const search = <TextInput style={styles.search} value={q} onChangeText={setQ} placeholder={t('Search a module')} placeholderTextColor={UI.muted} testID="home-search" />;
+  const tiles = (<>
+    <Text style={styles.h2}>{needle ? t('Results') : t('Modules')}</Text>
+    {!a.loaded && !a.error ? (
+      <View style={styles.box} testID="modules-loading">
+        <ActivityIndicator size="small" color={UI.accent} />
+        <Text style={styles.boxTxt}>{a.attempt > 1 ? t('Server is slow — retrying ({n}/3)…', { n: a.attempt }) : t('Loading modules…')}</Text>
+      </View>
+    ) : !a.loaded && a.error ? (
+      <View style={styles.box} testID="modules-error">
+        <Text style={[styles.boxTxt, { color: '#B91C1C', fontWeight: '700' }]}>{t("Couldn't load your modules")}</Text>
+        <TouchableOpacity onPress={() => a.reload()} style={styles.retry} testID="modules-retry-btn"><Text style={styles.retryTxt}>{t('Retry')}</Text></TouchableOpacity>
+      </View>
+    ) : needle ? (
+      found.length ? <TileGrid testID="home-results" items={found.map((f) => ({ key: f.key, label: f.label, icon: f.icon, onPress: () => router.push(f.route as any) }))} />
+        : <View style={styles.box}><Text style={styles.boxTxt}>{t('Nothing matches your search.')}</Text></View>
+    ) : tileGroups.length === 0 ? (
+      <View style={styles.box} testID="modules-empty"><Text style={styles.boxTxt}>{t('No modules are enabled for you yet. Your admin controls this in the Permission Center.')}</Text></View>
+    ) : (
+      <>
+        {a.error && (
+          <TouchableOpacity onPress={() => a.reload()} style={styles.stale} testID="modules-stale-notice">
+            <Text style={styles.staleTxt}>{t("Couldn't refresh your modules — showing the last known list. Tap to retry.")}</Text>
+          </TouchableOpacity>
+        )}
+        <TileGrid testID="home-tiles" items={tileGroups.map((g) => ({ key: g.group.key, label: t(g.group.title), icon: g.group.icon, badge: tileBadge(g.group.key), onPress: () => openGroup(g), testID: `home-tile-${g.group.key}` }))} />
+      </>
+    )}
+  </>);
+  // cards whose module tile this person does not have stay on Home, so nothing they saw before is lost
+  const cards = deferReady && !needle && homeCards.length > 0 ? <GroupCards ids={homeCards} access={{ user, hasModule: a.hasModule }} /> : null;
+  const celeb = !needle && celebrations && celebrations.total_celebrations > 0 ? (
+    <View style={styles.celeb} testID="home-celebrations">
+      <Ionicons name="gift-outline" size={26} color={UI.gold} />
+      <View style={{ flex: 1 }}>
+        <Text style={styles.celebTitle}>{t("Today's celebrations")}</Text>
+        {celebrations.birthdays?.map((x: any, i: number) => <Text key={`b-${i}`} style={styles.celebItem}>🎂 {x.name} - {x.message}</Text>)}
+        {celebrations.work_anniversaries?.map((x: any, i: number) => <Text key={`w-${i}`} style={styles.celebItem}>🏆 {x.name} - {x.message}</Text>)}
+        {celebrations.wedding_anniversaries?.map((x: any, i: number) => <Text key={`wd-${i}`} style={styles.celebItem}>💒 {x.name} - {x.message}</Text>)}
+      </View>
+    </View>
+  ) : null;
+  // pt.425 — phone alerts opt-in (hidden once on / blocked / unsupported)
+  const alerts = !needle ? <PushAlertsCard compact tiles showPrefsLink={false} /> : null;
+  const lang = <View style={[styles.lang, wide && styles.langSide]}><Text style={styles.langTxt}>{t('Language')}</Text><LanguageSwitch /></View>;
+  const workSide = deferReady && work ? (
+    <View style={styles.side} testID="my-work-side">
+      <Text style={styles.sideTitle}>{t('My work today')}</Text>
+      {work.items.length === 0 ? <Text style={styles.sideMuted}>{t('All clear. Nothing waits for you.')}</Text>
+        : work.items.map((it: any) => (
+          <TouchableOpacity key={it.key} style={styles.sideRow} onPress={() => router.push(it.path as any)} testID={`my-work-${it.key}`}>
+            <Text style={styles.sideRowTxt} numberOfLines={2}>{t(it.label)}</Text>
+            {it.count != null && <View style={styles.count}><Text style={styles.countTxt}>{it.count}</Text></View>}
+          </TouchableOpacity>
+        ))}
+    </View>
+  ) : null;
+
   return (
     <View style={styles.page}>
-      {/* the header scrolls with the page, so the punch-in strip can sit over its lower edge */}
+      {/* the header scrolls with the page, so the first cards can sit over its lower edge */}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 60 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={UI.accent} />}>
-      <TopBar greeting={greeting} name={user?.display_name || user?.name} right={<>
-        {!!adminGroup && <Pill label={t('Admin')} onPress={() => openGroup(adminGroup)} testID="home-admin" />}
-        <Pill label={globalUnreadCount > 0 ? `${t('Alerts')} ${globalUnreadCount > 99 ? '99+' : globalUnreadCount}` : t('Alerts')} onPress={() => router.push('/notifications')} testID="home-alerts" />
-        <TouchableOpacity style={styles.avatar} onPress={() => router.push('/(tabs)/profile' as any)} testID="home-profile" accessibilityLabel={t('Profile')}>
-          <Text style={styles.avatarTxt}>{initials}</Text>
-        </TouchableOpacity>
-      </>} />
-      <View style={styles.body}>
-        <View style={styles.col}>
-          {/* pt.432 — today's punch-in status (hidden for BioTime-only staff) */}
-          <View style={styles.punch}>{deferReady ? <PunchCard strip /> : <View style={{ height: 8 }} />}</View>
-          {/* pt.401 / pt.322 — app update and password go-live nudges */}
-          <AppUpdateBanner employeeId={user?.employee_id} />
-          <PasswordGoLiveBanner employeeId={user?.employee_id} />
-          <TextInput style={styles.search} value={q} onChangeText={setQ} placeholder={t('Search a module')} placeholderTextColor={UI.muted} testID="home-search" />
-
-          <Text style={styles.h2}>{needle ? t('Results') : t('Modules')}</Text>
-          {!a.loaded && !a.error ? (
-            <View style={styles.box} testID="modules-loading">
-              <ActivityIndicator size="small" color={UI.accent} />
-              <Text style={styles.boxTxt}>{a.attempt > 1 ? t('Server is slow — retrying ({n}/3)…', { n: a.attempt }) : t('Loading modules…')}</Text>
-            </View>
-          ) : !a.loaded && a.error ? (
-            <View style={styles.box} testID="modules-error">
-              <Text style={[styles.boxTxt, { color: '#B91C1C', fontWeight: '700' }]}>{t("Couldn't load your modules")}</Text>
-              <TouchableOpacity onPress={() => a.reload()} style={styles.retry} testID="modules-retry-btn"><Text style={styles.retryTxt}>{t('Retry')}</Text></TouchableOpacity>
-            </View>
-          ) : needle ? (
-            found.length ? <TileGrid testID="home-results" items={found.map((f) => ({ key: f.key, label: f.label, icon: f.icon, onPress: () => router.push(f.route as any) }))} />
-              : <View style={styles.box}><Text style={styles.boxTxt}>{t('Nothing matches your search.')}</Text></View>
-          ) : tileGroups.length === 0 ? (
-            <View style={styles.box} testID="modules-empty"><Text style={styles.boxTxt}>{t('No modules are enabled for you yet. Your admin controls this in the Permission Center.')}</Text></View>
-          ) : (
-            <>
-              {a.error && (
-                <TouchableOpacity onPress={() => a.reload()} style={styles.stale} testID="modules-stale-notice">
-                  <Text style={styles.staleTxt}>{t("Couldn't refresh your modules — showing the last known list. Tap to retry.")}</Text>
-                </TouchableOpacity>
-              )}
-              <TileGrid testID="home-tiles" items={tileGroups.map((g) => ({ key: g.group.key, label: t(g.group.title), icon: g.group.icon, badge: badge(g.group.key), onPress: () => openGroup(g), testID: `home-tile-${g.group.key}` }))} />
-            </>
-          )}
-
-          {/* Tasks phase 1 — what needs me today (stays on Home) */}
-          {deferReady && !needle && <View style={{ marginTop: 18 }}><MyWorkCard tiles /></View>}
-          {/* cards whose module tile this person does not have stay here, so nothing they saw before is lost */}
-          {deferReady && !needle && homeCards.length > 0 && <GroupCards ids={homeCards} access={{ user, hasModule: a.hasModule }} />}
-
-          {!needle && celebrations && celebrations.total_celebrations > 0 && (
-            <View style={styles.celeb} testID="home-celebrations">
-              <Ionicons name="gift-outline" size={26} color={UI.gold} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.celebTitle}>{t("Today's celebrations")}</Text>
-                {celebrations.birthdays?.map((b: any, i: number) => <Text key={`b-${i}`} style={styles.celebItem}>🎂 {b.name} - {b.message}</Text>)}
-                {celebrations.work_anniversaries?.map((w: any, i: number) => <Text key={`w-${i}`} style={styles.celebItem}>🏆 {w.name} - {w.message}</Text>)}
-                {celebrations.wedding_anniversaries?.map((w: any, i: number) => <Text key={`wd-${i}`} style={styles.celebItem}>💒 {w.name} - {w.message}</Text>)}
+        {header}
+        {wide ? (
+          <View style={[styles.body, styles.bodyWide]}>
+            <View style={styles.wideRow}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                {nudges}{search}{tiles}{cards}{celeb}
+              </View>
+              <View style={styles.sideCol} testID="home-side">
+                {punch}{workSide}{alerts}{lang}
               </View>
             </View>
-          )}
-          {/* pt.425 — phone alerts opt-in (hidden once on / blocked / unsupported) */}
-          {!needle && <View style={{ marginTop: 14 }}><PushAlertsCard compact tiles showPrefsLink={false} /></View>}
-          {/* the language switch (it used to sit in the My work card) */}
-          <View style={styles.lang}><Text style={styles.langTxt}>{t('Language')}</Text><LanguageSwitch /></View>
-        </View>
-      </View>
+          </View>
+        ) : (
+          <View style={styles.body}>
+            <View style={styles.col}>
+              {punch}{nudges}{search}{tiles}
+              {/* Tasks phase 1 — what needs me today (stays on Home) */}
+              {deferReady && !needle && <View style={{ marginTop: 18 }}><MyWorkCard tiles /></View>}
+              {cards}{celeb}
+              {alerts && <View style={{ marginTop: 14 }}>{alerts}</View>}
+              {lang}
+            </View>
+          </View>
+        )}
       </ScrollView>
     </View>
   );
@@ -188,6 +244,17 @@ export default function Home() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: UI.page },
+  bodyWide: { paddingHorizontal: 28 },
+  wideRow: { flexDirection: 'row', gap: 16, width: '100%', maxWidth: UI.wideWidth, alignSelf: 'center', alignItems: 'flex-start' },
+  sideCol: { width: UI.sideWidth, gap: 10 },
+  langSide: { justifyContent: 'flex-start', marginTop: 4 },
+  side: { backgroundColor: UI.tile, borderRadius: 14, borderWidth: 1, borderColor: UI.tileBorder, padding: 12, gap: 4 },
+  sideTitle: { color: UI.ink, fontSize: 14, fontWeight: '800' },
+  sideMuted: { color: UI.muted, fontSize: 13 },
+  sideRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 },
+  sideRowTxt: { flex: 1, color: UI.ink, fontSize: 13 },
+  count: { minWidth: 26, height: 26, borderRadius: 13, borderWidth: 1.5, borderColor: UI.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
+  countTxt: { color: UI.accent, fontSize: 12, fontWeight: '800' },
   body: { paddingHorizontal: 16, marginTop: -30 },
   col: { width: '100%', maxWidth: UI.maxWidth, alignSelf: 'center' },
   punch: { marginBottom: 12 },

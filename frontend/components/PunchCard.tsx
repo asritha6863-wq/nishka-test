@@ -17,7 +17,7 @@ const fmt = (iso?: string | null) => {
 };
 
 /** strip — the tile Home look: full width, quiet border, plum text, one line under the title, no round icon. */
-export const PunchCard = ({ strip }: { strip?: boolean } = {}) => {
+export const PunchCard = ({ strip, mini }: { strip?: boolean; mini?: boolean } = {}) => {   // mini — the narrow right-hand column: title + button only (errors still show)
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const [today, setToday] = useState<any>(null);
@@ -48,7 +48,7 @@ export const PunchCard = ({ strip }: { strip?: boolean } = {}) => {
         )}
         <View style={{ flex: 1 }}>
           <Text style={{ fontSize: strip ? 15 : 14.5, fontWeight: strip ? '600' : '800', color: strip ? '#3A0F1C' : Colors.textPrimary }} testID="home-punch-title">{title}</Text>
-          <Text style={{ fontSize: 12, color: punch.actionError ? '#B91C1C' : Colors.textSecondary, marginTop: 2 }} numberOfLines={strip ? 1 : 2} testID="home-punch-sub">{sub}</Text>
+          {(!mini || !!punch.actionError) && <Text style={{ fontSize: 12, color: punch.actionError ? '#B91C1C' : Colors.textSecondary, marginTop: 2 }} numberOfLines={strip ? 1 : 2} testID="home-punch-sub">{sub}</Text>}
         </View>
         {!done && (
           <TouchableOpacity disabled={busy} onPress={!inAt ? punch.handleCheckIn : punch.handleCheckOut} style={{ backgroundColor: strip && !inAt ? '#B83A5E' : accent, paddingHorizontal: 16, paddingVertical: 9, minHeight: 42, justifyContent: 'center', borderRadius: 999, opacity: busy ? 0.6 : 1, flexDirection: 'row', alignItems: 'center', gap: 6 }} testID="home-punch-btn">

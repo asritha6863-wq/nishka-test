@@ -29,16 +29,23 @@ export const MODULE_GROUPS: ModuleGroup[] = [
     cards: ['requisitions', 'signatures', 'spend', 'budget'] },
   { key: 'sales', title: 'Sales', icon: 'trending-up-outline',
     modules: ['sales-turnover', 'incentives', 'branch-performance', 'branch-compare', 'top-salespeople', 'sales-targets', 'stock-turn', 'target-audit', 'incentive-audit',
-              'profit-warnings', 'crm', 'walk-ins', 'scheme-customers', 'scheme-followup', 'scheme-payouts'],
+              'profit-warnings', 'walk-ins', 'scheme-customers', 'scheme-followup', 'scheme-payouts'],
     cards: ['conversion', 'streak'] },
   { key: 'accounts', title: 'Accounts', icon: 'book-outline', modules: ['internal-control'] },
   { key: 'sop', title: 'SOP', icon: 'clipboard-outline', modules: ['sop'] },
   { key: 'helpdesk', title: 'Helpdesk', icon: 'help-buoy-outline', modules: ['tickets'] },
   { key: 'chat', title: 'Chat', icon: 'chatbubble-outline', modules: [], links: [{ key: 'chat', title: 'Chat', icon: 'chatbubble-outline', route: '/chat', needs: 'chat' }] },
   { key: 'ai', title: 'Nishka AI', icon: 'sparkles-outline', modules: ['ai-search'] },
+  { key: 'crm', title: 'CRM', icon: 'briefcase-outline', modules: ['crm'] },
   { key: 'admin', title: 'Admin', icon: 'settings-outline', modules: ['whatsapp-delivery', 'message-log', 'security-log'],
     links: [{ key: 'admin-settings', title: 'Admin settings', icon: 'construct-outline', route: '/(tabs)/hr', needs: 'admin-tab' }],
     cards: ['licences'], portal: true },
+];
+
+/** "My work today" items counted on a Home tile: the first matching path start decides the tile (most specific first). */
+export const WORK_BADGE: [string, string][] = [
+  ['/ic/purchases', 'procurement'], ['/procurement', 'procurement'], ['/ic', 'accounts'], ['/task', 'tasks'],
+  ['/hr/interviews', 'people'], ['/hr/vacancies', 'people'], ['/hr/complaints', 'people'], ['/attendance', 'attendance'], ['/duty-roster', 'attendance'],
 ];
 
 /** Short tile labels (the module title is used when a module has none). */
