@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { HrShell } from '../../../components/hr/HrShell';
 import { Card, INK, MUTED, ROSE } from '../../../components/hr/charts';
 import { peopleApi, errText } from '../../../services/hrApi';
@@ -8,8 +8,9 @@ import { tr } from '../../../i18n';
 
 export default function Employees() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ kind?: string }>();   // /hr/employees?kind=intern — the Onboarding tile "Interns"
   const [q, setQ] = useState('');
-  const [kind, setKind] = useState('');
+  const [kind, setKind] = useState(params.kind === 'intern' || params.kind === 'employee' ? String(params.kind) : '');
   const [status, setStatus] = useState('active');
   const [d, setD] = useState<any>({ items: [], total: 0, counts: {} });
   const [page, setPage] = useState(1);

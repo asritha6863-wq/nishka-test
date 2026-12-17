@@ -8,6 +8,7 @@ import { icApi } from '../services/icApi';
 import { PLATFORM_MODULES, PlatformModule, allowedModules } from '../constants/platformModules';
 import { MODULE_GROUPS, ModuleGroup, TILE_LABEL } from '../constants/moduleGroups';
 import { PortalAccess, loadPortalAccess, visiblePortalGroups } from '../components/home/portalSections';
+import { hrApi, HrAccess } from '../services/hrApi';
 
 export type Entry = { key: string; title: string; label: string; description: string; icon: string; route: string };
 
@@ -24,6 +25,7 @@ export function useHomeAccess() {
   const [ic, setIc] = useState(false);
   const [adminIds, setAdminIds] = useState<string[]>(['007', '110']);
   const [portal, setPortal] = useState<PortalAccess | null>(null);
+  const [hr, setHr] = useState<HrAccess | null>(null);
 
   useEffect(() => { if (eid) load(eid); }, [eid, load]);
   useEffect(() => {
@@ -31,11 +33,28 @@ export function useHomeAccess() {
     icApi.me().then((m: any) => setIc(!!(m?.is_ic || m?.is_viewer))).catch(() => {});
     api.get('/settings/admin-tab-access').then((r) => { const ids = r.data?.employee_ids; if (Array.isArray(ids)) setAdminIds(ids.map(String)); }).catch(() => {});
     loadPortalAccess(eid).then(setPortal).catch(() => setPortal(null));
+    hrApi.me().then(setHr).catch(() => setHr(null));
   }, [eid]);
 
   const isSuper = String(user?.role || '').toLowerCase() === 'superadmin';
   const adminTab = isSuper || adminIds.some((id) => id.toLowerCase() === eid.toLowerCase());
-  const hasModule = (key: string) => key === 'admin-tab' ? adminTab : !!(perms[key] ?? perms[key.replace(/-/g, '_')]);
+  // the HR module's own rules (same as its sidebar, components/hr/HrShell.tsx); the server checks again on every screen
+  const hrRule = (k: string): boolean => {
+    const a = hr;
+    if (!a) return false;
+    const head = (a.departments_headed || []).length > 0;
+    const staff = a.is_admin || a.is_hr_manager || a.is_recruiter;
+    switch (k) {
+      case 'hr:vacancies': return head || a.is_admin || a.is_internal_controller || a.is_chairman || a.is_hr_manager || a.is_recruiter;
+      case 'hr:interviews': return head || a.is_md || a.is_chairman || a.is_admin || a.is_hr_manager || a.is_recruiter;
+      case 'hr:staff': return staff;
+      case 'hr:positions': return staff || head;
+      case 'hr:people': return a.is_admin || a.is_hr_manager;
+      case 'hr:any': return true;
+    }
+    return false;
+  };
+  const hasModule = (key: string) => key === 'admin-tab' ? adminTab : key.startsWith('hr:') ? hrRule(key) : !!(perms[key] ?? perms[key.replace(/-/g, '_')]);
 
   const modules = useMemo(() => {
     const list = loaded ? allowedModules(perms) : [];
@@ -76,7 +95,7 @@ export function useHomeAccess() {
     }
     return visible;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modules, byKey, perms, adminTab, portalGroups]);
+  }, [modules, byKey, perms, adminTab, portalGroups, hr]);
 
   return { user, eid, perms, loaded, error, attempt, reload: () => eid && load(eid), modules, hasModule, adminTab, isSuper, portalGroups, groups, entriesOf };
 }

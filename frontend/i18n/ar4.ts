@@ -23,5 +23,6 @@ export const AR4: Record<string, string> = {
   'Stock turn': 'دوران المخزون', 'Target log': 'سجل الأهداف', 'Incentive audit': 'تدقيق الحوافز', 'Profit warnings': 'تنبيهات الربح', 'CRM': 'إدارة العملاء',
   'Walk-ins': 'زوار المتجر', 'Scheme customers': 'عملاء الخطة', 'Scheme follow-up': 'متابعة الخطة', 'Scheme payouts': 'مدفوعات الخطة', 'Leadership': 'القيادة',
   'Workflows': 'سير العمل', 'Message log': 'سجل الرسائل', 'Security log': 'سجل الأمان', 'WhatsApp delivery': 'تسليم رسائل واتساب', 'Admin settings': 'إعدادات الإدارة',
+  'Interviews': 'المقابلات', 'Interns': 'المتدربون', 'New joiners': 'الموظفون الجدد',
   'Branches': 'الفروع', 'Active forms': 'النماذج النشطة',
 };
