@@ -1,7 +1,7 @@
 /** Arabic texts, phase 4: the tile Home, the module pages and the header. Key = the English text on screen.
  *  Written by the developer: please have an Arabic reader check them before going live. */
 export const AR4: Record<string, string> = {
-  'Back': 'رجوع', 'Home': 'الرئيسية', 'Alerts': 'التنبيهات', 'Profile': 'الملف الشخصي',
+  'Language': 'اللغة', 'Back': 'رجوع', 'Home': 'الرئيسية', 'Alerts': 'التنبيهات', 'Profile': 'الملف الشخصي',
   'Good morning': 'صباح الخير', 'Good afternoon': 'مساء الخير', 'Good evening': 'مساء الخير',
   'Search a module': 'ابحث عن قسم', 'Modules': 'الأقسام', 'Results': 'النتائج', 'Retry': 'إعادة المحاولة',
   'Loading modules…': 'جارٍ تحميل الأقسام…', 'Server is slow — retrying ({n}/3)…': 'الخادم بطيء — إعادة المحاولة ({n}/3)…',

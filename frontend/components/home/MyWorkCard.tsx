@@ -10,19 +10,20 @@ import { LanguageSwitch } from '../LanguageSwitch';
 const TONE: Record<string, string> = { bad: '#C62828', warn: '#B45309', info: Colors.primary };
 
 /** Home: "My work today": what waits for me in every module (approvals, tasks, interviews, budgets...), one tap to act. */
-export function MyWorkCard({ flat }: { flat?: boolean }) {
+/** tiles — the tile Home look (quiet border; no language switch here, Home shows it at the bottom). */
+export function MyWorkCard({ flat, tiles }: { flat?: boolean; tiles?: boolean }) {
   const router = useRouter();
   const [d, setD] = useState<any>(null);
   const { t } = useT();
   useFocusEffect(useCallback(() => { api.get('/my-work').then(r => setD(r.data)).catch(() => setD({ items: [] })); }, []));
   if (!d) return null;
   return (
-    <View style={[s.card, flat && s.flat]} testID="my-work-card">
+    <View style={[s.card, flat && s.flat, tiles && s.tiles]} testID="my-work-card">
       <View style={s.head}>
         <Ionicons name="flash-outline" size={20} color={Colors.primary} />
         <Text style={s.title}>{t("My work today")}</Text>
         {d.items.length > 0 && <Text style={s.badge} testID="my-work-count">{d.items.length}</Text>}
-        <LanguageSwitch />
+        {!tiles && <LanguageSwitch />}
       </View>
       {d.items.length === 0 ? (
         <View style={s.clear}><Ionicons name="checkmark-circle" size={18} color="#2E7D32" /><Text style={s.clearTxt} testID="my-work-clear">{t("All clear. Nothing waits for you.")}</Text></View>
@@ -40,6 +41,7 @@ export function MyWorkCard({ flat }: { flat?: boolean }) {
 const s = StyleSheet.create({
   card: { backgroundColor: '#fff', borderRadius: 14, padding: 16, marginHorizontal: 16, marginBottom: 12, borderWidth: 1, borderColor: '#F0E4E7' },
   flat: { marginHorizontal: 0, marginBottom: 0, borderWidth: 0, borderRadius: 0 },
+  tiles: { marginHorizontal: 0, marginBottom: 0, borderColor: '#EADCDC' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
   title: { flex: 1, fontSize: 16, fontWeight: '800', color: Colors.deepPlum },
   badge: { minWidth: 24, textAlign: 'center', color: '#fff', backgroundColor: Colors.primary, borderRadius: 12, paddingHorizontal: 7, paddingVertical: 2, fontWeight: '800', fontSize: 12, overflow: 'hidden' },

@@ -11,6 +11,7 @@ import { PushAlertsCard } from '../../components/PushAlertsCard';
 import { AppUpdateBanner } from '../../components/home/AppUpdateBanner';
 import { PunchCard } from '../../components/PunchCard';
 import { MyWorkCard } from '../../components/home/MyWorkCard';
+import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { TopBar, Pill } from '../../components/ui/TopBar';
 import { TileGrid } from '../../components/ui/Tiles';
 import { useHomeAccess } from '../../hooks/useHomeAccess';
@@ -85,6 +86,10 @@ export default function Home() {
     const direct = g.entries.length === 1 && !g.group.cards?.length && !(g.group.portal && a.portalGroups.length);
     router.push((direct ? g.entries[0].route : `/m/${g.group.key}`) as any);
   };
+  // Admin is a header button (only admins have it), so the tiles are the 12 everyday modules
+  const adminGroup = a.groups.find((g) => g.group.key === 'admin');
+  const tileGroups = a.groups.filter((g) => g.group.key !== 'admin');
+  const initials = String(user?.display_name || user?.name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const homeCards = useMemo(() => (a.loaded ? MODULE_GROUPS.filter((g) => !a.groups.some((v) => v.group.key === g.key)).flatMap((g) => g.cards || []) : []),
     [a.loaded, a.groups]);
   const needle = q.trim().toLowerCase();
@@ -108,15 +113,20 @@ export default function Home() {
 
   return (
     <View style={styles.page}>
-      <TopBar greeting={greeting} name={user?.display_name || user?.name} right={<>
-        <Pill label={globalUnreadCount > 0 ? `${t('Alerts')} ${globalUnreadCount > 99 ? '99+' : globalUnreadCount}` : t('Alerts')} onPress={() => router.push('/notifications')} testID="home-alerts" />
-        <Pill label={t('Profile')} onPress={() => router.push('/(tabs)/profile' as any)} testID="home-profile" />
-      </>} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body}
+      {/* the header scrolls with the page, so the punch-in strip can sit over its lower edge */}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 60 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={UI.accent} />}>
+      <TopBar greeting={greeting} name={user?.display_name || user?.name} right={<>
+        {!!adminGroup && <Pill label={t('Admin')} onPress={() => openGroup(adminGroup)} testID="home-admin" />}
+        <Pill label={globalUnreadCount > 0 ? `${t('Alerts')} ${globalUnreadCount > 99 ? '99+' : globalUnreadCount}` : t('Alerts')} onPress={() => router.push('/notifications')} testID="home-alerts" />
+        <TouchableOpacity style={styles.avatar} onPress={() => router.push('/(tabs)/profile' as any)} testID="home-profile" accessibilityLabel={t('Profile')}>
+          <Text style={styles.avatarTxt}>{initials}</Text>
+        </TouchableOpacity>
+      </>} />
+      <View style={styles.body}>
         <View style={styles.col}>
           {/* pt.432 — today's punch-in status (hidden for BioTime-only staff) */}
-          <View style={styles.punch}>{deferReady ? <PunchCard /> : <View style={{ height: 8 }} />}</View>
+          <View style={styles.punch}>{deferReady ? <PunchCard strip /> : <View style={{ height: 8 }} />}</View>
           {/* pt.401 / pt.322 — app update and password go-live nudges */}
           <AppUpdateBanner employeeId={user?.employee_id} />
           <PasswordGoLiveBanner employeeId={user?.employee_id} />
@@ -136,7 +146,7 @@ export default function Home() {
           ) : needle ? (
             found.length ? <TileGrid testID="home-results" items={found.map((f) => ({ key: f.key, label: f.label, icon: f.icon, onPress: () => router.push(f.route as any) }))} />
               : <View style={styles.box}><Text style={styles.boxTxt}>{t('Nothing matches your search.')}</Text></View>
-          ) : a.groups.length === 0 ? (
+          ) : tileGroups.length === 0 ? (
             <View style={styles.box} testID="modules-empty"><Text style={styles.boxTxt}>{t('No modules are enabled for you yet. Your admin controls this in the Permission Center.')}</Text></View>
           ) : (
             <>
@@ -145,12 +155,12 @@ export default function Home() {
                   <Text style={styles.staleTxt}>{t("Couldn't refresh your modules — showing the last known list. Tap to retry.")}</Text>
                 </TouchableOpacity>
               )}
-              <TileGrid testID="home-tiles" items={a.groups.map((g) => ({ key: g.group.key, label: t(g.group.title), icon: g.group.icon, badge: badge(g.group.key), onPress: () => openGroup(g), testID: `home-tile-${g.group.key}` }))} />
+              <TileGrid testID="home-tiles" items={tileGroups.map((g) => ({ key: g.group.key, label: t(g.group.title), icon: g.group.icon, badge: badge(g.group.key), onPress: () => openGroup(g), testID: `home-tile-${g.group.key}` }))} />
             </>
           )}
 
           {/* Tasks phase 1 — what needs me today (stays on Home) */}
-          {deferReady && !needle && <View style={{ marginTop: 18 }}><MyWorkCard /></View>}
+          {deferReady && !needle && <View style={{ marginTop: 18 }}><MyWorkCard tiles /></View>}
           {/* cards whose module tile this person does not have stay here, so nothing they saw before is lost */}
           {deferReady && !needle && homeCards.length > 0 && <GroupCards ids={homeCards} access={{ user, hasModule: a.hasModule }} />}
 
@@ -167,7 +177,10 @@ export default function Home() {
           )}
           {/* pt.425 — phone alerts opt-in (hidden once on / blocked / unsupported) */}
           {!needle && <View style={{ marginTop: 14 }}><PushAlertsCard compact showPrefsLink={false} /></View>}
+          {/* the language switch (it used to sit in the My work card) */}
+          <View style={styles.lang}><Text style={styles.langTxt}>{t('Language')}</Text><LanguageSwitch /></View>
         </View>
+      </View>
       </ScrollView>
     </View>
   );
@@ -175,9 +188,13 @@ export default function Home() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: UI.page },
-  body: { paddingHorizontal: 16, paddingBottom: 60, marginTop: -30 },
+  body: { paddingHorizontal: 16, marginTop: -30 },
   col: { width: '100%', maxWidth: UI.maxWidth, alignSelf: 'center' },
-  punch: { marginBottom: 12, marginHorizontal: -4 },
+  punch: { marginBottom: 12 },
+  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.14)', borderWidth: 1, borderColor: UI.pillBorder, alignItems: 'center', justifyContent: 'center' },
+  avatarTxt: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  lang: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 22 },
+  langTxt: { color: UI.muted, fontSize: 13 },
   search: { backgroundColor: UI.tile, borderWidth: 1, borderColor: UI.tileBorder, borderRadius: 12, paddingHorizontal: 14, minHeight: 46, fontSize: 15, color: UI.ink, marginTop: 4 },
   h2: { color: UI.ink, fontSize: 16, fontWeight: '800', marginTop: 20, marginBottom: 10 },
   box: { backgroundColor: UI.tile, borderRadius: 14, borderWidth: 1, borderColor: UI.tileBorder, padding: 22, alignItems: 'center', gap: 10 },

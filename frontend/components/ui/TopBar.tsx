@@ -24,7 +24,7 @@ export function TopBar({ title, greeting, name, right, back = true, home = true,
   // back to the Home that is already open (no second Home on top); opened straight from a link → Home replaces this page
   const goHome = () => { try { router.dismissTo('/(tabs)' as any); } catch { router.replace('/(tabs)' as any); } };
   return (
-    <View style={[s.bar, { paddingTop: insets.top + 14 }]}>
+    <View style={[s.bar, { paddingTop: insets.top + 30 }]}>
       <View style={s.inner}>
         {greeting !== undefined ? (
           <View style={s.row}>

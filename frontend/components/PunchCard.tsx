@@ -16,7 +16,8 @@ const fmt = (iso?: string | null) => {
   return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' });
 };
 
-export const PunchCard = () => {
+/** strip — the tile Home look: full width, quiet border, plum text, one line under the title, no round icon. */
+export const PunchCard = ({ strip }: { strip?: boolean } = {}) => {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const [today, setToday] = useState<any>(null);
@@ -39,16 +40,18 @@ export const PunchCard = () => {
   return (
     <>
       <TouchableOpacity onPress={() => router.push('/attendance' as any)} activeOpacity={0.85} testID="home-punch-card"
-        style={{ marginHorizontal: 20, marginTop: 12, backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: punch.actionError ? '#FCA5A5' : Colors.border, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: `${accent}18`, alignItems: 'center', justifyContent: 'center' }}>
-          <Ionicons name={!inAt ? 'finger-print-outline' : !outAt ? 'time-outline' : 'checkmark-done-outline'} size={22} color={accent} />
-        </View>
+        style={{ marginHorizontal: strip ? 0 : 20, marginTop: strip ? 0 : 12, backgroundColor: '#fff', borderRadius: strip ? 14 : 16, borderWidth: 1, borderColor: punch.actionError ? '#FCA5A5' : strip ? '#EADCDC' : Colors.border, paddingVertical: strip ? 12 : 14, paddingHorizontal: strip ? 16 : 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        {!strip && (
+          <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: `${accent}18`, alignItems: 'center', justifyContent: 'center' }}>
+            <Ionicons name={!inAt ? 'finger-print-outline' : !outAt ? 'time-outline' : 'checkmark-done-outline'} size={22} color={accent} />
+          </View>
+        )}
         <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 14.5, fontWeight: '800', color: Colors.textPrimary }} testID="home-punch-title">{title}</Text>
-          <Text style={{ fontSize: 12, color: punch.actionError ? '#B91C1C' : Colors.textSecondary, marginTop: 2 }} numberOfLines={2} testID="home-punch-sub">{sub}</Text>
+          <Text style={{ fontSize: strip ? 15 : 14.5, fontWeight: strip ? '600' : '800', color: strip ? '#3A0F1C' : Colors.textPrimary }} testID="home-punch-title">{title}</Text>
+          <Text style={{ fontSize: 12, color: punch.actionError ? '#B91C1C' : Colors.textSecondary, marginTop: 2 }} numberOfLines={strip ? 1 : 2} testID="home-punch-sub">{sub}</Text>
         </View>
         {!done && (
-          <TouchableOpacity disabled={busy} onPress={!inAt ? punch.handleCheckIn : punch.handleCheckOut} style={{ backgroundColor: accent, paddingHorizontal: 16, paddingVertical: 9, minHeight: 42, justifyContent: 'center', borderRadius: 999, opacity: busy ? 0.6 : 1, flexDirection: 'row', alignItems: 'center', gap: 6 }} testID="home-punch-btn">
+          <TouchableOpacity disabled={busy} onPress={!inAt ? punch.handleCheckIn : punch.handleCheckOut} style={{ backgroundColor: strip && !inAt ? '#B83A5E' : accent, paddingHorizontal: 16, paddingVertical: 9, minHeight: 42, justifyContent: 'center', borderRadius: 999, opacity: busy ? 0.6 : 1, flexDirection: 'row', alignItems: 'center', gap: 6 }} testID="home-punch-btn">
             {busy && <ActivityIndicator size="small" color="#fff" />}
             <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>{busy ? (!inAt ? 'Punching in…' : 'Punching out…') : !inAt ? 'Punch in' : 'Punch out'}</Text>
           </TouchableOpacity>

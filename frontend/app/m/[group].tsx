@@ -26,8 +26,9 @@ export default function ModuleGroupScreen() {
   const title = found ? t(found.group.title) : '';
   return (
     <View style={s.page}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 60 }}>
       <TopBar title={title} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={s.body}>
+      <View style={s.body}>
         <View style={s.col}>
           {!a.loaded ? (
             <View style={s.box}><ActivityIndicator color={UI.accent} /></View>
@@ -57,6 +58,7 @@ export default function ModuleGroupScreen() {
             </>
           )}
         </View>
+      </View>
       </ScrollView>
     </View>
   );
@@ -64,7 +66,7 @@ export default function ModuleGroupScreen() {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: UI.page },
-  body: { paddingHorizontal: 16, paddingBottom: 60, marginTop: -30 },
+  body: { paddingHorizontal: 16, marginTop: -30 },
   col: { width: '100%', maxWidth: UI.maxWidth, alignSelf: 'center' },
   box: { backgroundColor: UI.tile, borderRadius: 14, borderWidth: 1, borderColor: UI.tileBorder, padding: 24, alignItems: 'center', gap: 12 },
   msg: { color: UI.ink, fontSize: 15 },
