@@ -1,7 +1,7 @@
 import { Stack, router } from 'expo-router';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAuthStore } from '../store/authStore';
-import { View, ActivityIndicator, Image, StyleSheet, Platform, Text, Pressable, ScrollView, FlatList, SectionList } from 'react-native';
+import { View, ActivityIndicator, Image, StyleSheet, Platform, Text, Pressable, ScrollView, FlatList, SectionList, useWindowDimensions } from 'react-native';
 import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import * as SplashScreen from 'expo-splash-screen';
@@ -90,6 +90,7 @@ function RootLayoutInner() {
   const viewAs = useAuthStore((state) => state.viewAs);   // pt.617 — looking at the app as someone else (view only)
   const [currentTime, setCurrentTime] = useState(new Date());
   const [safetyMode, setSafetyMode] = useState(false);
+  const { width: winW } = useWindowDimensions();   // a narrow screen gets the short preview banner (one line, never over the page header)
   // pt.150 — screenshot protection state
   const [ssEnabled, setSsEnabled] = useState(false);          // off unless the server turns it on (SCREENSHOT_PROTECTION=1)
   const [wmOn, setWmOn] = useState(false);
@@ -354,7 +355,7 @@ function RootLayoutInner() {
       {/* Safety Mode banner — only shown in preview environment */}
       {safetyMode && (
         <View style={styles.safetyBanner} pointerEvents="none">
-          <Text style={styles.safetyText}>🛡️ PREVIEW — Read-only Safety Mode (deletes &amp; bulk uploads disabled)</Text>
+          <Text style={styles.safetyText} numberOfLines={1}>{winW < 600 ? '🛡️ PREVIEW — Safety Mode' : '🛡️ PREVIEW — Read-only Safety Mode (deletes & bulk uploads disabled)'}</Text>
         </View>
       )}
 

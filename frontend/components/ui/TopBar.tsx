@@ -1,15 +1,16 @@
 /** Dark plum header: page title in the middle with "Back" and "Home" pills (module pages), or a greeting with buttons on the right (Home). */
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import UI from '../../constants/ui';
 import { useT } from '../../i18n';
 
 export function Pill({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }) {
+  const narrow = useWindowDimensions().width < 420;   // small phones: smaller buttons so the name keeps its room
   return (
-    <TouchableOpacity style={s.pill} onPress={onPress} testID={testID} accessibilityRole="button">
-      <Text style={s.pillTxt} numberOfLines={1}>{label}</Text>
+    <TouchableOpacity style={[s.pill, narrow && s.pillSm]} onPress={onPress} testID={testID} accessibilityRole="button">
+      <Text style={[s.pillTxt, narrow && s.pillTxtSm]} numberOfLines={1}>{label}</Text>
     </TouchableOpacity>
   );
 }
@@ -58,4 +59,6 @@ const s = StyleSheet.create({
   name: { color: UI.headerText, fontSize: 20, fontWeight: '800', marginTop: 2 },
   pill: { borderWidth: 1, borderColor: UI.pillBorder, borderRadius: 999, paddingHorizontal: 16, minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start' },
   pillTxt: { color: UI.headerText, fontSize: 14.5, fontWeight: '600' },
+  pillSm: { paddingHorizontal: 11, minHeight: 36 },
+  pillTxtSm: { fontSize: 13 },
 });

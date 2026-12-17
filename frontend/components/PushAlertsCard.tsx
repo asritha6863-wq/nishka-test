@@ -8,7 +8,8 @@ import { api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { enablePush, disableWebPush, pushState, PushState } from '../services/push';
 
-export function PushAlertsCard({ compact = false, showPrefsLink = true }: { compact?: boolean; showPrefsLink?: boolean }) {
+/** tiles — the tile Home look: full width, quiet border, plum button. */
+export function PushAlertsCard({ compact = false, showPrefsLink = true, tiles = false }: { compact?: boolean; showPrefsLink?: boolean; tiles?: boolean }) {
   const user = useAuthStore((s) => s.user);
   const [state, setState] = useState<PushState>(pushState());
   const [status, setStatus] = useState<{ web_subscriptions: number; expo_tokens: number } | null>(null);
@@ -28,7 +29,7 @@ export function PushAlertsCard({ compact = false, showPrefsLink = true }: { comp
   const off = async () => { setBusy(true); try { await disableWebPush(); setState(pushState()); await load(); setMsg('Alerts turned off for this device.'); } finally { setBusy(false); } };
   const iosHint = Platform.OS === 'web' && typeof navigator !== 'undefined' && /iPhone|iPad/i.test(navigator.userAgent) && !(window as any).navigator.standalone;
   return (
-    <View style={[styles.card, compact && styles.compact]} testID="push-alerts-card">
+    <View style={[styles.card, compact && styles.compact, tiles && styles.tiles]} testID="push-alerts-card">
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Ionicons name={on ? 'notifications' : 'notifications-outline'} size={18} color={on ? '#047857' : Colors.primary} />
         <Text style={styles.title}>Phone alerts</Text>
@@ -37,7 +38,7 @@ export function PushAlertsCard({ compact = false, showPrefsLink = true }: { comp
       <Text style={styles.sub}>{on ? 'Approvals, returns and rejections on your requests pop up on this device the moment they happen.' : 'Get a notification on this device the moment a request of yours is approved, returned or rejected.'}</Text>
       {iosHint && !on && <Text style={styles.hint} testID="push-alerts-ios-hint">On iPhone: add Nishka One to the Home Screen first (Share → Add to Home Screen), then turn alerts on from there.</Text>}
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-        {!on && state !== 'unsupported' && <TouchableOpacity style={[styles.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={enable} testID="push-alerts-enable">{busy ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="notifications-outline" size={15} color="#fff" />}<Text style={styles.btnTxt}>Turn on alerts</Text></TouchableOpacity>}
+        {!on && state !== 'unsupported' && <TouchableOpacity style={[styles.btn, tiles && styles.btnTiles, busy && { opacity: 0.6 }]} disabled={busy} onPress={enable} testID="push-alerts-enable">{busy ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="notifications-outline" size={15} color="#fff" />}<Text style={styles.btnTxt}>Turn on alerts</Text></TouchableOpacity>}
         {on && <TouchableOpacity style={[styles.ghost, busy && { opacity: 0.6 }]} disabled={busy} onPress={test} testID="push-alerts-test"><Ionicons name="paper-plane-outline" size={15} color={Colors.primary} /><Text style={styles.ghostTxt}>Send a test</Text></TouchableOpacity>}
         {on && Platform.OS === 'web' && <TouchableOpacity style={[styles.ghost, busy && { opacity: 0.6 }]} disabled={busy} onPress={off} testID="push-alerts-off"><Text style={styles.ghostTxt}>Turn off here</Text></TouchableOpacity>}
         {showPrefsLink && <TouchableOpacity style={styles.ghost} onPress={() => router.push('/alerts' as any)} testID="push-alerts-prefs"><Ionicons name="options-outline" size={15} color={Colors.primary} /><Text style={styles.ghostTxt}>Choose which alerts</Text></TouchableOpacity>}
@@ -50,6 +51,8 @@ export function PushAlertsCard({ compact = false, showPrefsLink = true }: { comp
 const styles = StyleSheet.create({
   card: { backgroundColor: Colors.cardBackground, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, padding: 14, gap: 8 },
   compact: { marginHorizontal: 16, marginBottom: 12 },
+  tiles: { marginHorizontal: 0, marginBottom: 0, borderColor: '#EADCDC' },
+  btnTiles: { backgroundColor: '#B83A5E', alignSelf: 'flex-start' },
   title: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary, flex: 1 },
   pill: { fontSize: 11.5, fontWeight: '800', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, overflow: 'hidden' },
   pillOn: { backgroundColor: '#ECFDF5', color: '#047857' }, pillOff: { backgroundColor: '#F1F5F9', color: '#475569' },

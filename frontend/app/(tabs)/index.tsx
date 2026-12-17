@@ -176,7 +176,7 @@ export default function Home() {
             </View>
           )}
           {/* pt.425 — phone alerts opt-in (hidden once on / blocked / unsupported) */}
-          {!needle && <View style={{ marginTop: 14 }}><PushAlertsCard compact showPrefsLink={false} /></View>}
+          {!needle && <View style={{ marginTop: 14 }}><PushAlertsCard compact tiles showPrefsLink={false} /></View>}
           {/* the language switch (it used to sit in the My work card) */}
           <View style={styles.lang}><Text style={styles.langTxt}>{t('Language')}</Text><LanguageSwitch /></View>
         </View>
