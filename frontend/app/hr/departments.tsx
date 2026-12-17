@@ -23,6 +23,7 @@ import { departmentsAPI, userAPI } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 type DepartmentItem = {
   id: string;
   department_id: string;
@@ -177,7 +178,7 @@ export default function DepartmentsScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -186,11 +187,8 @@ export default function DepartmentsScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>{selectedDept ? `${selectedDept} Department` : 'Departments'}</Text>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>{selectedDept ? `${selectedDept} Department` : 'Departments'}</>} />
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

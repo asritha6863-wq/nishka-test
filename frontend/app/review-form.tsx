@@ -20,6 +20,7 @@ import { BackButton } from '../components/BackButton';
 import { RouteHistory } from '../components/forms/RouteHistory';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../components/ui/TopBar';
 export default function ReviewForm() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -313,7 +314,7 @@ export default function ReviewForm() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading review...</Text>
@@ -323,19 +324,13 @@ export default function ReviewForm() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       <KeyboardAvoidingView 
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
       >
         {/* Header */}
-        <View style={styles.header}>
-          <BackButton onPress={handleBack} />
-          <View style={styles.headerInfo}>
-            <Text style={styles.headerTitle}>Review Assessment</Text>
-            <Text style={styles.headerSubtitle}>{form?.title || 'Assessment Form'}</Text>
-          </View>
-        </View>
+        <TopBar compact title="Review Assessment" sub={<>{form?.title || 'Assessment Form'}</>} onBack={handleBack} />
 
         {/* Message Banner */}
         {message && (

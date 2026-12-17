@@ -20,6 +20,7 @@ import { BackButton } from '../../components/BackButton';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface MetricType {
   id: string;
   name: string;
@@ -160,7 +161,7 @@ export default function MetricsScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading...</Text>
@@ -170,15 +171,11 @@ export default function MetricsScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Additional Metrics</Text>
-        <TouchableOpacity onPress={() => setShowModal(true)} style={styles.addButton}>
+      <TopBar compact title="Additional Metrics" right={<HeaderActions><TouchableOpacity onPress={() => setShowModal(true)} style={styles.addButton}>
           <Ionicons name="add" size={24} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Description */}
       <View style={styles.infoCard}>

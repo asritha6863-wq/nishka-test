@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { confirmDialog } from '../../utils/dialog';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface Person { employee_id: string; name: string; role: string; designation: string; department: string; branch: string; field: string; used_for_messages: boolean; last_seen?: string; locked: string }
 interface Group { number: string; count: number; people: Person[] }
 interface Off { employee_id: string; name: string; at?: string; by: string; reason: string }
@@ -49,11 +50,8 @@ export default function SharedMobilesScreen() {
   const groups = data?.groups || [];
   const off = data?.switched_off || [];
   return (
-    <SafeAreaView style={s.container} testID="shared-mobiles-screen">
-      <View style={s.header}>
-        <BackButton testID="shared-mobiles-back" />
-        <View style={{ flex: 1 }}><Text style={s.title}>Shared mobiles</Text><Text style={s.sub}>Staff records that carry the same mobile number</Text></View>
-      </View>
+    <SafeAreaView style={s.container} testID="shared-mobiles-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Shared mobiles" sub="Staff records that carry the same mobile number" />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 10 }} refreshControl={<RefreshControl refreshing={loading && !!data} onRefresh={load} tintColor={Colors.primary} />}>
         <View style={s.modes}>
           {MODES.map(([k, l]) => (

@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { st, StatusPill, Pill, ddmmyyyy, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DOW = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 const STATUS_DOT: Record<string, string> = { booked: '#16A34A', bill_submitted: '#7C3AED', paid: '#6B7280', options_sent: '#0369A1', option_selected: '#0369A1', with_travel_desk: '#D97706', pending_reapproval: '#D97706' };
@@ -39,11 +40,8 @@ export default function TravelCalendar() {
   const dayTrips = sel ? (d?.days?.[sel] || []).map((id: string) => byId[id]).filter(Boolean) : [];
   const travelersOn = (iso: string) => (d?.days?.[iso] || []).reduce((a: number, id: string) => a + (byId[id]?.travelers?.length || 0), 0);
   return (
-    <SafeAreaView style={st.container} testID="travel-calendar">
-      <View style={st.header}>
-        <BackButton testID="calendar-back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
-        <View style={{ flex: 1 }}><Text style={st.headerTitle}>Trip calendar</Text><Text style={st.headerSub}>Who is travelling where</Text></View>
-      </View>
+    <SafeAreaView style={st.container} testID="travel-calendar" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Trip calendar" sub="Who is travelling where" onBack={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
         <View style={[st.card, { gap: 10 }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>

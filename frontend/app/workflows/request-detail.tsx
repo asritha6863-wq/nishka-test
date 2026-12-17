@@ -9,6 +9,7 @@ import { workflowAPI } from '../../services/api';
 import { fmtGst, statusColor } from '../../constants/workflowHelpers';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 const OWNER_IDS = ['007'];
 const stepIcon: Record<string, string> = { approved: 'checkmark-circle', rejected: 'close-circle', pending: 'time', waiting: 'ellipse-outline', skipped: 'remove-circle' };
 
@@ -70,13 +71,8 @@ export default function RequestDetail() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <BackButton onPress={() => router.back()} />
-          <Text style={styles.headerTitle}>Request Detail</Text>
-        </View>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Request Detail" onBack={() => router.back()} />
 
       {loading ? (
         <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />

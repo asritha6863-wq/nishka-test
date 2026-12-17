@@ -7,6 +7,7 @@ import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 import { BackButton } from '../components/BackButton';
 
+import { TopBar, HeaderActions } from '../components/ui/TopBar';
 // `at` is a UAE wall-clock ISO string → format DD/MM/YYYY HH:MM from the prefix.
 const fmtAt = (at?: string) => {
   if (!at) return '—';
@@ -59,17 +60,15 @@ export default function SecurityLogScreen() {
   const rows: any[] = data?.attempts || [];
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <BackButton />
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Security Log" sub={<>{data?.scoped ? 'Blocked screenshot attempts — your store(s) only' : 'Blocked screenshot attempts'}</>} right={<HeaderActions><View style={styles.headerRow}>
+          
           <View style={{ flex: 1 }}>
-            <Text style={styles.headerTitle}>Security Log</Text>
-            <Text style={styles.headerSub}>{data?.scoped ? 'Blocked screenshot attempts — your store(s) only' : 'Blocked screenshot attempts'}</Text>
+            
+            
           </View>
           <Ionicons name="shield-checkmark" size={22} color="#EF4444" />
-        </View>
-      </View>
+        </View></HeaderActions>} />
 
       {loading ? (
         <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>

@@ -20,6 +20,7 @@ import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const HQ_ROLES = ['superadmin', 'coo', 'md', 'chairman', 'hr'];
 
@@ -239,23 +240,17 @@ export default function MyTeamPage() {
 
   return (
     <SafeAreaView style={styles.container} testID="my-team-screen">
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle} testID="my-team-title">My Team</Text>
-        {members.length > 0 ? (
+      <TopBar compact title="My Team" right={<HeaderActions>{members.length > 0 ? (
           <DownloadOnly><TouchableOpacity style={styles.emailBtn} onPress={openEmail} testID="my-team-email-btn">
             <Ionicons name="mail-outline" size={14} color="#fff" />
             <Text style={styles.exportBtnText}>Email</Text>
           </TouchableOpacity></DownloadOnly>
-        ) : null}
-        {members.length > 0 ? (
+        ) : null}{members.length > 0 ? (
           <DownloadOnly><TouchableOpacity style={styles.exportBtn} onPress={exportExcel} testID="my-team-export-btn">
             <Ionicons name="download-outline" size={14} color="#fff" />
             <Text style={styles.exportBtnText}>Excel</Text>
           </TouchableOpacity></DownloadOnly>
-        ) : null}
-        <View style={styles.countPill} testID="my-team-count"><Ionicons name="people" size={13} color="#fff" /><Text style={styles.countPillText}>{members.length}</Text></View>
-      </View>
+        ) : null}<View style={styles.countPill} testID="my-team-count"><Ionicons name="people" size={13} color="#fff" /><Text style={styles.countPillText}>{members.length}</Text></View></HeaderActions>} />
 
       {isHQ ? (
         <TouchableOpacity style={styles.pickerBar} onPress={() => setPickerOpen(true)} testID="my-team-director-picker">

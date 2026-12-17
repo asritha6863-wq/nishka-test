@@ -20,6 +20,7 @@ import { api } from '../../services/api';
 import { FormProgressSheet } from '../../components/forms/FormProgressSheet';
 import { RouteApprovals } from '../../components/forms/RouteApprovals';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // Sub-tabs for HR Hub - Role-based access + RBAC permission checks
 // Each tab can optionally specify a `perm: [module, action]` for RBAC gating
 const HR_TABS_CONFIG = [
@@ -193,7 +194,7 @@ export default function HRHubPage() {
   // Show loading while auth is being hydrated
   if (authLoading || loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading HR Hub...'}</Text>
@@ -252,13 +253,9 @@ export default function HRHubPage() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton onPress={handleBack} />
-        <Text style={styles.headerTitle}>HR & Team</Text>
-        {getHeaderButton()}
-      </View>
+      <TopBar compact title="HR & Team" onBack={handleBack} right={<HeaderActions>{getHeaderButton()}</HeaderActions>} />
 
       {/* Sub-tabs */}
       <View style={styles.tabContainer}>

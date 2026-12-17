@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 const TYPE_COLORS: Record<string, { bg: string; text: string }> = {
   national: { bg: '#FEE2E2', text: '#DC2626' },
   public: { bg: '#DBEAFE', text: '#2563EB' },
@@ -65,7 +66,7 @@ export default function HolidayList() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -74,12 +75,8 @@ export default function HolidayList() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton testID="holidays-back-btn" />
-        <Text style={styles.headerTitle}>Public Holidays</Text>
-        <View style={{ width: 24 }} />
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Public Holidays" />
 
       {/* Year Navigation */}
       <View style={styles.yearNav}>

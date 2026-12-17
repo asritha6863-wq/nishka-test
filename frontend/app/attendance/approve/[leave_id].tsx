@@ -21,6 +21,7 @@ import { LeaveDocs } from '../../../components/leave/LeaveDocs';
 import { ReturnTicket } from '../../../components/leave/ReturnTicket';
 import { useConfirmSheet } from '../../../components/ConfirmSheet';
 
+import { TopBar } from '../../../components/ui/TopBar';
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
   sick: '#EF4444',
@@ -145,7 +146,7 @@ export default function ApproveLeave() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -155,12 +156,8 @@ export default function ApproveLeave() {
 
   if (error && !leave) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Leave Request</Text>
-          <View style={{ width: 40 }} />
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Leave Request" />
         <View style={styles.errorContainer}>
           <Ionicons name="alert-circle" size={48} color="#DC2626" />
           <Text style={styles.errorText}>{error}</Text>
@@ -174,7 +171,7 @@ export default function ApproveLeave() {
 
   if (successAction) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.successContainer}>
           <View style={[styles.successIcon, { backgroundColor: successAction === 'approved' ? '#D1FAE5' : '#FEE2E2' }]}>
             <Ionicons 
@@ -198,13 +195,9 @@ export default function ApproveLeave() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Review Leave</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Review Leave" />
 
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
         {/* Employee Info Card */}

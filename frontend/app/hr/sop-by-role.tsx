@@ -18,6 +18,7 @@ import { ROLE_FILTERS } from '../../constants/roles';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface SOP {
   sop_code: string;
   title: string;
@@ -119,7 +120,7 @@ export default function SOPByRolePage() {
   // Check authorization
   if (isAuthLoading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -129,11 +130,8 @@ export default function SOPByRolePage() {
 
   if (!['hr', 'superadmin', 'coo'].includes(user?.role || '')) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Access Denied</Text>
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Access Denied" />
         <View style={styles.accessDenied}>
           <Ionicons name="lock-closed" size={64} color={Colors.error} />
           <Text style={styles.accessDeniedText}>
@@ -146,7 +144,7 @@ export default function SOPByRolePage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading SOPs...</Text>
@@ -158,21 +156,14 @@ export default function SOPByRolePage() {
   const selectedRoleInfo = ROLES.find(r => r.key === selectedRole);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <View style={styles.headerContent}>
-          <Text style={styles.headerTitle}>SOPs by Role</Text>
-          <Text style={styles.headerSubtitle}>View SOPs assigned to each role</Text>
-        </View>
-        <TouchableOpacity 
+      <TopBar compact title="SOPs by Role" sub="View SOPs assigned to each role" right={<HeaderActions><TouchableOpacity 
           style={styles.matrixButton}
           onPress={() => router.push('/hr/sop-roles-matrix')}
         >
           <Ionicons name="grid-outline" size={20} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Role Selector */}
       <View style={styles.roleSelectorContainer}>

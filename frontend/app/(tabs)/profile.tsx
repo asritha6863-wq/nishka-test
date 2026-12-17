@@ -19,6 +19,7 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 import { SignatureCard } from '../../components/SignatureCard';
+import { TopBar } from '../../components/ui/TopBar';
 
 export default function Profile() {
   const router = useRouter();
@@ -121,7 +122,8 @@ export default function Profile() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="My profile" />
       <ScrollView
         style={styles.scrollView}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} colors={[Colors.primary]} />}

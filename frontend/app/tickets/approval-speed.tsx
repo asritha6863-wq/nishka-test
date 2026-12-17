@@ -8,6 +8,7 @@ import { BackButton } from '../../components/BackButton';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Step = { name?: string; state?: string; hours: number } | null;
 type Row = { ticket_id: string; title?: string; store: string; type_name?: string; raised_by?: string; created_at: string; status: string; manager: Step; director: Step; total_hours: number; waiting_at?: string | null };
 type StoreRow = { store: string; tickets: number; avg_manager_hours: number | null; avg_director_hours: number | null; waiting_now: number; oldest_waiting_hours: number };
@@ -74,12 +75,8 @@ export default function ApprovalSpeedScreen() {
   useEffect(() => { setLoading(true); load(days); }, [days, load]);
 
   return (
-    <SafeAreaView style={s.container} testID="approval-speed-screen">
-      <View style={s.header}>
-        <BackButton />
-        <Text style={s.headerTitle}>Approval speed</Text>
-        <View style={{ width: 40 }} />
-      </View>
+    <SafeAreaView style={s.container} testID="approval-speed-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Approval speed" />
       <View style={s.periods}>
         {PERIODS.map((p) => (
           <TouchableOpacity key={p} onPress={() => setDays(p)} style={[s.period, days === p && s.periodOn]} testID={`speed-days-${p}`}>

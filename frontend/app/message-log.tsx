@@ -11,6 +11,7 @@ import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 import { uaeDate, uaeTime } from '../components/tickets/ticks';
 
+import { TopBar } from '../components/ui/TopBar';
 interface Person { employee_id: string; name: string; designation?: string; role?: string; branch_id?: string; active: boolean }
 interface Item { channel: 'WhatsApp' | 'E-mail' | 'In-app'; type: string; title: string; text: string; at: string; status: string; ok: boolean; failed: boolean; reason: string; to?: string; old_number?: boolean }
 interface Log { person: Person & { mobiles: { field: string; number: string }[]; emails: string[] }; summary: Record<string, number>; by_type: { type: string; whatsapp: number; email: number; inapp: number }[]; items: Item[] }
@@ -51,11 +52,8 @@ export default function MessageLogScreen() {
   const pick = (p: Person) => { setEid(p.employee_id); setQ(''); setHits([]); setType(''); setLog(null); };
   const items = (log?.items || []).filter((i) => !type || i.type === type);
   return (
-    <SafeAreaView style={s.container} testID="message-log-screen">
-      <View style={s.header}>
-        <BackButton testID="message-log-back" />
-        <View style={{ flex: 1 }}><Text style={s.title}>Message Log</Text><Text style={s.sub}>Every WhatsApp, e-mail & in-app message to a person</Text></View>
-      </View>
+    <SafeAreaView style={s.container} testID="message-log-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Message Log" sub="Every WhatsApp, e-mail & in-app message to a person" />
       <View style={s.search}>
         <Ionicons name="search" size={16} color={Colors.textSecondary} />
         <TextInput style={s.searchInput} value={q} onChangeText={setQ} placeholder="Type a name or employee ID" placeholderTextColor={Colors.textDisabled} autoCapitalize="none" testID="message-log-search" />

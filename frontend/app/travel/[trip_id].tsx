@@ -23,6 +23,7 @@ import { HotelProgress, HotelAsk, HotelBooking } from '../../components/travel/h
 import { CheckinCard } from '../../components/travel/hotel/CheckinCard';
 import { StayCard } from '../../components/travel/hotel/StayCard';
 
+import { TopBar } from '../../components/ui/TopBar';
 export default function TravelRequestScreen() {
   const router = useRouter();
   const { trip_id } = useLocalSearchParams<{ trip_id: string }>();
@@ -38,14 +39,8 @@ export default function TravelRequestScreen() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
   useEffect(() => { api.get('/travel/me').then((r) => setMe(r.data)).catch(() => {}); }, []);
   return (
-    <SafeAreaView style={st.container} testID="travel-request">
-      <View style={st.header}>
-        <BackButton testID="trip-back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
-        <View style={{ flex: 1 }}>
-          <Text style={st.headerTitle} testID="trip-number">{d?.number || 'Travel request'}</Text>
-          <Text style={st.headerSub} numberOfLines={1}>{d ? `${d.travel_mode === 'ground' ? 'Local travel' : d.travel_mode === 'hotel' ? 'Hotel booking' : d.request_type === 'group' ? 'Group' : 'Individual'} · ${routeText(d)}` : ' '}</Text>
-        </View>
-      </View>
+    <SafeAreaView style={st.container} testID="travel-request" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>{d?.number || 'Travel request'}</>} sub={<>{d ? `${d.travel_mode === 'ground' ? 'Local travel' : d.travel_mode === 'hotel' ? 'Hotel booking' : d.request_type === 'group' ? 'Group' : 'Individual'} · ${routeText(d)}` : ' '}</>} onBack={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
       {err ? (
         <View style={{ padding: 20, gap: 10 }}><View style={st.warn}><Text style={st.warnTxt} testID="trip-error">{err}</Text></View><TouchableOpacity style={st.btnGhost} onPress={load} testID="trip-retry"><Text style={st.btnGhostTxt}>Retry</Text></TouchableOpacity></View>
       ) : !d ? <ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /> : (

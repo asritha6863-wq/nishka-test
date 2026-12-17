@@ -20,6 +20,7 @@ import { BackButton } from '../../components/BackButton';
 import { DhText } from '../../components/Dirham';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface CatRow { category: string; sales: number; net?: number; gross?: number; gp: number; gp_pct: number; bills?: number; pieces?: number; gross_wt?: number; }
 interface ReviewRow {
   salesperson: string;
@@ -453,14 +454,8 @@ export default function PerformanceReview() {
   }, [rows, isGlobalView]);
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Performance Review</Text>
-          <Text style={styles.headerSub} data-testid="pr-scope-label">{MONTHS_FULL[month-1]} {year} · {scopeLabel}</Text>
-        </View>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Performance Review" sub={<>{MONTHS_FULL[month-1]} {year} · {scopeLabel}</>} />
 
       {loading ? (
         <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>

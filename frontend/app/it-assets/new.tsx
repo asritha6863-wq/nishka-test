@@ -10,6 +10,7 @@ import { api } from '../../services/api';
 import { ASSET_TEAL, TYPE_ICONS, notify, ddmmyyyy } from '../../components/assets/shared';
 import { PeoplePicker, Person } from '../../components/assets/PeoplePicker';
 
+import { TopBar } from '../../components/ui/TopBar';
 const F = ({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) => (
   <View style={{ gap: 4 }}><Text style={styles.label}>{label}</Text>{children}{!!hint && <Text style={styles.hint}>{hint}</Text>}</View>
 );
@@ -58,10 +59,7 @@ export default function AssetForm() {
   const isPhone = f.type === 'mobile' || f.type === 'tablet';
   return (
     <SafeAreaView style={styles.container} testID="asset-form">
-      <View style={styles.header}>
-        <BackButton testID="asset-form-back" />
-        <Text style={styles.headerTitle}>{id ? 'Edit asset' : 'Add asset'}</Text>
-      </View>
+      <TopBar compact title={<>{id ? 'Edit asset' : 'Add asset'}</>} />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 80, gap: 14 }} keyboardShouldPersistTaps="handled">
         <F label="Type *">
           <View style={styles.typeRow}>

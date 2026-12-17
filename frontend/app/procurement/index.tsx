@@ -22,6 +22,7 @@ import { DraftPoDates } from '../../components/procurement/DraftPoDates';
 import { ApproveAllBar } from '../../components/procurement/ApproveAllBar';
 import { SubscriptionsCard } from '../../components/procurement/SubscriptionsCard';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 type Tab = 'overview' | 'requests' | 'approvals';
 const FILTERS: [string, string][] = [['open', 'Open'], ['pending', 'Awaiting approval'], ['done', 'Approved & ordered'], ['draft', 'Drafts'], ['closed', 'Rejected / closed'], ['mine', 'Mine'], ['all', 'All']];
 const PENDING = (s: string) => s.startsWith('pending_');
@@ -54,23 +55,15 @@ export default function ProcurementHome() {
 
   return (
     <SafeAreaView style={styles.container} testID="procurement-screen">
-      <View style={styles.header}>
-        <BackButton testID="procurement-back" />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Procurement</Text>
-          <Text style={styles.headerSub}>Requests → approvals → purchase orders · budgets checked live</Text>
-        </View>
-        {summary?.can_scan_quote && (
+      <TopBar compact title="Procurement" sub="Requests → approvals → purchase orders · budgets checked live" right={<HeaderActions>{summary?.can_scan_quote && (
           <TouchableOpacity style={[styles.newBtn, { backgroundColor: '#1F2937' }]} onPress={() => router.push('/procurement/quote-scan')} testID="procurement-scan-quote">
             <Ionicons name="scan-outline" size={15} color="#fff" /><Text style={styles.newTxt}>Scan quote</Text>
           </TouchableOpacity>
-        )}
-        {summary?.can_raise && (
+        )}{summary?.can_raise && (
           <TouchableOpacity style={styles.newBtn} onPress={() => router.push('/procurement/new-requisition')} testID="procurement-new">
             <Ionicons name="add" size={15} color="#fff" /><Text style={styles.newTxt}>New</Text>
           </TouchableOpacity>
-        )}
-      </View>
+        )}</HeaderActions>} />
       <View style={styles.tabs}>
         {([['overview', 'Overview'], ['requests', 'Requests'], ['approvals', 'Approvals']] as [Tab, string][]).map(([k, lbl]) => (
           <TouchableOpacity key={k} onPress={() => setTab(k)} style={[styles.tab, tab === k && styles.tabOn]} testID={`procurement-tab-${k}`}>

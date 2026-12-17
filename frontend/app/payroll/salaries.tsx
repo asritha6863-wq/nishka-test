@@ -8,6 +8,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { SalaryImportCard } from '../../components/payroll/SalaryImportCard';
 
+import { TopBar } from '../../components/ui/TopBar';
 const aed = (n: number) => Number(n || 0).toLocaleString('en-AE', { maximumFractionDigits: 2 });
 
 export default function Salaries() {
@@ -28,8 +29,8 @@ export default function Salaries() {
   const sm = data?.summary || {};
 
   return (
-    <SafeAreaView style={s.container} testID="salaries-screen">
-      <View style={s.header}><BackButton testID="salaries-back" /><Text style={s.title}>Employee Salaries</Text></View>
+    <SafeAreaView style={s.container} testID="salaries-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Employee Salaries" />
       {loading ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : error ? <Text style={s.err} testID="salaries-error">{error}</Text> : (
         <ScrollView contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 60 }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />}>
           <View style={s.summary} testID="salaries-summary">

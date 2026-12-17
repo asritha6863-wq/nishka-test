@@ -8,6 +8,7 @@ import { api } from '../services/api';
 import { BackButton } from '../components/BackButton';
 import { isoToDisplayDate } from '../utils/dateFormat';
 
+import { TopBar, HeaderActions } from '../components/ui/TopBar';
 type Msg = { role: 'user' | 'assistant'; text: string; error?: boolean; data?: any; intent?: string };
 type Bar = { label: string; sub?: string; value: number; value2?: number; valueText?: string };
 
@@ -180,14 +181,10 @@ export default function AiSearchScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']} testID="ai-search-screen">
-      <View style={styles.header}>
-        <BackButton />
-        <View style={styles.headerTitleWrap}>
+      <TopBar compact title="Ask Nishka" right={<HeaderActions><View style={styles.headerTitleWrap}>
           <Ionicons name="sparkles" size={18} color="#7C3AED" />
-          <Text style={styles.headerTitle} testID="ai-search-title">Ask Nishka</Text>
-        </View>
-        <View style={{ width: 34 }} />
-      </View>
+          
+        </View></HeaderActions>} />
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">

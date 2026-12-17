@@ -20,6 +20,7 @@ import { useConfirmSheet } from '../../components/ConfirmSheet';
 import { ClosedMonthLedger } from '../../components/sales/ClosedMonthLedger';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const MONTHS = [
   'January','February','March','April','May','June',
   'July','August','September','October','November','December',
@@ -492,13 +493,7 @@ export default function IncentiveAuditPage() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
-        <BackButton onPress={() => router.back()} />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title} testID="audit-title">Incentive Audit</Text>
-          <Text style={styles.subtitle}>Retroactive top-up identifier (pieces incentive fix) · {MONTHS[month - 1]} {year} only · lists people owed a top-up; same incentive as Performance Review for the same month</Text>
-        </View>
-        <TouchableOpacity
+      <TopBar compact title="Incentive Audit" sub={<>Retroactive top-up identifier (pieces incentive fix) · {MONTHS[month - 1]} {year} only · lists people owed a top-up; same incentive as Performance Review for the same month</>} onBack={() => router.back()} right={<HeaderActions><TouchableOpacity
           style={[
             styles.notifyBtn,
             (!notifiableCount || !data?.salespeople?.length) && { opacity: 0.4 },
@@ -511,8 +506,7 @@ export default function IncentiveAuditPage() {
           <Text style={styles.exportBtnText}>
             Notify {notifiableCount > 0 ? notifiableCount : ''}
           </Text>
-        </TouchableOpacity>
-        <DownloadOnly><TouchableOpacity
+        </TouchableOpacity><DownloadOnly><TouchableOpacity
           style={[styles.exportBtn, !data?.salespeople?.length && { opacity: 0.4 }]}
           onPress={exportCSV}
           disabled={!data?.salespeople?.length}
@@ -520,15 +514,13 @@ export default function IncentiveAuditPage() {
         >
           <Ionicons name="download-outline" size={16} color="#FFF" />
           <Text style={styles.exportBtnText}>CSV</Text>
-        </TouchableOpacity></DownloadOnly>
-        <PdfDownloadButton
+        </TouchableOpacity></DownloadOnly><PdfDownloadButton
           endpoint="/sales-dashboard/incentive-audit-pdf"
           params={{ year, month, ...(branch ? { branch } : {}), min_topup_aed: 0.5, employee_id: user?.employee_id }}
           label="PDF"
           disabled={!data?.salespeople?.length}
           testID="audit-pdf-btn"
-        />
-      </View>
+        /></HeaderActions>} />
 
       <View style={styles.filterRow}>
         <TouchableOpacity onPress={() => adjustMonth(-1)} style={styles.navBtn} testID="audit-prev-month">

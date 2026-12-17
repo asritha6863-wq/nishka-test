@@ -8,6 +8,7 @@ import Colors from '../../constants/Colors';
 import { LangChips, DEFAULT_LANGS, TutorialLang, loadLang, saveLang } from '../../components/help/TutorialBits';
 import { TutorialAdminSheet } from '../../components/help/TutorialAdminSheet';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 type Row = { key: string; icon: string; color: string; title: string; summary: string; steps: number; opened: boolean; finished: boolean; max_step: number;
   quiz?: { score: number; total: number } | null; quiz_total?: number };
 
@@ -32,15 +33,9 @@ export default function TutorialsScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/profile' as any))} style={styles.back} testID="tutorials-back">
+      <TopBar compact title="User Manual" sub="Step-by-step guides for the modules you use" back={false} right={<HeaderActions><TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/profile' as any))} style={styles.back} testID="tutorials-back">
           <Ionicons name="arrow-back" size={22} color={Colors.primaryDark} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title}>User Manual</Text>
-          <Text style={styles.sub}>Step-by-step guides for the modules you use</Text>
-        </View>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
       <ScrollView contentContainerStyle={styles.body} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(lang); setRefreshing(false); }} />}>
         <LangChips langs={langs} value={lang} onChange={pick} />
         {rows === null ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : null}

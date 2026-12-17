@@ -8,6 +8,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface TrendPoint { label: string; year: number; month: number; pct: number | null; net?: number; gp?: number; }
 interface TrendData {
   branch: string;
@@ -171,17 +172,14 @@ export default function GPTrendScreen() {
   const delta = last && first ? (last.pct! - first.pct!) : null;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title}>GP% Trend · 12 Months</Text>
-          <Text style={styles.sub}>{branch}</Text>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="GP% Trend · 12 Months" sub={<>{branch}</>} right={<HeaderActions><View style={{ flex: 1 }}>
+          
+          
           <Text style={styles.formula}>
             GP% = (Gross Profit ÷ Sales) × 100 · per-month, computed from sales_invoices
           </Text>
-        </View>
-      </View>
+        </View></HeaderActions>} />
 
       {loading ? (
         <View style={styles.centerFill}><ActivityIndicator size="large" color={Colors.primary} /></View>

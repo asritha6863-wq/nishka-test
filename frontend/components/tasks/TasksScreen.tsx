@@ -8,6 +8,7 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import { useTaskBadgeStore } from '../../store/taskBadgeStore';
 import { useT } from '../../i18n';
+import { TopBar, HeaderActions } from '../ui/TopBar';
 import { MyTasks, Task, TaskFilters, TimeEntry, tasksApi, workApi, errText, hm } from '../../services/tasksApi';
 import { TaskCard } from '../../components/tasks/TaskCard';
 import { TaskDetail } from '../../components/tasks/TaskDetail';
@@ -157,24 +158,16 @@ export default function TasksScreen() {
     return <SafeAreaView style={s.screen}><View style={s.center}><ActivityIndicator size="large" color={Colors.primary} /><Text style={s.muted}>Loading tasks…</Text></View></SafeAreaView>;
   }
   return (
-    <SafeAreaView style={s.screen} edges={['top']}>
+    <SafeAreaView style={s.screen} edges={['bottom', 'left', 'right']}>
+      {/* the dark header (Back / Home): title, today's counts and New task */}
+      <TopBar compact title={<Text testID="tasks-header">{tr("Tasks")}</Text>}
+        sub={<>{counts.overdue ? tr('{n} overdue · ', { n: counts.overdue }) : ''}{tr('{n} due today · {m} upcoming', { n: counts.today || 0, m: counts.upcoming || 0 })}</>}
+        right={<HeaderActions>{filters?.can_create && (
+          <TouchableOpacity style={s.create} onPress={() => setCreating(true)} testID="tasks-create" accessibilityLabel="New task">
+            <Ionicons name="add" size={20} color="#fff" /><Text style={s.createTxt}>{tr("New task")}</Text>
+          </TouchableOpacity>
+        )}</HeaderActions>} />
       <View style={[s.wrap, wide && s.wrapWide]}>
-        <View style={s.header}>
-          {pathname !== '/tasks' ? (   // /task and /task/ID have no tab bar: give a way back
-            <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/' as any))} style={s.back} testID="tasks-home" accessibilityLabel="Back">
-              <Ionicons name="chevron-back" size={24} color={Colors.primary} />
-            </TouchableOpacity>
-          ) : null}
-          <View style={{ flex: 1 }}>
-            <Text style={s.h1} testID="tasks-header">{tr("Tasks")}</Text>
-            <Text style={s.sub}>{counts.overdue ? tr('{n} overdue · ', { n: counts.overdue }) : ''}{tr('{n} due today · {m} upcoming', { n: counts.today || 0, m: counts.upcoming || 0 })}</Text>
-          </View>
-          {filters?.can_create && (
-            <TouchableOpacity style={s.create} onPress={() => setCreating(true)} testID="tasks-create" accessibilityLabel="New task">
-              <Ionicons name="add" size={20} color="#fff" /><Text style={s.createTxt}>{tr("New task")}</Text>
-            </TouchableOpacity>
-          )}
-        </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.switchScroll} contentContainerStyle={[s.switch, wide && { flexGrow: 1 }]} accessibilityRole="tablist">
           {([['my', 'My Tasks'], ['list', scopeName], ['board', 'Board'], ['calendar', 'Calendar'],

@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface GPRow {
   branch: string;
   year: number;
@@ -124,14 +125,8 @@ export default function GoldSalesAnalysis() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Gold Sales Analysis</Text>
-          <Text style={styles.headerSub}>GP% by branch × purity × year</Text>
-        </View>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Gold Sales Analysis" sub="GP% by branch × purity × year" />
 
       {loading ? (
         <View style={styles.centerFill}>

@@ -53,6 +53,7 @@ import { ResendConfirmMail } from '../../components/tickets/ResendConfirmMail';
 import { DeskActions } from '../../components/tickets/DeskActions';
 import { ExtraApproval } from '../../components/tickets/ExtraApproval';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444',
   high: '#F97316',
@@ -537,7 +538,7 @@ export default function TicketDetailPage() {
 
   if (authLoading || loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading ticket...'}</Text>
@@ -710,19 +711,15 @@ export default function TicketDetailPage() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle} numberOfLines={1}>{ticket.ticket_id}</Text>
-        <TouchableOpacity 
+      <TopBar compact title={<>{ticket.ticket_id}</>} right={<HeaderActions><TouchableOpacity 
           style={styles.commentButton} 
           onPress={() => setShowCommentModal(true)}
           data-testid="add-comment-btn"
         >
           <Ionicons name="chatbubble-outline" size={22} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Tabs */}
       <View style={styles.tabBar}>

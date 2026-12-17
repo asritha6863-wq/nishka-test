@@ -10,6 +10,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { ASSET_TEAL, notify } from '../../components/assets/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Miss = { code: string; suggest_tag: string; can_add: boolean };
 
 export default function AssetScan() {
@@ -38,7 +39,7 @@ export default function AssetScan() {
   const showCam = perm?.granted && !miss;
   return (
     <SafeAreaView style={styles.container} testID="asset-scan">
-      <View style={styles.header}><BackButton testID="asset-scan-back" /><View style={{ flex: 1 }}><Text style={styles.headerTitle}>Scan sticker</Text><Text style={styles.headerSub}>Point the camera at the QR sticker — the asset opens ready to hand over or transfer</Text></View></View>
+      <TopBar compact title="Scan sticker" sub="Point the camera at the QR sticker — the asset opens ready to hand over or transfer" />
       <View style={styles.camWrap} testID="asset-scan-camera">
         {showCam ? (
           <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr', 'code128', 'code39', 'datamatrix'] }}

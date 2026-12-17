@@ -13,6 +13,7 @@ import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 // Side-by-side assessment comparison screen
 // Shows employee's self-rating and reviewer's rating together
 
@@ -85,13 +86,9 @@ export default function ComparisonPreview() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Assessment Comparison</Text>
-        <View style={styles.placeholder} />
-      </View>
+      <TopBar compact title="Assessment Comparison" />
 
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
         {/* Employee Info Card */}

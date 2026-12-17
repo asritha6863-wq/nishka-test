@@ -10,6 +10,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { notify } from '../../components/assets/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface P { employee_id: string; name: string; role?: string; department?: string; as?: string; missing?: boolean }
 interface Cat { category_id: string; name: string; is_active: boolean; followers: P[]; named: P[] }
 interface Data { categories: Cat[]; can_edit: boolean; always_all: string; no_followers: string }
@@ -39,11 +40,8 @@ export default function CategoryFollowersScreen() {
     catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not save'); } finally { setBusy(false); }
   };
   return (
-    <SafeAreaView style={s.container} testID="followers-screen">
-      <View style={s.header}>
-        <BackButton testID="followers-back" />
-        <View style={{ flex: 1 }}><Text style={s.title}>Category followers</Text><Text style={s.sub}>Who sees every request of a category</Text></View>
-      </View>
+    <SafeAreaView style={s.container} testID="followers-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Category followers" sub="Who sees every request of a category" />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 10 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={TEAL} />} keyboardShouldPersistTaps="handled">
         {!!err && <Text style={s.err} testID="followers-error">{err}</Text>}
         {!d && !err && <ActivityIndicator color={TEAL} style={{ marginTop: 30 }} />}

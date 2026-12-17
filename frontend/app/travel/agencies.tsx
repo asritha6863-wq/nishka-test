@@ -10,6 +10,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { st, notify, confirmAsk, TRAVEL_BLUE } from '../../components/travel/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Vendor = { name: string; type: string; contact: string; country: string; email?: string | null; phone?: string | null };
 const TYPES = [{ key: 'agency', label: 'Agency' }, { key: 'airline', label: 'Airline' }, { key: 'hotel', label: 'Hotel' }];
 const COUNTRIES = [{ key: '', label: 'Both' }, { key: 'UAE', label: 'UAE' }, { key: 'India', label: 'India' }];
@@ -35,13 +36,8 @@ export default function TravelAgencies() {
     catch (e: any) { notify('Could not save', e?.response?.data?.detail || 'Please try again'); } finally { setBusy(false); }
   };
   return (
-    <SafeAreaView style={st.container} testID="travel-agencies">
-      <View style={st.header}>
-        <BackButton testID="travel-agencies-back" />
-        <View style={{ flex: 1 }}><Text style={st.headerTitle}>Agencies</Text><Text style={st.headerSub}>Who the desk asks for quotes and bookings</Text></View>
-        <TouchableOpacity onPress={() => router.push('/travel/scorecard' as any)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ padding: 6 }} testID="travel-agencies-scorecard"><Ionicons name="medal-outline" size={22} color={TRAVEL_BLUE} /></TouchableOpacity>
-        {canEdit && <TouchableOpacity style={[st.btn, { paddingVertical: 8, paddingHorizontal: 14, opacity: dirty && !busy ? 1 : 0.5 }]} disabled={!dirty || busy} onPress={save} testID="travel-agencies-save">{busy ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="save-outline" size={15} color="#fff" />}<Text style={st.btnTxt}>Save</Text></TouchableOpacity>}
-      </View>
+    <SafeAreaView style={st.container} testID="travel-agencies" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Agencies" sub="Who the desk asks for quotes and bookings" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}><TouchableOpacity onPress={() => router.push('/travel/scorecard' as any)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ padding: 6 }} testID="travel-agencies-scorecard"><Ionicons name="medal-outline" size={22} color={TRAVEL_BLUE} /></TouchableOpacity>{canEdit && <TouchableOpacity style={[st.btn, { paddingVertical: 8, paddingHorizontal: 14, opacity: dirty && !busy ? 1 : 0.5 }]} disabled={!dirty || busy} onPress={save} testID="travel-agencies-save">{busy ? <ActivityIndicator color="#fff" size="small" /> : <Ionicons name="save-outline" size={15} color="#fff" />}<Text style={st.btnTxt}>Save</Text></TouchableOpacity>}</View>} />
       {err ? <View style={{ padding: 30, alignItems: 'center' }} testID="travel-agencies-error"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={{ color: '#475569', marginTop: 10, textAlign: 'center' }}>{err}</Text></View>
         : !rows ? <ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /> : (
         <ScrollView contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 60 }}>

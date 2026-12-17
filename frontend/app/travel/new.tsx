@@ -15,6 +15,7 @@ import { ChainPreview } from '../../components/travel/ChainPreview';
 import { LegsEditor, emptyLeg, Leg } from '../../components/travel/LegsEditor';
 import { GroundFields } from '../../components/travel/GroundFields';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Trav = Person & { profile: Profile; source?: string; missing?: string[]; open?: boolean; return_date?: string; hotel_note?: string; advance_amount?: string; per_diem_days?: string };
 
 const In = (props: any) => <TextInput {...props} style={st.input} placeholderTextColor={Colors.textDisabled} />;
@@ -98,13 +99,13 @@ export default function NewTravelRequest() {
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not submit'); } finally { setSaving(false); }
   };
 
-  if (!me) return <SafeAreaView style={st.container}><ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /></SafeAreaView>;
+  if (!me) return <SafeAreaView style={st.container} edges={['bottom', 'left', 'right']}><ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /></SafeAreaView>;
   const allowed = me.allowed_cabin || 'economy';
   const reasons = me.reasons || [];
   const multi = !ground && !hotelOnly && f.trip_type === 'multi_city';
   return (
-    <SafeAreaView style={st.container} testID="travel-new">
-      <View style={st.header}><BackButton testID="travel-new-back" /><View style={{ flex: 1 }}><Text style={st.headerTitle}>{edit ? 'Edit' : 'New'} {ground ? 'local travel request' : hotelOnly ? 'hotel booking' : 'travel request'}</Text><Text style={st.headerSub}>{ground ? 'Taxi · intercity · within a city — manager and store head / HOD approve, you pay and claim the fare with receipts' : hotelOnly ? 'Stay only · same approvals as air travel · the travel desk asks the hotels, you pick, Accounts pay' : 'One request for everyone travelling together · approved, booked and billed as one trip'}</Text></View></View>
+    <SafeAreaView style={st.container} testID="travel-new" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>{edit ? 'Edit' : 'New'} {ground ? 'local travel request' : hotelOnly ? 'hotel booking' : 'travel request'}</>} sub={<>{ground ? 'Taxi · intercity · within a city — manager and store head / HOD approve, you pay and claim the fare with receipts' : hotelOnly ? 'Stay only · same approvals as air travel · the travel desk asks the hotels, you pick, Accounts pay' : 'One request for everyone travelling together · approved, booked and billed as one trip'}</>} />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 80, gap: 12 }} keyboardShouldPersistTaps="handled">
         {!edit && (
           <View style={{ flexDirection: 'row', gap: 8 }} testID="travel-mode-switch">

@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { st, StatusPill, Amt, Pill, ddmmyyyy, dateTime, routeText, GROUND_MODE, TRAVEL_BLUE } from '../../components/travel/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 const CLAIM_COLOR: Record<string, string> = { submitted: '#0369A1', approved: '#7C3AED', returned: '#D97706', rejected: '#DC2626', settled: '#16A34A', withdrawn: '#6B7280' };
 const ClaimRow = ({ c, onPress }: { c: any; onPress: () => void }) => (
   <TouchableOpacity style={st.card} onPress={onPress} testID={`claim-row-${c.number}`}>
@@ -60,12 +61,8 @@ export default function TravelHome() {
   const openClaims = (claims.mine || []).filter((c: any) => ['submitted', 'approved', 'returned'].includes(c.status));
   const closedClaims = (claims.mine || []).filter((c: any) => !['submitted', 'approved', 'returned'].includes(c.status));
   return (
-    <SafeAreaView style={st.container} testID="travel-home">
-      <View style={st.header}>
-        <BackButton testID="travel-back" />
-        <View style={{ flex: 1 }}><Text style={st.headerTitle}>Travel</Text><Text style={st.headerSub}>Requests · approvals · tickets & vouchers</Text></View>
-        <TouchableOpacity onPress={() => router.push('/travel/profile' as any)} style={{ padding: 6 }} testID="travel-profile-btn"><Ionicons name="id-card-outline" size={22} color={TRAVEL_BLUE} /></TouchableOpacity>
-      </View>
+    <SafeAreaView style={st.container} testID="travel-home" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Travel" sub="Requests · approvals · tickets & vouchers" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}><TouchableOpacity onPress={() => router.push('/travel/profile' as any)} style={{ padding: 6 }} testID="travel-profile-btn"><Ionicons name="id-card-outline" size={22} color={TRAVEL_BLUE} /></TouchableOpacity></View>} />
       {loading ? <ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /> : (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
           <View style={{ flexDirection: 'row', gap: 8 }}>

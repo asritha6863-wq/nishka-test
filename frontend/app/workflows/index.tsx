@@ -8,6 +8,7 @@ import { Colors } from '../../constants/Colors';
 import { workflowAPI } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const OWNER_IDS = ['007'];
 
 export default function WorkflowsHub() {
@@ -34,17 +35,8 @@ export default function WorkflowsHub() {
   ].filter((c) => c.show);
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <BackButton onPress={() => router.back()} />
-          <View>
-            <Text style={styles.headerTitle}>Workflows</Text>
-            <Text style={styles.headerSub}>Requests & Approvals</Text>
-          </View>
-        </View>
-        <Ionicons name="git-branch" size={26} color={Colors.primary} />
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Workflows" sub="Requests & Approvals" onBack={() => router.back()} right={<HeaderActions><Ionicons name="git-branch" size={26} color={Colors.primary} /></HeaderActions>} />
 
       <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 40 }}>
         <View style={styles.grid}>

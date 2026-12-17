@@ -29,6 +29,7 @@ import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 const VIS_OPTIONS = [
   {value: 'employee',   label: 'Everyone (Employees+)',  hint: 'Visible to all roles'},
   {value: 'manager',    label: 'Managers and above',     hint: 'Hidden from employees'},
@@ -168,10 +169,7 @@ export default function SOPKBUpload() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>📤 Upload SOP</Text>
-      </View>
+      <TopBar compact title="📤 Upload SOP" />
 
       {/* Mode toggle */}
       <View style={styles.modeStrip}>

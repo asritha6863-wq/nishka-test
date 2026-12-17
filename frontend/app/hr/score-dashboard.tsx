@@ -18,6 +18,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'
@@ -390,20 +391,16 @@ export default function ScoreDashboard() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 40 }} />
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Form Scores</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Form Scores" />
 
       <ScrollView
         style={styles.content}

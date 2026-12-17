@@ -12,6 +12,7 @@ import { SwapList, Swap } from '../../components/duty/SwapList';
 import { CoverList, Cover } from '../../components/duty/CoverList';
 import { SickNoteCard, SickNote } from '../../components/duty/SickNoteCard';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // pt.419 — one approvals inbox: rosters awaiting the Store Director, change requests (Director → HR / owner), shift swaps (store manager)
 type RosterSum = { roster_id: string; branch: string; date_from: string; date_to: string; staff_count: number; created_by_name?: string; submitted_at?: string; revision_status?: string | null; revision_by?: string | null };
 type Change = { change_id: string; roster_id: string; branch: string; status: string; requested_by_name: string; requested_at: string; items: { name: string; date: string; from_label: string; to_label: string; reason: string }[]; can: { decide: boolean } };
@@ -46,16 +47,12 @@ export default function ApprovalsInbox() {
     finally { setBusy(''); }
   };
 
-  if (denied) return <SafeAreaView style={styles.container}><View style={styles.header}><BackButton testID="dr-inbox-back" /><Text style={styles.headerTitle}>Approvals</Text><View style={{ width: 26 }} /></View><View style={styles.center} testID="dr-inbox-denied"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.emptyTitle}>Nothing for you to approve</Text><Text style={styles.emptySub}>Only store managers, Store Directors, HR and the owner have an approvals inbox.</Text></View></SafeAreaView>;
-  if (!data) return <SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
+  if (denied) return <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}><TopBar compact title="Approvals" /><View style={styles.center} testID="dr-inbox-denied"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.emptyTitle}>Nothing for you to approve</Text><Text style={styles.emptySub}>Only store managers, Store Directors, HR and the owner have an approvals inbox.</Text></View></SafeAreaView>;
+  if (!data) return <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton testID="dr-inbox-back" />
-        <Text style={styles.headerTitle}>Approvals</Text>
-        <View style={[styles.countPill, data.counts.total === 0 && { backgroundColor: '#DCFCE7' }]} testID="dr-inbox-count"><Text style={[styles.countText, data.counts.total === 0 && { color: '#047857' }]}>{data.counts.total}</Text></View>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Approvals" right={<HeaderActions><View style={[styles.countPill, data.counts.total === 0 && { backgroundColor: '#DCFCE7' }]} testID="dr-inbox-count"><Text style={[styles.countText, data.counts.total === 0 && { color: '#047857' }]}>{data.counts.total}</Text></View></HeaderActions>} />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
         {data.counts.total === 0 && <View style={styles.empty} testID="dr-inbox-empty"><Ionicons name="checkmark-done-circle-outline" size={40} color="#047857" /><Text style={styles.emptyTitle}>All caught up</Text><Text style={styles.emptySub}>No rosters, today's changes, shift swaps, emergency covers or sick notes are waiting for you.</Text></View>}
 

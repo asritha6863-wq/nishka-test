@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { Colors } from '../constants/Colors';
 import { BackButton } from '../components/BackButton';
 
+import { TopBar } from '../components/ui/TopBar';
 const FAQ_DATA = [
   {
     category: 'General',
@@ -51,11 +52,7 @@ export default function FAQScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView style={styles.scroll}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.title}>FAQ</Text>
-          <Text style={styles.subtitle}>Frequently Asked Questions</Text>
-        </View>
+        <TopBar compact title="FAQ" sub="Frequently Asked Questions" />
 
         <TouchableOpacity style={[styles.categoryCard, styles.categoryHeader]} onPress={() => router.push('/help/tutorials' as any)} testID="faq-tutorials-link">
           <Text style={styles.categoryTitle}>Step-by-step guides for your modules</Text>

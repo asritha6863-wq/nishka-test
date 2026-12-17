@@ -29,6 +29,7 @@ import { MessageComposer } from '../../components/MessageComposer';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface User {
   id: string;
   employee_id: string;
@@ -564,7 +565,7 @@ export default function ManageUsers() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -575,7 +576,7 @@ export default function ManageUsers() {
   // Permission guard: block users with no view access
   if (!canView) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <Ionicons name="lock-closed" size={48} color={Colors.primary} />
           <Text style={{ fontSize: 18, fontWeight: '700', marginTop: 16, color: Colors.textPrimary }}>Access Denied</Text>
@@ -589,17 +590,13 @@ export default function ManageUsers() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton onPress={handleBack} />
-        <Text style={styles.headerTitle}>Manage Users</Text>
-        {canAdd ? (
+      <TopBar compact title="Manage Users" onBack={handleBack} right={<HeaderActions>{canAdd ? (
           <TouchableOpacity onPress={() => router.push('/hr/create-employee')} style={styles.addButton}>
             <Ionicons name="add" size={24} color={Colors.primary} />
           </TouchableOpacity>
-        ) : <View style={styles.addButton} />}
-      </View>
+        ) : <View style={styles.addButton} />}</HeaderActions>} />
 
       {/* Search & Filter */}
       <View style={styles.filterSection}>

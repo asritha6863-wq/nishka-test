@@ -23,6 +23,7 @@ import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 import * as DocumentPicker from 'expo-document-picker';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // Define all modules and their permissions
 // Fallback used only if the dynamic registry fetch fails — the live list is
 // fetched from GET /permissions/modules-registry so new modules auto-surface.
@@ -435,7 +436,7 @@ export default function RolesPermissionsPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading roles & permissions...</Text>
@@ -447,7 +448,7 @@ export default function RolesPermissionsPage() {
   // Permission guard: only superadmin or users with roles_permissions view access
   if (user?.role !== 'superadmin' && !checkRbacPermission('roles_permissions', 'view')) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <Ionicons name="lock-closed" size={48} color={Colors.primary} />
           <Text style={[styles.loadingText, { fontSize: 18, fontWeight: '700', marginTop: 16 }]}>Access Denied</Text>
@@ -461,19 +462,15 @@ export default function RolesPermissionsPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Roles & Permissions</Text>
-        <TouchableOpacity onPress={savePermissions} style={styles.saveButton} disabled={saving}>
+      <TopBar compact title="Roles & Permissions" right={<HeaderActions><TouchableOpacity onPress={savePermissions} style={styles.saveButton} disabled={saving}>
           {saving ? (
             <ActivityIndicator size="small" color={Colors.white} />
           ) : (
             <Text style={styles.saveButtonText}>Save</Text>
           )}
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Tabs */}
       <View style={styles.tabs}>

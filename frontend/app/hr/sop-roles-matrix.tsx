@@ -18,6 +18,7 @@ import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface SOP {
   sop_code: string;
   title: string;
@@ -109,7 +110,7 @@ export default function SOPRolesMatrixPage() {
   // Check authorization
   if (isAuthLoading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -119,11 +120,8 @@ export default function SOPRolesMatrixPage() {
 
   if (!['hr', 'superadmin', 'coo'].includes(user?.role || '')) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Access Denied</Text>
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Access Denied" />
         <View style={styles.accessDenied}>
           <Ionicons name="lock-closed" size={64} color={Colors.error} />
           <Text style={styles.accessDeniedText}>
@@ -136,7 +134,7 @@ export default function SOPRolesMatrixPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading SOPs...</Text>
@@ -146,21 +144,14 @@ export default function SOPRolesMatrixPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <View style={styles.headerContent}>
-          <Text style={styles.headerTitle}>SOP Role Matrix</Text>
-          <Text style={styles.headerSubtitle}>Assign SOPs to roles</Text>
-        </View>
-        <TouchableOpacity 
+      <TopBar compact title="SOP Role Matrix" sub="Assign SOPs to roles" right={<HeaderActions><TouchableOpacity 
           style={styles.viewByRoleButton}
           onPress={() => router.push('/hr/sop-by-role')}
         >
           <Ionicons name="people-outline" size={20} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       <ScrollView
         style={styles.content}

@@ -10,6 +10,7 @@ import { api } from '../../services/api';
 import { st, Chips, Pill, notify, confirmAsk, replyTime, ddmmyyyy, dateTime, TRAVEL_BLUE } from '../../components/travel/shared';
 import { HotelEditSheet } from '../../components/travel/hotel/HotelEditSheet';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = [{ key: '3', label: '3 months' }, { key: '6', label: '6 months' }, { key: '12', label: '12 months' }];
 const err = (e: any) => e?.response?.data?.detail || e?.message || 'Please try again';
 
@@ -124,12 +125,8 @@ export default function HotelsScreen() {
     try { await api.delete(`/travel/hotels/${h.hotel_id}`); load(); } catch (e: any) { notify('Could not remove', err(e)); }
   };
   return (
-    <SafeAreaView style={st.container} testID="travel-hotels">
-      <View style={st.header}>
-        <BackButton testID="travel-hotels-back" />
-        <View style={{ flex: 1 }}><Text style={st.headerTitle}>Hotels</Text><Text style={st.headerSub}>Saved contacts · who replies fastest · best rates</Text></View>
-        {d?.can_edit && <TouchableOpacity onPress={() => setEdit({})} style={{ padding: 6 }} testID="hotel-add"><Ionicons name="add-circle-outline" size={24} color={TRAVEL_BLUE} /></TouchableOpacity>}
-      </View>
+    <SafeAreaView style={st.container} testID="travel-hotels" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Hotels" sub="Saved contacts · who replies fastest · best rates" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}>{d?.can_edit && <TouchableOpacity onPress={() => setEdit({})} style={{ padding: 6 }} testID="hotel-add"><Ionicons name="add-circle-outline" size={24} color={TRAVEL_BLUE} /></TouchableOpacity>}</View>} />
       {error ? <View style={{ padding: 30, alignItems: 'center' }} testID="travel-hotels-error"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={{ color: '#475569', marginTop: 10, textAlign: 'center' }}>{error}</Text></View> : (
         <ScrollView contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 60 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
           <InboxLine />

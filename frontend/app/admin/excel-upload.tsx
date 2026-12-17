@@ -10,6 +10,7 @@ import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../utils/dateForm
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface UploadRow {
   id?: string;
   upload_id?: string;
@@ -148,11 +149,8 @@ export default function ExcelUpload() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Excel Upload</Text>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Excel Upload" />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}

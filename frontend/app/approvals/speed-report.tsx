@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Item = { module: string; module_label: string; ref: string; number: string; title: string; approver_id: string; approver_name: string; hours: number; action: string };
 type Person = { employee_id: string; name: string; decided: number; avg_hours: number | null; within_day_pct: number | null; waiting_now: number; slowest: Item | null; oldest_waiting: Item | null };
 type Data = { week: string; label: string; work_time: string; scope: string; person: string | null; can_see_all: boolean; prev_week: string; next_week: string | null;
@@ -77,12 +78,8 @@ export default function ApprovalSpeedReport() {
   const waiting = (data?.waiting || []).filter(mine);
   const one = data && data.scope === 'person' ? data.people[0] : null;
   return (
-    <SafeAreaView style={s.container} testID="speed-report-screen">
-      <View style={s.header}>
-        <BackButton />
-        <Text style={s.headerTitle}>Approval speed report</Text>
-        <View style={{ width: 40 }} />
-      </View>
+    <SafeAreaView style={s.container} testID="speed-report-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Approval speed report" />
       {data && (
         <View style={s.weekBar}>
           <TouchableOpacity onPress={() => { setWho(null); setWeek(data.prev_week); }} style={s.weekBtn} testID="speed-prev-week"><Ionicons name="chevron-back" size={18} color={Colors.textPrimary} /></TouchableOpacity>

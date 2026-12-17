@@ -13,6 +13,7 @@ import { TICK, tickOf, uaeDate, uaeTime, shortName } from '../components/tickets
 import { notify } from '../components/assets/shared';
 import { CreditCard } from '../components/whatsapp/CreditCard';
 
+import { TopBar, HeaderActions } from '../components/ui/TopBar';
 interface Row { log_id: string; name: string; employee_id?: string | null; department?: string | null; phone_masked: string; label: string; kind?: string | null; message: string; sent_at: string; tick: string; tick_at?: string | null; error?: string | null; reason?: string | null; tick_error?: string | null; ticket_id?: string | null; pr_id?: string | null; provider?: string | null; nexus_error?: string | null }
 interface Flag { phone_masked: string; name: string; employee_id?: string | null; department?: string | null; tick: string; error?: string | null; reason?: string | null; last_at: string; label?: string; sends: number; fails: number; reached: number }
 interface Board { days: number; connection: { connected: boolean; receipts_30d: number; last_receipt_at?: string | null; hint?: string | null; setup_steps?: string[] | null; webhook_url?: string | null; webhook_admin?: boolean; webhook_url_hint?: string | null }; summary: Record<string, number>; flagged: Flag[]; rows: Row[]; labels: string[]; safety_mode: boolean; digest?: { hour_uae: number; days: number; last?: { at: string; flagged: number; by?: string; recipients?: any[] } | null } }
@@ -62,14 +63,7 @@ export default function WhatsAppDeliveryScreen() {
 
   return (
     <SafeAreaView style={styles.container} testID="wa-delivery-screen">
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>WhatsApp delivery</Text>
-          <Text style={styles.headerSub}>Sent · delivered · read — flagged numbers first</Text>
-        </View>
-        <TouchableOpacity onPress={load} testID="wa-refresh"><Ionicons name="refresh" size={20} color={WA} /></TouchableOpacity>
-      </View>
+      <TopBar compact title="WhatsApp delivery" sub="Sent · delivered · read — flagged numbers first" right={<HeaderActions><TouchableOpacity onPress={load} testID="wa-refresh"><Ionicons name="refresh" size={20} color={WA} /></TouchableOpacity></HeaderActions>} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12 }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}>
         {err && <View style={styles.errBox} testID="wa-error"><Ionicons name="lock-closed" size={16} color="#B91C1C" /><Text style={styles.errTxt}>{err}</Text></View>}
         {data && (

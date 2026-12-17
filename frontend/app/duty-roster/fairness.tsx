@@ -8,6 +8,7 @@ import { api } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 // pt.422 — store fairness leaderboard: who carries the most evening shifts (vs the store average) before the manager plans the next week
 type Row = { employee_id: string; name: string; designation?: string; duty_days: number; off: number; leave: number; evening: number; morning: number; full: number; evening_share: number; morning_share: number; full_share: number; evening_diff: number; flag: 'high' | 'above' | null };
 type Board = { branch: string; period: string; rosters: { roster_id: string; status: string; date_from: string }[]; includes_draft: boolean; shifts: { shift_id: string; name: string; kind: string }[]; avg: { evening: number; morning: number; full: number }; rows: Row[]; flagged: number; above: number; high_from: number };
@@ -33,12 +34,8 @@ export default function FairnessBoard() {
   const withDuty = data ? data.rows.filter((r) => r.duty_days > 0) : [];
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton testID="dr-fair-back" />
-        <View style={{ flex: 1, alignItems: 'center' }}><Text style={styles.headerTitle}>Fairness · {branch}</Text><Text style={styles.headerSub}>evening share per person vs the store</Text></View>
-        <View style={{ width: 26 }} />
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>Fairness · {branch}</>} sub="evening share per person vs the store" />
       {err ? <View style={styles.center} testID="dr-fair-denied"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.emptyTitle}>{err}</Text></View> : (
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
           <View style={styles.chips}>{PERIODS.map(([k, lbl]) => <TouchableOpacity key={k} onPress={() => setPeriod(k)} style={[styles.chip, period === k && styles.chipOn]} testID={`dr-fair-period-${k}`}><Text style={[styles.chipText, period === k && { color: '#fff' }]}>{lbl}</Text></TouchableOpacity>)}</View>

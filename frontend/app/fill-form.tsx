@@ -20,6 +20,7 @@ import { formatDateDDMMYYYY } from '../utils/dateFormat';
 import { BackButton } from '../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../components/ui/TopBar';
 export default function FillForm() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -273,7 +274,7 @@ export default function FillForm() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.gold} />
           <Text style={styles.loadingText}>Loading form...</Text>
@@ -284,7 +285,7 @@ export default function FillForm() {
 
   if (!form) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.errorContainer}>
           <Ionicons name="warning-outline" size={24} color={Colors.error} />
           <Text style={styles.errorText}>Form not found</Text>
@@ -320,14 +321,8 @@ export default function FillForm() {
     };
 
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton onPress={handleBack} />
-          <View style={styles.headerInfo}>
-            <Text style={styles.headerTitle} numberOfLines={1}>{form.title}</Text>
-            <Text style={styles.headerSubtitle}>Assessment Progress</Text>
-          </View>
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title={<>{form.title}</>} sub="Assessment Progress" onBack={handleBack} />
 
         <ScrollView style={{ flex: 1, padding: 16 }}>
           {/* Status Card */}
@@ -378,19 +373,13 @@ export default function FillForm() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       <KeyboardAvoidingView 
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
       >
         {/* Header */}
-        <View style={styles.header}>
-          <BackButton onPress={handleBack} />
-          <View style={styles.headerInfo}>
-            <Text style={styles.headerTitle} numberOfLines={1}>{form.title}</Text>
-            <Text style={styles.headerSubtitle}>Fill your assessment</Text>
-          </View>
-        </View>
+        <TopBar compact title={<>{form.title}</>} sub="Fill your assessment" onBack={handleBack} />
 
         {/* Message Banner */}
         {!!message && (

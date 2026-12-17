@@ -37,6 +37,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface SOPStep {
   step_no: number;
   action: string;
@@ -136,10 +137,8 @@ export default function SOPKnowledgeBaseSearch() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{flex: 1, marginLeft: 8}}>
-          <Text style={styles.headerTitle}>📚 SOP Knowledge Base</Text>
+      <TopBar compact title="📚 SOP Knowledge Base" right={<HeaderActions><View style={{flex: 1, marginLeft: 8}}>
+          
           {visInfo && (
             <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 2, gap: 6}}>
               <View style={[styles.tierBadge, {backgroundColor: tierBadge.bg}]} testID="sop-kb-tier-badge">
@@ -152,8 +151,7 @@ export default function SOPKnowledgeBaseSearch() {
               </Text>
             </View>
           )}
-        </View>
-        {canUpload && (
+        </View>{canUpload && (
           <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
             <TouchableOpacity
               style={styles.draftsBtn}
@@ -172,8 +170,7 @@ export default function SOPKnowledgeBaseSearch() {
               <Text style={styles.uploadBtnText}>Upload</Text>
             </TouchableOpacity>
           </View>
-        )}
-      </View>
+        )}</HeaderActions>} />
 
       {/* Search bar */}
       <View style={styles.searchWrap}>

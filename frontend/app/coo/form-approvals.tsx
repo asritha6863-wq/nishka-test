@@ -21,6 +21,7 @@ import { RecallFormSheet } from '../../components/forms/RecallFormSheet';
 import { Chip } from '../../components/Chip';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface Question {
   question_id?: string;
   question_text: string;
@@ -205,7 +206,7 @@ export default function FormApprovalScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading forms...</Text>
@@ -215,15 +216,11 @@ export default function FormApprovalScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton onPress={handleBack} />
-        <Text style={styles.headerTitle}>Form Approvals</Text>
-        <TouchableOpacity onPress={loadForms} style={styles.refreshButton}>
+      <TopBar compact title="Form Approvals" onBack={handleBack} right={<HeaderActions><TouchableOpacity onPress={loadForms} style={styles.refreshButton}>
           <Ionicons name="refresh-outline" size={24} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Message Banner */}
       {message && (

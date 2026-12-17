@@ -22,6 +22,7 @@ import { DirhamSymbol } from '../../components/DirhamSymbol';
 import { useAuthStore } from '../../store/authStore';
 import { canCompareBranches } from '../../utils/privacy';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = [
   { label: 'All Year', value: 0 }, { label: 'Jan', value: 1 }, { label: 'Feb', value: 2 },
   { label: 'Mar', value: 3 }, { label: 'Apr', value: 4 }, { label: 'May', value: 5 },
@@ -221,11 +222,7 @@ export default function BranchComparePage() {
 
   return (
     <SafeAreaView style={styles.container} testID="branch-compare-page">
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.title}>Compare Branches</Text>
-        <View style={{ width: 36 }} />
-      </View>
+      <TopBar compact title="Compare Branches" />
 
       {!allowed ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }} testID="branch-compare-restricted" data-testid="branch-compare-restricted">

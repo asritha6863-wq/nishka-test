@@ -12,6 +12,7 @@ import { Spend, SpendCat, money, monthLabel } from '../../components/SpendCard';
 import { DhText } from '../../components/Dirham';
 import { openRequest } from '../../components/procurement/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 const thisMonth = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`; };
 const shift = (m: string, d: number) => { const dt = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + d, 1); return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`; };
 interface Req { pr_id: string; number: string; branch: string; est_total: number; status: string; type_label?: string; requested_by?: { name: string }; for_department?: string; approved_at?: string; lines: { description: string }[] }
@@ -57,10 +58,7 @@ export default function SpendScreen() {
   const delta = data?.prev_total ? ((data.total - data.prev_total) / data.prev_total) * 100 : null;
   return (
     <SafeAreaView style={styles.container} testID="spend-screen">
-      <View style={styles.header}>
-        <BackButton testID="spend-back" />
-        <View style={{ flex: 1 }}><Text style={styles.headerTitle}>Approved spend</Text><Text style={styles.headerSub}>By category and department · tap to drill down</Text></View>
-      </View>
+      <TopBar compact title="Approved spend" sub="By category and department · tap to drill down" />
       <View style={styles.monthNav}>
         <TouchableOpacity style={styles.navBtn} onPress={() => setMonth(shift(month, -1))} testID="spend-prev"><Ionicons name="chevron-back" size={18} color={Colors.primary} /></TouchableOpacity>
         <Text style={styles.monthLbl} testID="spend-month">{monthLabel(month)}</Text>

@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { MessageComposer } from '../components/MessageComposer';
 import { CurText } from '../components/travel/shared';  // pt.354 — travel notifications show currency logos, never codes
 import { PushAlertsCard } from '../components/PushAlertsCard';
+import { TopBar, HeaderActions } from '../components/ui/TopBar';
 import { BellDecide } from '../components/tickets/BellDecide';  // pt.626 — Approve / Reject a ticket from the list
 
 interface Notification {
@@ -238,7 +239,7 @@ export default function NotificationsScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -247,16 +248,12 @@ export default function NotificationsScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Notifications</Text>
-        {unreadCount > 0 && (
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Notifications" right={<HeaderActions>{unreadCount > 0 && (
           <TouchableOpacity onPress={markAllAsRead} style={styles.markAllButton}>
             <Text style={styles.markAllText}>Mark all read</Text>
           </TouchableOpacity>
-        )}
-      </View>
+        )}</HeaderActions>} />
 
       {notifications.length === 0 ? (
         <View style={styles.emptyContainer}>

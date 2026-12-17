@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface SOP {
   sop_code: string;
   title: string;
@@ -187,7 +188,7 @@ export default function SOPsPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -196,11 +197,10 @@ export default function SOPsPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerTop}>
-          <Text style={styles.headerTitle}>SOPs</Text>
+      <TopBar compact title="SOPs" sub="Daily Checklist" back={false} right={<HeaderActions><View style={styles.headerTop}>
+          
           {isAdmin && (
             <TouchableOpacity 
               style={styles.createButton}
@@ -209,10 +209,7 @@ export default function SOPsPage() {
               <Ionicons name="add" size={24} color={Colors.white} />
             </TouchableOpacity>
           )}
-        </View>
-        
-        {/* Sub-tabs */}
-        <View style={styles.subTabs}>
+        </View><View style={styles.subTabs}>
           <TouchableOpacity
             style={[styles.subTab, activeTab === 'checklist' && styles.subTabActive]}
             onPress={() => setActiveTab('checklist')}
@@ -222,17 +219,13 @@ export default function SOPsPage() {
               size={18} 
               color={activeTab === 'checklist' ? Colors.primary : Colors.textSecondary} 
             />
-            <Text style={[styles.subTabText, activeTab === 'checklist' && styles.subTabTextActive]}>
-              Daily Checklist
-            </Text>
+            
             {dailyStats && dailyStats.total > 0 && (
               <View style={[
                 styles.subTabBadge,
                 dailyStats.percentage === 100 && styles.subTabBadgeComplete
               ]}>
-                <Text style={styles.subTabBadgeText}>
-                  {dailyStats.completed}/{dailyStats.total}
-                </Text>
+                
               </View>
             )}
           </TouchableOpacity>
@@ -245,15 +238,12 @@ export default function SOPsPage() {
               size={18} 
               color={activeTab === 'all' ? Colors.primary : Colors.textSecondary} 
             />
-            <Text style={[styles.subTabText, activeTab === 'all' && styles.subTabTextActive]}>
-              All SOPs
-            </Text>
+            
             <View style={styles.subTabBadge}>
-              <Text style={styles.subTabBadgeText}>{filteredSOPs.length}</Text>
+              
             </View>
           </TouchableOpacity>
-        </View>
-      </View>
+        </View></HeaderActions>} />
 
       <ScrollView
         style={styles.content}

@@ -25,6 +25,7 @@ import { OpeningPackCard, PackStaff } from '../../components/sales/OpeningPackCa
 import { SalesSplitModal } from '../../components/sales/SalesSplitModal';
 import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../utils/dateFormat';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // Human-friendly role label for the "Set by X (Role)" audit caption.
 const roleLabel = (r?: string): string => {
   if (!r) return '';
@@ -597,7 +598,7 @@ export default function EmployeeSalesTargets() {
 
   if (!user) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.centerFill}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -607,11 +608,8 @@ export default function EmployeeSalesTargets() {
 
   if (!allowed) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Set Sales Targets</Text>
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Set Sales Targets" />
         <View style={styles.centerFill}>
           <Ionicons name="lock-closed" size={42} color={Colors.textDisabled} />
           <Text style={styles.deniedTitle}>Access Restricted</Text>
@@ -624,14 +622,8 @@ export default function EmployeeSalesTargets() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Set Salesperson Targets</Text>
-          <Text style={styles.headerSub}>Sales & GP visible · Tap input → enter AED → Save</Text>
-        </View>
-        <TouchableOpacity
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Set Salesperson Targets" sub="Sales & GP visible · Tap input → enter AED → Save" right={<HeaderActions><TouchableOpacity
           style={styles.auditLogBtn}
           onPress={() => router.push('/director/target-reminder')}
           testID="open-target-reminder-btn"
@@ -639,8 +631,7 @@ export default function EmployeeSalesTargets() {
         >
           <Ionicons name="notifications-outline" size={16} color={Colors.primary} />
           <Text style={styles.auditLogBtnText}>Reminder</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
+        </TouchableOpacity><TouchableOpacity
           style={styles.auditLogBtn}
           onPress={() => router.push('/director/target-audit-log')}
           testID="open-target-audit-log-btn"
@@ -648,8 +639,7 @@ export default function EmployeeSalesTargets() {
         >
           <Ionicons name="time-outline" size={16} color={Colors.primary} />
           <Text style={styles.auditLogBtnText}>Audit Log</Text>
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {loading ? (
         <View style={styles.centerFill}>

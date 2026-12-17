@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { Person, initials } from '../../services/chat';
 
+import { TopBar } from '../../components/ui/TopBar';
 function usePeople(q: string) {
   const [rows, setRows] = useState<Person[] | null>(null);
   useEffect(() => {
@@ -69,8 +70,8 @@ export default function NewChat() {
   })).data.room_id);
   const tabs: [typeof tab, string, boolean][] = [['dm', 'Message a colleague', true], ['group', 'New group', !!caps?.can_create_group], ['channel', 'New channel', !!caps?.can_create_channel]];
   return (
-    <SafeAreaView style={s.container} testID="chat-new-screen">
-      <View style={s.header}><BackButton testID="chat-new-back" /><Text style={s.title}>New chat</Text></View>
+    <SafeAreaView style={s.container} testID="chat-new-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="New chat" />
       <View style={s.tabs}>
         {!caps && !err && <ActivityIndicator color={Colors.primary} testID="chat-new-tabs-loading" />}
         {!!(caps || err) && tabs.filter((t) => t[2]).map(([k, l]) => (

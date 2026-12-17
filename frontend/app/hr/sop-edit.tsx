@@ -20,6 +20,7 @@ import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface SOPStep {
   step_no: number;
   step_title: string;
@@ -257,7 +258,7 @@ export default function SOPEditPage() {
   // Show loading while auth is being checked
   if (isAuthLoading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={{ marginTop: 12, color: Colors.textSecondary }}>Loading...</Text>
@@ -269,11 +270,8 @@ export default function SOPEditPage() {
   // Check authorization after auth is loaded
   if (!['hr', 'superadmin', 'coo'].includes(user?.role || '')) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Access Denied</Text>
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Access Denied" />
         <View style={styles.accessDenied}>
           <Ionicons name="lock-closed" size={64} color={Colors.error} />
           <Text style={styles.accessDeniedText}>
@@ -286,7 +284,7 @@ export default function SOPEditPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -295,19 +293,13 @@ export default function SOPEditPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>
-          {isEditing ? 'Edit SOP' : 'Create New SOP'}
-        </Text>
-        {isEditing && (
+      <TopBar compact title={<>{isEditing ? 'Edit SOP' : 'Create New SOP'}</>} right={<HeaderActions>{isEditing && (
           <TouchableOpacity onPress={handleDelete} style={styles.deleteButton}>
             <Ionicons name="trash-outline" size={22} color={Colors.error} />
           </TouchableOpacity>
-        )}
-      </View>
+        )}</HeaderActions>} />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Basic Info Section */}

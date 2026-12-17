@@ -16,6 +16,7 @@ import { ReasonTypeModal, ReasonType } from '../../components/duty/ReasonTypeMod
 import { CoverModal } from '../../components/duty/CoverModal';
 import { CoverList, Cover } from '../../components/duty/CoverList';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // pt.418 — the planner: one day at a time, tap a staff member to set the duty; save / submit / approve / request changes
 type Staff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null };
 type Roster = { roster_id: string; branch: string; date_from: string; date_to: string; days: string[]; status: string; version?: number; entries: Record<string, Record<string, string>>; staff: Staff[]; shifts: Shift[]; min_headcount?: number; off_blocked_days?: string[]; comp_offs?: { employee_id: string; date: string; owed_dates?: string[] }[];
@@ -143,7 +144,7 @@ export default function RosterPlanner() {
     } finally { setBusy(''); }
   };
 
-  if (!r) return <SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
+  if (!r) return <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
   const st = STATUS[r.status] || ['#F1F5F9', '#475569', r.status];
   const warns = r.validation.warnings.filter((w: any) => w.kind !== 'thin' && w.kind !== 'wo_override'); // thin days + weekly-off overrides are drawn live in the bars / rows
   const dayEditable = !isPub || (r.can.edit_days || []).includes(day);
@@ -154,15 +155,11 @@ export default function RosterPlanner() {
   const changeWaiting = (sid: string) => openChanges.some((c) => (c.items || []).some((it: any) => it.employee_id === sid && it.date === day));
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton testID="dr-plan-back" />
-        <View style={{ flex: 1, alignItems: 'center' }}><Text style={styles.headerTitle}>{r.branch}</Text><Text style={styles.headerSub}>{dow(r.date_from)} {dnum(r.date_from)} → {dow(r.date_to)} {dnum(r.date_to)}{r.version ? ` · v${r.version}` : ''}</Text></View>
-        <View style={{ alignItems: 'flex-end', gap: 4 }}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>{r.branch}</>} sub={<>{dow(r.date_from)} {dnum(r.date_from)} → {dow(r.date_to)} {dnum(r.date_to)}{r.version ? ` · v${r.version}` : ''}</>} right={<HeaderActions><View style={{ alignItems: 'flex-end', gap: 4 }}>
           <View style={[styles.badge, { backgroundColor: st[0] }]}><Text style={[styles.badgeText, { color: st[1] }]} testID="dr-plan-status">{st[2]}</Text></View>
           {isPub && <Text style={styles.editCount} testID="dr-plan-edit-count">{r.edit_count ? `Edited ${r.edit_count}×` : 'Not edited'}</Text>}
-        </View>
-      </View>
+        </View></HeaderActions>} />
       {!!r.rejected_reason && r.status === 'rejected' && <View style={styles.rejectedBar} testID="dr-plan-rejected"><Text style={styles.rejectedText}>Rejected: {r.rejected_reason}</Text></View>}
       {isPub && !!r.revision && (
         <View style={[styles.revBar, r.revision.status === 'pending_director' && { backgroundColor: '#FEF3C7' }]} testID="dr-plan-revision">

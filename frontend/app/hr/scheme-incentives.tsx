@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface EmployeeSummary {
   employee_id: string;
   employee_name: string;
@@ -353,12 +354,8 @@ export default function SchemeIncentives() {
 
   if (!canAccess) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Scheme Incentives</Text>
-          <View style={{ width: 40 }} />
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Scheme Incentives" />
         <View style={styles.accessDenied}>
           <Ionicons name="lock-closed" size={64} color={Colors.textSecondary} />
           <Text style={styles.accessDeniedText}>Access Denied</Text>
@@ -368,15 +365,11 @@ export default function SchemeIncentives() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Scheme Incentives</Text>
-        <TouchableOpacity onPress={() => router.push('/scheme/payouts' as any)} style={[styles.addPaymentBtn, { marginRight: 6, backgroundColor: '#9D174D' }]} testID="si-payouts-link">
+      <TopBar compact title="Scheme Incentives" right={<HeaderActions><TouchableOpacity onPress={() => router.push('/scheme/payouts' as any)} style={[styles.addPaymentBtn, { marginRight: 6, backgroundColor: '#9D174D' }]} testID="si-payouts-link">
           <Ionicons name="calendar-outline" size={20} color={Colors.white} />
-        </TouchableOpacity>
-        <TouchableOpacity 
+        </TouchableOpacity><TouchableOpacity 
           onPress={() => {
             setPaymentData({ employee_id: '', amount: '', notes: '', incentive_type: 'manual' });
             setShowPaymentModal(true);
@@ -384,8 +377,7 @@ export default function SchemeIncentives() {
           style={styles.addPaymentBtn}
         >
           <Ionicons name="cash-outline" size={20} color={Colors.white} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Tabs */}
       <View style={styles.tabsContainer}>

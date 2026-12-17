@@ -17,6 +17,7 @@ import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const STATUS_STYLES: Record<string, { bg: string; text: string; icon: string }> = {
@@ -103,7 +104,7 @@ export default function AttendanceHistory() {
 
   if (loading && records.length === 0) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -112,13 +113,9 @@ export default function AttendanceHistory() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Attendance History</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Attendance History" />
 
       {/* Month Selector */}
       <View style={styles.monthSelector}>

@@ -9,6 +9,7 @@ import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { DelegationSheet } from '../../components/forms/DelegationSheet';
 
+import { TopBar } from '../../components/ui/TopBar';
 export interface RouteStep { type: string; label?: string; employee_id?: string; name?: string }
 export interface RouteTpl { route_id: string; name: string; description?: string; steps: RouteStep[]; summary: string }
 interface Person { employee_id: string; name: string; role?: string; branch_id?: string; department?: string }
@@ -154,7 +155,7 @@ export default function FormRoutes() {
 
   return (
     <SafeAreaView style={st.container} edges={['top']}>
-      <View style={st.header}><BackButton onPress={() => router.back()} /><Text style={st.title}>Review routes</Text><View style={{ width: 40 }} /></View>
+      <TopBar compact title="Review routes" onBack={() => router.back()} />
       {loading ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : (
         <ScrollView contentContainerStyle={{ padding: 16 }} showsVerticalScrollIndicator={false}>
           <Text style={st.intro}>Build the chain a filled form travels before HR sees it. Pick a route when you create a form; you can change a form's route any time.</Text>

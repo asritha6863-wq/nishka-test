@@ -9,6 +9,7 @@ import { api } from '../../services/api';
 import { MonthGrid, DayDetail, CODE_STYLE } from '../../components/attendance/MonthGrid';
 import { LateCard } from '../../components/attendance/LateCard';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const shift = (m: string, by: number) => { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 1 + by, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
@@ -35,8 +36,8 @@ export default function MyMonth() {
     ['AL', 'Leave', (t.AL || 0) + (t.SL || 0) + (t.OL || 0) + (t.UL || 0)], ['H', 'Holiday', t.H]] as const;
 
   return (
-    <SafeAreaView style={s.container} testID="my-month-screen">
-      <View style={s.header}><BackButton testID="my-month-back" /><Text style={s.title}>My Month</Text></View>
+    <SafeAreaView style={s.container} testID="my-month-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="My Month" />
       <ScrollView contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 50 }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />}>
         <View style={s.nav}>
           <TouchableOpacity onPress={() => setMonth(shift(month, -1))} style={s.navBtn} testID="my-month-prev"><Ionicons name="chevron-back" size={20} color={Colors.primary} /></TouchableOpacity>

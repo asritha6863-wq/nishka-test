@@ -20,6 +20,7 @@ import { BreakdownModal } from '../../components/sales/BreakdownModal';
 import { VelocityRadarModal, SaveViewDialog, RadarDrillModal, PivotModal } from '../../components/sales/SalesModals';
 import { UploadChecklistCard } from '../../components/sales/UploadChecklistCard';
 import { CustomRangeApply } from '../../components/sales/CustomRangeApply';
+import { TopBar } from '../../components/ui/TopBar';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 
@@ -581,21 +582,22 @@ export default function SalesTab() {
   }, [loadData, initialized, salesAllowed]);
   const onRefresh = () => { setRefreshing(true); loadData(); };
 
-  if (loading) return <SafeAreaView style={s.container}><View style={s.center}><ActivityIndicator size="large" color={Colors.primary}/></View></SafeAreaView>;
-  if (data?.access === 'none') return <SafeAreaView style={s.container}><View style={s.center}><Text style={s.emptyTitle}>No Access</Text><Text style={s.emptyText}>{data.reason}</Text></View></SafeAreaView>;
+  if (loading) return <SafeAreaView style={s.container} edges={['bottom', 'left', 'right']}><View style={s.center}><ActivityIndicator size="large" color={Colors.primary}/></View></SafeAreaView>;
+  if (data?.access === 'none') return <SafeAreaView style={s.container} edges={['bottom', 'left', 'right']}><View style={s.center}><Text style={s.emptyTitle}>No Access</Text><Text style={s.emptyText}>{data.reason}</Text></View></SafeAreaView>;
   // Block render until we know whether this user is allowed to see the
   // company-wide Sales tab. Prevents a flash of company turnover for
   // employees who land on /sales via a direct URL while the redirect to
   // /incentives is mid-flight.
-  if (salesAllowed === false) return <SafeAreaView style={s.container}><View style={s.center}><Text style={s.emptyTitle}>Redirecting…</Text><Text style={s.emptyText}>Loading your personal Incentives page.</Text></View></SafeAreaView>;
-  if (salesAllowed === null) return <SafeAreaView style={s.container}><View style={s.center}><ActivityIndicator size="large" color={Colors.primary}/></View></SafeAreaView>;
+  if (salesAllowed === false) return <SafeAreaView style={s.container} edges={['bottom', 'left', 'right']}><View style={s.center}><Text style={s.emptyTitle}>Redirecting…</Text><Text style={s.emptyText}>Loading your personal Incentives page.</Text></View></SafeAreaView>;
+  if (salesAllowed === null) return <SafeAreaView style={s.container} edges={['bottom', 'left', 'right']}><View style={s.center}><ActivityIndicator size="large" color={Colors.primary}/></View></SafeAreaView>;
 
   const kpi = data?.kpi || {};
   const lastDateFmt = data?.last_data_date ? data.last_data_date.split('-').reverse().join('/') : null;
   const canDrillDown = data?.access !== 'employee';
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView style={s.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Sales" />
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary}/>}>
         {/* v213.60 — Data coverage banner. Surfaces a yellow alert when
             gold and diamond data have diverged (e.g. user uploaded the
@@ -631,11 +633,10 @@ export default function SalesTab() {
         )}
 
         {/* Header */}
-        <View style={s.header} testID="sales-header">
-          <View style={s.headerRow}>
+        <TopBar compact title="Sales Dashboard" sub={<>{user?.display_name || user?.name}</>} back={false} right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}><View style={s.headerRow}>
             <View>
-              <Text style={s.headerTitle}>Sales Dashboard</Text>
-              <Text style={s.headerSub}>{user?.display_name || user?.name}</Text>
+              
+              
             </View>
             {lastDateFmt && (
               <TouchableOpacity
@@ -661,8 +662,7 @@ export default function SalesTab() {
             >
               <Text style={{fontSize:10,color:'#fff',fontWeight:'700'}}>📊 Pivot</Text>
             </TouchableOpacity>
-          </View>
-        </View>
+          </View></View>} />
 
         {/* Period: Custom | Month | Year */}
         <View style={s.periodRow} testID="period-selector">

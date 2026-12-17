@@ -8,6 +8,7 @@ import { BackButton } from '../components/BackButton';
 import { api } from '../services/api';
 import { PushAlertsCard } from '../components/PushAlertsCard';
 
+import { TopBar } from '../components/ui/TopBar';
 type Cat = { key: string; label: string; description: string };
 type Prefs = { push: Record<string, boolean>; whatsapp: Record<string, boolean> };
 
@@ -31,10 +32,7 @@ export default function AlertPreferences() {
   };
   return (
     <SafeAreaView style={styles.container} testID="alert-prefs">
-      <View style={styles.header}>
-        <BackButton testID="alert-prefs-back" />
-        <View style={{ flex: 1 }}><Text style={styles.title}>Alert preferences</Text><Text style={styles.sub}>Choose what reaches your phone and WhatsApp</Text></View>
-      </View>
+      <TopBar compact title="Alert preferences" sub="Choose what reaches your phone and WhatsApp" />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 60 }}>
         <PushAlertsCard showPrefsLink={false} />
         <View style={styles.info}><Ionicons name="notifications-outline" size={16} color="#1D4ED8" /><Text style={styles.infoTxt}>Everything always lands in the bell. Below you choose which families also pop up on your phone or arrive on WhatsApp.</Text></View>

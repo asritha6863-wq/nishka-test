@@ -15,6 +15,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { DateInput } from '../../components/DateInput';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 type Line = { line_id: string; description: string; brand: string; model: string; qty: string; unit: string; list_price: string; discount: string; item_id: string | null; item_match?: { name: string } | null };
 type Check = { ok?: boolean; problem?: string | null; vat_pct?: number; vat_extra?: boolean; doc_final?: number | null; printed_total?: number | null; notes?: string[]; second_look?: boolean };
 type Scan = {
@@ -235,14 +236,7 @@ export default function QuoteScanScreen() {
 
   return (
     <SafeAreaView style={styles.container} testID="quote-scan-screen">
-      <View style={styles.header}>
-        <BackButton testID="quote-scan-back" />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle} testID="quote-scan-title">{prId ? `Quotation for ${att?.number || 'the request'}` : 'Scan quotation → PO'}</Text>
-          <Text style={styles.headerSub}>{prId ? 'Check the price read for each item · attached to the request' : scan && scan.status === 'pending' ? (scan.direct_po ? 'Check what was read · the PO is created at once' : 'Check what was read · goes for approval, PO raised automatically') : 'Supplier quotation PDF or photo → purchase order'}</Text>
-        </View>
-        {!!scanId && !result && !prId && <TouchableOpacity onPress={clearScan} testID="quote-scan-all"><Text style={styles.link}>All scans</Text></TouchableOpacity>}
-      </View>
+      <TopBar compact title={<>{prId ? `Quotation for ${att?.number || 'the request'}` : 'Scan quotation → PO'}</>} sub={<>{prId ? 'Check the price read for each item · attached to the request' : scan && scan.status === 'pending' ? (scan.direct_po ? 'Check what was read · the PO is created at once' : 'Check what was read · goes for approval, PO raised automatically') : 'Supplier quotation PDF or photo → purchase order'}</>} right={<HeaderActions>{!!scanId && !result && !prId && <TouchableOpacity onPress={clearScan} testID="quote-scan-all"><Text style={styles.link}>All scans</Text></TouchableOpacity>}</HeaderActions>} />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 80, gap: 12 }} keyboardShouldPersistTaps="handled">
         {!!error && <Text style={styles.err} testID="quote-scan-error">{error}</Text>}
         {result ? (

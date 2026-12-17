@@ -18,6 +18,7 @@ import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'
@@ -190,20 +191,16 @@ export default function DistributeTargets() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 40 }} />
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton testID="back-button" />
-        <Text style={styles.headerTitle}>Distribute Targets</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Distribute Targets" />
 
       {message && (
         <View style={[styles.messageBar, message.type === 'success' ? styles.successBar : styles.errorBar]}>

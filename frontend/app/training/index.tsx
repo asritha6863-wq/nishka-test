@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 import { api, openAuthedUrl } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Row = { ticket_id: string; title?: string; date: string; time?: string; place?: string; note?: string; trainer_name: string; planner_name: string; role: 'trainer' | 'staff'; state: string; staff: number; rate: boolean; certificate?: boolean };
 type Home = { calendar: boolean; start: boolean; planner_name: string; today: string; coming: Row[]; earlier: Row[] };
 
@@ -84,10 +85,7 @@ export default function TrainingHomeScreen() {
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
-      <View style={s.header}>
-        <BackButton />
-        <Text style={s.title}>Training</Text>
-      </View>
+      <TopBar compact title="Training" />
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" testID="training-home"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
         {!data && !error && <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />}

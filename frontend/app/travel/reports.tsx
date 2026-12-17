@@ -10,6 +10,7 @@ import { api, openAuthedUrl } from '../../services/api';
 import { st, Chips, Amt, Pill, ddmmyyyy, apiBase, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar } from '../../components/ui/TopBar';
 const BASIS = [{ key: 'spend_aed', label: 'Spend (bill, else booking)' }, { key: 'paid_aed', label: 'Paid bills' }, { key: 'booked_aed', label: 'Booking actuals' }];
 const ATTR = [{ key: 'traveler', label: "Traveler's department" }, { key: 'requester', label: "Requester's department" }];
 const GROUPS = [{ key: 'by_month', label: 'Month', field: 'month' }, { key: 'by_department', label: 'Department', field: 'department' }, { key: 'by_cost_center', label: 'Cost center', field: 'cost_center' }, { key: 'by_project', label: 'Project', field: 'project' }, { key: 'by_destination', label: 'Destination', field: 'destination' }];
@@ -36,12 +37,8 @@ export default function TravelReports() {
   const max = Math.max(1, ...rows.map((r) => r[basis] || 0));
   const t = d?.totals || {};
   return (
-    <SafeAreaView style={st.container} testID="travel-reports">
-      <View style={st.header}>
-        <BackButton testID="reports-back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
-        <View style={{ flex: 1 }}><Text style={st.headerTitle}>Travel spend</Text><Text style={st.headerSub}>Consolidated to UAE Dirham</Text></View>
-        <DownloadOnly><TouchableOpacity onPress={() => openAuthedUrl(`${apiBase()}/travel/reports/spend.xlsx?frm=${frm}&to=${to}&attribution=${attr}`)} style={{ padding: 6 }} testID="reports-export"><Ionicons name="download-outline" size={22} color={TRAVEL_BLUE} /></TouchableOpacity></DownloadOnly>
-      </View>
+    <SafeAreaView style={st.container} testID="travel-reports" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Travel spend" sub="Consolidated to UAE Dirham" onBack={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}><DownloadOnly><TouchableOpacity onPress={() => openAuthedUrl(`${apiBase()}/travel/reports/spend.xlsx?frm=${frm}&to=${to}&attribution=${attr}`)} style={{ padding: 6 }} testID="reports-export"><Ionicons name="download-outline" size={22} color={TRAVEL_BLUE} /></TouchableOpacity></DownloadOnly></View>} />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
         <View style={[st.card, { gap: 8 }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

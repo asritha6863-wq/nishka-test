@@ -20,6 +20,7 @@ import { BackButton } from '../../components/BackButton';
 import { RoutePicker } from '../../components/forms/RoutePicker';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface CustomOption {
   label: string;
   marks: string;
@@ -284,11 +285,8 @@ export default function CreateForm() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton onPress={handleBack} testID="back-button" />
-        <Text style={styles.headerTitle}>Create New Form</Text>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Create New Form" onBack={handleBack} />
 
       {/* Success Message */}
       {successState.show && (

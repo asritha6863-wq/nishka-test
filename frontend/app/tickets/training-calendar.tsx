@@ -12,6 +12,7 @@ import { trainingDay } from '../../components/tickets/TrainingPanel';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Item = { ticket_id: string; title?: string; requester?: string; store?: string; planner_name: string; mine: boolean; note?: string; staff?: number; state?: string; attended?: number | null; invited?: number | null;
   time?: string; place?: string; trainer_name?: string; clash?: { ticket_id: string; why: string }[]; rating?: number | null; answers?: number; to_rebook?: number };
 type Day = { date: string; clash: boolean; items: Item[] };
@@ -76,13 +77,9 @@ export default function TrainingCalendarScreen() {
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
-      <View style={s.header}>
-        <BackButton />
-        <Text style={s.title}>Training calendar</Text>
-        <TouchableOpacity style={s.report} onPress={() => router.push('/tickets/training-report' as any)} testID="training-report-link">
+      <TopBar compact title="Training calendar" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}><TouchableOpacity style={s.report} onPress={() => router.push('/tickets/training-report' as any)} testID="training-report-link">
           <Ionicons name="bar-chart-outline" size={15} color={Colors.primary} /><Text style={s.reportTxt}>Attendance report</Text>
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></View>} />
       <ScrollView contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />} testID="training-calendar">
         {!data && !error && <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />}
         {!!error && <Text style={s.error} testID="training-cal-error">{error}</Text>}

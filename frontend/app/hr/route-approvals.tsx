@@ -10,6 +10,7 @@ import { api } from '../../services/api';
 import { RouteApprovals } from '../../components/forms/RouteApprovals';
 import { DelegationSheet } from '../../components/forms/DelegationSheet';
 
+import { TopBar } from '../../components/ui/TopBar';
 // pt.479 — "Forms awaiting your approval": reachable by every role (managers / directors / HR have no Assessments tab)
 export default function RouteApprovalsScreen() {
   const router = useRouter();
@@ -29,11 +30,7 @@ export default function RouteApprovalsScreen() {
 
   return (
     <SafeAreaView style={st.safe} edges={['top']}>
-      <View style={st.header}>
-        <BackButton />
-        <Text style={st.title}>Awaiting my approval</Text>
-        <TouchableOpacity onPress={() => setAway(true)} style={st.awayBtn} testID="route-away-btn"><Ionicons name="airplane-outline" size={18} color={Colors.primary} /></TouchableOpacity>
-      </View>
+      <TopBar compact title="Awaiting my approval" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}><TouchableOpacity onPress={() => setAway(true)} style={st.awayBtn} testID="route-away-btn"><Ionicons name="airplane-outline" size={18} color={Colors.primary} /></TouchableOpacity></View>} />
       {away && user?.employee_id && <DelegationSheet employeeId={user.employee_id} employeeName={user.name} canPickEmployee={['hr', 'superadmin'].includes(user.role || '') || user.employee_id === '007'} onClose={() => setAway(false)} onChanged={load} />}
       <ScrollView contentContainerStyle={st.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="route-approvals-screen">
         {loading ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : items.length ? (

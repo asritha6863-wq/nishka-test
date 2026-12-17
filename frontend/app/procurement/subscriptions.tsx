@@ -14,6 +14,7 @@ import { api } from '../../services/api';
 import { openRequest } from '../../components/procurement/shared';
 import { SubscriptionSpend } from '../../components/procurement/SubscriptionSpend';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface Bill { pr_id: string; number: string; status: string }
 interface Sub {
   sub_id: string; number: string; name: string; supplier_name?: string; amount_incl_vat: number; currency: string; branch?: string; bill_day: number; mode: string; mode_label: string;
@@ -114,13 +115,9 @@ export default function SubscriptionsScreen() {
   const t = d?.totals;
   return (
     <SafeAreaView style={styles.container} testID="subscriptions-screen">
-      <View style={styles.header}>
-        <BackButton testID="subscriptions-back" />
-        <View style={{ flex: 1 }}><Text style={styles.headerTitle}>Subscriptions</Text><Text style={styles.headerSub}>Apps and services paid regularly · raise the bill with one tap</Text></View>
-        <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/procurement/subscription-form' as any)} testID="subscriptions-add">
+      <TopBar compact title="Subscriptions" sub="Apps and services paid regularly · raise the bill with one tap" right={<HeaderActions><TouchableOpacity style={styles.addBtn} onPress={() => router.push('/procurement/subscription-form' as any)} testID="subscriptions-add">
           <Ionicons name="add" size={16} color="#fff" /><Text style={styles.addTxt}>Add</Text>
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
       <View style={styles.tabs}>
         {([['list', 'Subscriptions'], ['spend', 'Spend by month']] as ['list' | 'spend', string][]).map(([k, lbl]) => (
           <TouchableOpacity key={k} style={[styles.tab, tab === k && styles.tabOn]} onPress={() => setTab(k)} testID={`subscriptions-tab-${k}`}><Text style={[styles.tabTxt, tab === k && styles.tabTxtOn]}>{lbl}</Text></TouchableOpacity>

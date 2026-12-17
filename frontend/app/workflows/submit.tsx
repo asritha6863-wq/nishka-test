@@ -9,6 +9,7 @@ import { workflowAPI } from '../../services/api';
 import { FormField } from '../../constants/workflowHelpers';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 export default function SubmitRequest() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
@@ -100,13 +101,8 @@ export default function SubmitRequest() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <BackButton onPress={() => (selected ? setSelected(null) : router.back())} />
-          <Text style={styles.headerTitle}>{selected ? selected.name : 'New Request'}</Text>
-        </View>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>{selected ? selected.name : 'New Request'}</>} onBack={() => (selected ? setSelected(null) : router.back())} />
 
       <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 60 }}>
         {loading ? (

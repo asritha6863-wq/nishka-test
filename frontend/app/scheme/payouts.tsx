@@ -15,6 +15,7 @@ import { useAuthStore } from '../../store/authStore';
 import { isoToDisplayDate } from '../../utils/dateFormat';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const fmt = (n: number) => Math.round(n || 0).toLocaleString();
 const fmt2 = (n: number) => (n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const notify = (title: string, msg: string) => { if (Platform.OS === 'web') window.alert(`${title}\n\n${msg}`); else Alert.alert(title, msg); };
@@ -126,13 +127,9 @@ export default function SchemePayoutsPage() {
 
   return (
     <SafeAreaView style={styles.container} testID="scheme-payouts-page">
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.title}>Scheme Payouts</Text>
-        <TouchableOpacity onPress={() => router.push('/scheme/customers' as any)} style={styles.hdrBtn} testID="sp-customers-link">
+      <TopBar compact title="Scheme Payouts" right={<HeaderActions><TouchableOpacity onPress={() => router.push('/scheme/customers' as any)} style={styles.hdrBtn} testID="sp-customers-link">
           <Ionicons name="people-outline" size={16} color={Colors.primary} /><Text style={styles.hdrBtnText}>Customers</Text>
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
       <View style={styles.tabs}>
         {(['runs', 'policy', 'trend'] as const).map(t => (
           <TouchableOpacity key={t} onPress={() => { setTab(t); if (t === 'trend' && !trend) loadTrend(); }} style={[styles.tab, tab === t && styles.tabActive]} testID={`sp-tab-${t}`}>

@@ -20,6 +20,7 @@ import * as DocumentPicker from 'expo-document-picker';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 const CATEGORIES = [
   { key: 'store_operations', label: 'Store Operations' },
   { key: 'sales', label: 'Sales' },
@@ -227,13 +228,9 @@ export default function SOPFromPDFPage() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton testID="back-button" />
-        <Text style={styles.headerTitle}>Generate SOP from PDF</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Generate SOP from PDF" />
 
       <ScrollView style={styles.scrollView} contentContainerStyle={{ paddingBottom: 100 }}>
         {/* Upload Section */}

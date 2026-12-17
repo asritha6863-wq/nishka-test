@@ -17,6 +17,7 @@ import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface SOPStep {
   step_no: number;
   step_title: string;
@@ -136,7 +137,7 @@ export default function SOPDetailPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading SOP...</Text>
@@ -147,11 +148,8 @@ export default function SOPDetailPage() {
 
   if (!sop) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>SOP Not Found</Text>
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="SOP Not Found" />
         <View style={styles.errorContainer}>
           <Ionicons name="alert-circle-outline" size={64} color={Colors.error} />
           <Text style={styles.errorText}>This SOP could not be found.</Text>
@@ -166,16 +164,12 @@ export default function SOPDetailPage() {
   const categoryColor = getCategoryColor(sop.category);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <View style={styles.headerContent}>
+      <TopBar compact title={<>{sop.title}</>} right={<HeaderActions><View style={styles.headerContent}>
           <Text style={styles.sopCode}>{sop.sop_code}</Text>
-          <Text style={styles.headerTitle} numberOfLines={1}>{sop.title}</Text>
-        </View>
-        {/* Edit button for HR/Admin */}
-        {['hr', 'superadmin', 'coo'].includes(user?.role || '') && (
+          
+        </View>{['hr', 'superadmin', 'coo'].includes(user?.role || '') && (
           <View style={styles.adminButtons}>
             <TouchableOpacity 
               onPress={() => router.push(`/hr/sop-report?sop_code=${sop.sop_code}`)}
@@ -192,8 +186,7 @@ export default function SOPDetailPage() {
               <Ionicons name="create-outline" size={22} color={Colors.primary} />
             </TouchableOpacity>
           </View>
-        )}
-      </View>
+        )}</HeaderActions>} />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* SOP Info Card */}

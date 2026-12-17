@@ -11,6 +11,7 @@ import { apiBase } from '../../components/assets/shared';
 import Colors from '../../constants/Colors';
 import { api, openAuthedUrl } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Person = { employee_id: string; name: string; stars?: number | null; rebooked_to?: string | null; attended?: number; missed?: number };
 type Training = { ticket_id: string; title?: string; day: string; time?: string; place?: string; trainer: string; trainer_id?: string; invited: number; attended: Person[]; absent: Person[]; rating?: number | null; answers: number };
 type Data = { month: string; label: string; trainings: Training[]; totals: { trainings: number; attended: number; missed: number; rate: number | null }; people: Person[] };
@@ -44,7 +45,7 @@ export default function TrainingReportScreen() {
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
-      <View style={s.header}><BackButton /><Text style={s.title}>Training attendance</Text></View>
+      <TopBar compact title="Training attendance" />
       <ScrollView contentContainerStyle={s.body} testID="training-report">
         <View style={s.monthBar}>
           <TouchableOpacity onPress={() => go(shift(month, -1))} style={s.arrow} testID="training-report-prev"><Ionicons name="chevron-back" size={20} color={Colors.textPrimary} /></TouchableOpacity>

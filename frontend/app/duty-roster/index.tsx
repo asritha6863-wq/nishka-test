@@ -12,6 +12,7 @@ import { BackButton } from '../../components/BackButton';
 import { SwapList, Swap } from '../../components/duty/SwapList';
 import { SwapSummary } from '../../components/duty/SwapSummary';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // pt.418 — Duty Roster module in the app: store managers plan, Store Directors approve, swaps get decided — same APIs as the portal
 type Me = { employee_id: string; can_plan: boolean; view_all: boolean; is_owner: boolean; is_hr: boolean; maker_stores: string[]; approver_stores: string[]; stores: string[]; can_hr_approve: boolean; pending: { rosters: number; changes: number; swaps: number }; off_blocked_days?: string[] };
 type RosterSum = { roster_id: string; branch: string; date_from: string; date_to: string; status: string; version?: number; staff_count: number; created_by_name?: string; rejected_reason?: string; change_count?: number; edit_count?: number; revision_status?: string | null; revision_by?: string | null };
@@ -132,14 +133,10 @@ export default function DutyRosterHome() {
     } finally { setCreating(false); }
   };
 
-  if (loading) return <SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
+  if (loading) return <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton testID="dr-back" />
-        <Text style={styles.headerTitle}>Duty Roster</Text>
-        <TouchableOpacity onPress={() => router.push('/attendance/my-roster' as any)} testID="dr-my-duty"><Ionicons name="person-circle-outline" size={26} color={Colors.primary} /></TouchableOpacity>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Duty Roster" right={<HeaderActions><TouchableOpacity onPress={() => router.push('/attendance/my-roster' as any)} testID="dr-my-duty"><Ionicons name="person-circle-outline" size={26} color={Colors.primary} /></TouchableOpacity></HeaderActions>} />
       {denied || !me ? (
         <View style={styles.center} testID="dr-denied"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.emptyTitle}>No roster authority yet</Text><Text style={styles.emptySub}>Ask HR or the owner to tick Duty Roster for you in Portal Access, or to list you as planner for your store.</Text></View>
       ) : (

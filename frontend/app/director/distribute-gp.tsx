@@ -16,6 +16,7 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 interface Branch { branch_id: string; name: string; }
@@ -180,12 +181,8 @@ export default function DistributeGP() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton testID="back-button" />
-        <Text style={styles.headerTitle}>Distribute GP to Team</Text>
-        <View style={{ width: 40 }} />
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Distribute GP to Team" />
 
       {message && (
         <View style={[styles.messageBar, message.type === 'success' ? styles.successBar : message.type === 'error' ? styles.errorBar : styles.infoBar]}>

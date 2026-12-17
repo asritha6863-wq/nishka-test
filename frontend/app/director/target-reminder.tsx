@@ -21,6 +21,7 @@ import { MissingTargetList, GapData, GapPerson } from '../../components/sales/Mi
 import { SetGpTargetBox } from '../../components/sales/SetGpTargetBox';
 import { TargetSaveReceipt, Receipt } from '../../components/sales/TargetSaveReceipt';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const HQ_ROLES = ['superadmin', 'coo', 'md', 'chairman', 'hr', 'hod'];
 
@@ -166,14 +167,8 @@ export default function TargetReminderPage() {
   const otherNeeds = useGaps ? needs.filter(n => !gapIds.has(String(n.employee_id))) : needs;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Target Reminder</Text>
-          <Text style={styles.headerSub}>{periodLabel} · who still needs a GP target</Text>
-        </View>
-        <TouchableOpacity
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Target Reminder" sub={<>{periodLabel} · who still needs a GP target</>} right={<HeaderActions><TouchableOpacity
           style={[styles.emailBtn, emailBusy && { opacity: 0.6 }]}
           onPress={emailReminder}
           disabled={emailBusy}
@@ -182,8 +177,7 @@ export default function TargetReminderPage() {
           {emailBusy ? <ActivityIndicator size="small" color="#fff" /> : (
             <><Ionicons name="mail-outline" size={14} color="#fff" /><Text style={styles.emailBtnText}>Email me</Text></>
           )}
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {loading ? (
         <View style={styles.centerFill}><ActivityIndicator size="large" color={Colors.primary} /></View>

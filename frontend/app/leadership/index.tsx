@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
 import Colors from '../../constants/Colors';
 
+import { TopBar } from '../../components/ui/TopBar';
 const REPORTS = [
   { key: 'gp-alerts', icon: 'alert-circle-outline', color: '#DC2626', title: 'GP Alerts Centre', sub: 'Gold gross-profit anomalies and month-on-month trends', route: '/leadership/gp-alerts' },
   { key: 'gold-analysis', icon: 'analytics-outline', color: '#B45309', title: 'Gold Sales Analysis', sub: 'GP % by branch, purity and year', route: '/leadership/gold-analysis' },
@@ -17,10 +18,7 @@ export default function LeadershipReportsScreen() {
   const router = useRouter();
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
-      <View style={s.header}>
-        <BackButton />
-        <Text style={s.title}>Leadership Reports</Text>
-      </View>
+      <TopBar compact title="Leadership Reports" />
       <ScrollView contentContainerStyle={s.body} testID="leadership-reports">
         {REPORTS.map((r) => (
           <TouchableOpacity key={r.key} style={s.item} onPress={() => router.push(r.route as any)} testID={`leadership-report-${r.key}`}>

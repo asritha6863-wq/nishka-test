@@ -4,6 +4,7 @@ import React from 'react';
 import { View, ScrollView, RefreshControl, StyleSheet } from 'react-native';
 import { TopBar } from './TopBar';
 import UI from '../../constants/ui';
+import { useFullPage } from './pageFrame';
 
 type Props = {
   title: string; sub?: string; children: React.ReactNode; refreshing?: boolean; onRefresh?: () => void;
@@ -13,6 +14,7 @@ type Props = {
 };
 
 export function ScreenShell({ title, sub, children, refreshing, onRefresh, width = 900, pad = 16, right, testID }: Props) {
+  useFullPage();   // it centres its own column under a full-width header
   return (
     <View style={s.page} testID={testID}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 60 }} showsVerticalScrollIndicator={false}

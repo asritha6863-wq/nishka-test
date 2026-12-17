@@ -6,6 +6,7 @@ import { BackButton } from '../components/BackButton';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 
+import { TopBar } from '../components/ui/TopBar';
 // Fallbacks only used if masters API fails
 const FALLBACK_NATIONALITIES = ['EMIRATI','INDIAN','FILIPINO','PAKISTANI','BANGLADESHI','OTHER'];
 const FALLBACK_RELIGIONS = ['ISLAM','CHRISTIANITY','HINDUISM','BUDDHISM','OTHER','PREFER NOT TO SAY'];
@@ -399,7 +400,7 @@ export default function EditProfile() {
     return (
       <SafeAreaView style={s.container}>
         <ScrollView style={s.scroll}>
-          <View style={s.header}><BackButton /><Text style={s.title}>Edit Profile</Text></View>
+          <TopBar compact title="Edit Profile" />
           <View style={s.pendingCard}>
             <Text style={s.pendingTitle}>Pending Review</Text>
             <Text style={s.pendingText}>You already have a profile update waiting for HR approval.</Text>
@@ -421,11 +422,7 @@ export default function EditProfile() {
   return (
     <SafeAreaView style={s.container}>
       <ScrollView style={s.scroll} keyboardShouldPersistTaps="handled">
-        <View style={s.header}>
-          <BackButton />
-          <Text style={s.title}>Edit Profile</Text>
-          <Text style={s.subtitle}>{isSuperAdmin ? 'Changes will be saved directly' : 'Changes will be sent to HR for approval'}</Text>
-        </View>
+        <TopBar compact title="Edit Profile" sub={<>{isSuperAdmin ? 'Changes will be saved directly' : 'Changes will be sent to HR for approval'}</>} />
 
         <View style={s.card}>
           <Text style={s.sectionLabel}>Name (As Per Passport)</Text>

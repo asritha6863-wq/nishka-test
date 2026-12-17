@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Tk = { ticket_id: string; type_name?: string; title?: string; status?: string; at?: string; raised_by?: string };
 type Fines = { mistakes: number; warnings_left: number; fines_total: number; month_fines: number; next_fine: number };
 type Person = { rank: number; employee_id: string; name: string; designation?: string; store: string; count: number; amount: number; by_type: { code: string; name: string; count: number }[]; tickets: Tk[]; fines?: Fines | null };
@@ -75,8 +76,8 @@ export default function MistakesReportScreen() {
   useEffect(() => { setLoading(true); load(); }, [load]);
 
   return (
-    <SafeAreaView style={s.container} testID="mistakes-screen">
-      <View style={s.header}><BackButton /><Text style={s.headerTitle}>Mistakes report</Text><View style={{ width: 40 }} /></View>
+    <SafeAreaView style={s.container} testID="mistakes-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Mistakes report" />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips} style={{ flexGrow: 0 }}>
         {PERIODS.map((p) => <Chip key={p} on={days === p} label={p === 365 ? '1 year' : `${p} days`} onPress={() => setDays(p)} id={`mistakes-days-${p}`} />)}
       </ScrollView>

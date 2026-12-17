@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 // All possible sub-tabs for Forms Hub
 const ALL_FORMS_TABS = [
   { key: 'status', label: 'Status', icon: 'checkmark-circle-outline', perm: ['forms', 'view'] },
@@ -101,7 +102,7 @@ export default function FormsHubPage() {
   // Show loading while auth is being hydrated
   if (authLoading || loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading Forms Hub...'}</Text>
@@ -116,13 +117,9 @@ export default function FormsHubPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Forms & Reviews</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Forms & Reviews" />
 
       {/* Sub-tabs */}
       <View style={styles.tabContainer}>

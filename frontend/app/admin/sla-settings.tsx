@@ -19,6 +19,7 @@ import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface PriorityConfig {
   response_hours: number;
   resolution_hours: number;
@@ -132,7 +133,7 @@ export default function SLASettingsPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <ActivityIndicator size="large" color={Colors.primary} />
       </SafeAreaView>
     );
@@ -146,18 +147,14 @@ export default function SLASettingsPage() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>SLA Settings</Text>
-        <TouchableOpacity onPress={saveSettings} style={styles.saveButton} disabled={saving}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="SLA Settings" right={<HeaderActions><TouchableOpacity onPress={saveSettings} style={styles.saveButton} disabled={saving}>
           {saving ? (
             <ActivityIndicator size="small" color="#fff" />
           ) : (
             <Text style={styles.saveButtonText}>Save</Text>
           )}
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Priority SLA Configuration */}

@@ -10,6 +10,7 @@ import { api } from '../../services/api';
 import { st, notify, openFile, postFile, TRAVEL_BLUE, ddmmyyyy } from '../../components/travel/shared';
 import { ProfileForm, EMPTY_PROFILE, cleanProfile, Profile } from '../../components/travel/ProfileForm';
 
+import { TopBar } from '../../components/ui/TopBar';
 export default function TravelProfile() {
   const [data, setData] = useState<any>(null);
   const [p, setP] = useState<Profile>(EMPTY_PROFILE);
@@ -31,11 +32,11 @@ export default function TravelProfile() {
       await load();
     } catch (e: any) { notify('Upload failed', e?.response?.data?.detail || 'Could not upload'); } finally { setBusy(null); }
   };
-  if (!data) return <SafeAreaView style={st.container}><ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /></SafeAreaView>;
+  if (!data) return <SafeAreaView style={st.container} edges={['bottom', 'left', 'right']}><ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /></SafeAreaView>;
   const files: any[] = data.files || [];
   return (
-    <SafeAreaView style={st.container} testID="travel-profile">
-      <View style={st.header}><BackButton testID="travel-profile-back" /><View style={{ flex: 1 }}><Text style={st.headerTitle}>My traveler profile</Text><Text style={st.headerSub}>{data.name} · {data.employee_id} · {data.department || '—'} · {data.country}</Text></View></View>
+    <SafeAreaView style={st.container} testID="travel-profile" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="My traveler profile" sub={<>{data.name} · {data.employee_id} · {data.department || '—'} · {data.country}</>} />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
         {data.source === 'employee_master' && <View style={st.info}><Text style={st.infoTxt}>Pre-filled from your HR record — check every field against your passport and save.</Text></View>}
         {data.missing?.length > 0 && <View style={st.warn}><Text style={st.warnTxt}>Missing: {data.missing.map((m: string) => m.replace(/_/g, ' ')).join(', ')}</Text></View>}

@@ -13,6 +13,7 @@ import { Totals, TypeGrid, PeopleList, ValuationCard, Summary } from '../../comp
 import { DigestCard } from '../../components/assets/DigestCard';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const STATUS_CHIPS = [
   { key: null, label: 'All' }, { key: 'in_stock', label: 'In stock' }, { key: 'assigned', label: 'Assigned' }, { key: 'pending_receipt', label: 'Awaiting receipt' },
   { key: 'in_repair', label: 'In repair' }, { key: 'retired', label: 'Retired' },
@@ -53,28 +54,19 @@ export default function AssetsHome() {
 
   return (
     <SafeAreaView style={styles.container} testID="assets-screen">
-      <View style={styles.header}>
-        <BackButton testID="assets-back" />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>IT Assets</Text>
-          <Text style={styles.headerSub}>Laptops, desktops, mobiles, SIMs, cameras — who has what, what it's worth</Text>
-        </View>
-        {(manage || me?.caps?.view_all) && (
+      <TopBar compact title="IT Assets" sub="Laptops, desktops, mobiles, SIMs, cameras — who has what, what it's worth" right={<HeaderActions>{(manage || me?.caps?.view_all) && (
           <TouchableOpacity style={styles.gear} onPress={() => router.push('/it-assets/scan' as any)} testID="assets-scan-btn">
             <Ionicons name="scan-outline" size={18} color={ASSET_TEAL} />
           </TouchableOpacity>
-        )}
-        {(manage || me?.caps?.view_all) && (
+        )}{(manage || me?.caps?.view_all) && (
           <TouchableOpacity style={styles.gear} onPress={() => router.push('/it-assets/settings' as any)} testID="assets-settings-btn">
             <Ionicons name="settings-outline" size={18} color={ASSET_TEAL} />
           </TouchableOpacity>
-        )}
-        {manage && (
+        )}{manage && (
           <TouchableOpacity style={styles.newBtn} onPress={() => router.push('/it-assets/new' as any)} testID="assets-new-btn">
             <Ionicons name="add" size={18} color="#fff" /><Text style={styles.newTxt}>Add</Text>
           </TouchableOpacity>
-        )}
-      </View>
+        )}</HeaderActions>} />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
         {loading && !summary ? <ActivityIndicator color={ASSET_TEAL} style={{ marginTop: 40 }} /> : summary && (
           <>

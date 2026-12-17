@@ -23,6 +23,7 @@ import { SendBackSheet } from '../../components/forms/SendBackSheet';
 import { showAlert } from '../../utils/dialog';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface ResponseData {
   response_id?: string;
   employee_id: string;
@@ -161,7 +162,7 @@ export default function FormResponsesPage() {
 
   if (authLoading || loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading responses...</Text>
@@ -175,13 +176,9 @@ export default function FormResponsesPage() {
   return (
     <SafeAreaView style={styles.container} data-testid="form-responses-page">
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Form Responses</Text>
-        <DownloadOnly><TouchableOpacity onPress={handleDownloadExcel} style={styles.downloadButton}>
+      <TopBar compact title="Form Responses" right={<HeaderActions><DownloadOnly><TouchableOpacity onPress={handleDownloadExcel} style={styles.downloadButton}>
           <Ionicons name="download-outline" size={22} color={Colors.primary} />
-        </TouchableOpacity></DownloadOnly>
-      </View>
+        </TouchableOpacity></DownloadOnly></HeaderActions>} />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Form Info */}

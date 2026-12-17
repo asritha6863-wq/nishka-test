@@ -21,6 +21,7 @@ import { RecallFormSheet } from '../../components/forms/RecallFormSheet';
 import { Ionicons } from '@expo/vector-icons';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar } from '../../components/ui/TopBar';
 export default function FormsList() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -197,7 +198,7 @@ export default function FormsList() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -206,11 +207,8 @@ export default function FormsList() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton onPress={handleBack} />
-        <Text style={styles.headerTitle}>All Forms</Text>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="All Forms" onBack={handleBack} />
 
       {/* Message Banner */}
       {message && (

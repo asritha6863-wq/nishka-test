@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface Row {
   salesperson: string;
   branches: string[];
@@ -115,14 +116,8 @@ export default function DiscountLeaderboard() {
   const topDiscounter = useMemo(() => rows[0] || null, [rows]);
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Discount Leaderboard</Text>
-          <Text style={styles.headerSub}>Top discounters from gold sales</Text>
-        </View>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Discount Leaderboard" sub="Top discounters from gold sales" />
 
       {loading ? (
         <View style={styles.centerFill}>

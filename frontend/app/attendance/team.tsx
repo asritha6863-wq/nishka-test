@@ -18,6 +18,7 @@ import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 export default function TeamAttendance() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
@@ -70,7 +71,7 @@ export default function TeamAttendance() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -79,13 +80,9 @@ export default function TeamAttendance() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Team Attendance</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Team Attendance" />
 
       {/* Summary Row */}
       <View style={styles.summaryRow}>

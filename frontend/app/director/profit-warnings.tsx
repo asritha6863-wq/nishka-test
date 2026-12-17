@@ -10,6 +10,7 @@ import { Aed } from '../../components/Aed';
 import { ProfitWarningRow, type FlagRow } from '../../components/sales/ProfitWarningRow';
 import { confirmDialog, showAlert } from '../../utils/dialog';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const money = (v: number) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 type Data = {
@@ -90,13 +91,7 @@ export default function ProfitWarningsPage() {
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
-      <View style={s.header}>
-        <BackButton onPress={() => router.back()} />
-        <View style={{ flex: 1 }}>
-          <Text style={s.title} testID="pw-title">Profit warnings</Text>
-          <Text style={s.subtitle}>Capped bills — not counted in GP or incentives until reviewed{data ? ` · cap ${data.cap_pct}%` : ''}</Text>
-        </View>
-      </View>
+      <TopBar compact title="Profit warnings" sub={<>Capped bills — not counted in GP or incentives until reviewed{data ? ` · cap ${data.cap_pct}%` : ''}</>} onBack={() => router.back()} />
       <View style={s.filterRow}>
         <TouchableOpacity onPress={() => adjustMonth(-1)} style={s.navBtn} testID="pw-prev-month"><Ionicons name="chevron-back" size={18} color={Colors.textPrimary} /></TouchableOpacity>
         <Text style={s.monthLabel} testID="pw-period">{mode === 'month' ? `${MONTHS[month - 1]} ${year}` : (data?.label || '…')}</Text>

@@ -11,6 +11,7 @@ import { analyticsAPI, alertsAPI, authedUrl } from '../../services/api';
 import Colors from '../../constants/Colors';
 import { Linking } from 'react-native';
 import { DownloadOnly } from '../../components/DownloadOnly';
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 
 const API_BASE = process.env.EXPO_PUBLIC_API_URL || '';
 
@@ -137,7 +138,7 @@ export default function AnalyticsTab() {
   // ── Loading state ──
   if (loading) {
     return (
-      <SafeAreaView style={s.container}>
+      <SafeAreaView style={s.container} edges={['bottom', 'left', 'right']}>
         <View style={s.center}><ActivityIndicator size="large" color={Colors.primary} /></View>
       </SafeAreaView>
     );
@@ -145,7 +146,7 @@ export default function AnalyticsTab() {
 
   if (!data) {
     return (
-      <SafeAreaView style={s.container}>
+      <SafeAreaView style={s.container} edges={['bottom', 'left', 'right']}>
         <View style={s.center}>
           <Ionicons name="alert-circle-outline" size={48} color={Colors.textSecondary} />
           <Text style={{ color: Colors.textSecondary, marginTop: 12 }}>Failed to load analytics</Text>
@@ -163,24 +164,15 @@ export default function AnalyticsTab() {
   const crmTotal = crm?.total_leads || 0;
 
   return (
-    <SafeAreaView style={s.container}>
-      {/* Header */}
-      <View style={s.header}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View>
-            <Text style={s.headerTitle} data-testid="analytics-header">Analytics</Text>
-            <Text style={s.headerSub}>Company-wide insights & metrics</Text>
-          </View>
-          <DownloadOnly><TouchableOpacity
+    <SafeAreaView style={s.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Analytics" sub="Company-wide insights & metrics" right={<HeaderActions><DownloadOnly><TouchableOpacity
             style={s.exportBtn}
             onPress={() => Linking.openURL(authedUrl(`${API_BASE}/api/analytics/export-pdf`))}
             data-testid="export-pdf-btn"
           >
             <Ionicons name="download-outline" size={16} color="#fff" />
             <Text style={s.exportBtnTxt}>PDF</Text>
-          </TouchableOpacity></DownloadOnly>
-        </View>
-      </View>
+          </TouchableOpacity></DownloadOnly></HeaderActions>} />
 
       <ScrollView
         style={s.scroll}

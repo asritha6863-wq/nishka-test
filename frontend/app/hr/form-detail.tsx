@@ -19,6 +19,7 @@ import { RoutePicker } from '../../components/forms/RoutePicker';
 import { RecallFormSheet } from '../../components/forms/RecallFormSheet';
 import { confirmDialog, showAlert } from '../../utils/dialog';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface Question {
   id: string;
   question_text: string;
@@ -124,7 +125,7 @@ export default function FormDetailPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <ActivityIndicator size="large" color={Colors.primary} style={{ marginTop: 50 }} />
       </SafeAreaView>
     );
@@ -132,12 +133,8 @@ export default function FormDetailPage() {
 
   if (!form) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Form Not Found</Text>
-          <View style={{ width: 40 }} />
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Form Not Found" />
         <View style={styles.emptyState}>
           <Ionicons name="document-outline" size={64} color={Colors.textDisabled} />
           <Text style={styles.emptyText}>Form not found or has been deleted</Text>
@@ -147,20 +144,16 @@ export default function FormDetailPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Form Details</Text>
-        {canEdit && (
+      <TopBar compact title="Form Details" right={<HeaderActions>{canEdit && (
           <TouchableOpacity 
             onPress={() => router.push(`/hr/edit-form?form_id=${formId}`)}
             style={styles.editButton}
           >
             <Ionicons name="create-outline" size={24} color={Colors.primary} />
           </TouchableOpacity>
-        )}
-      </View>
+        )}</HeaderActions>} />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Form Info Card */}

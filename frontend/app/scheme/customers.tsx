@@ -14,6 +14,7 @@ import { isoToDisplayDate } from '../../utils/dateFormat';
 import { SellerLeaderboard } from '../../components/scheme/SellerLeaderboard';
 import { AssignSellerSheet } from '../../components/scheme/AssignSellerSheet';
 
+import { TopBar } from '../../components/ui/TopBar';
 const STATES: { key: string; label: string; color: string }[] = [
   { key: '', label: 'All', color: '#374151' },
   { key: 'overdue', label: 'Overdue', color: '#DC2626' },
@@ -67,11 +68,7 @@ export default function SchemeCustomersPage() {
 
   return (
     <SafeAreaView style={styles.container} testID="scheme-customers-page">
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.title}>Scheme Customers</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Scheme Customers" />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: 80 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
         {storeHead && (
           <View style={styles.storeHeadBanner} testID="sc-store-head-banner">

@@ -8,6 +8,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { ASSET_TEAL, TYPE_ICONS, notify } from '../../components/assets/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 export default function AssetSettings() {
   const [s, setS] = useState<any>(null);
   const [rates, setRates] = useState<Record<string, string>>({});
@@ -37,11 +38,11 @@ export default function AssetSettings() {
     } catch (e: any) { notify('Error', e?.response?.data?.detail || 'Could not save'); } finally { setSaving(false); }
   };
 
-  if (!s) return <SafeAreaView style={styles.container}><ActivityIndicator color={ASSET_TEAL} style={{ marginTop: 60 }} /></SafeAreaView>;
+  if (!s) return <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}><ActivityIndicator color={ASSET_TEAL} style={{ marginTop: 60 }} /></SafeAreaView>;
   const ro = !s.can_edit;
   return (
     <SafeAreaView style={styles.container} testID="asset-settings">
-      <View style={styles.header}><BackButton testID="asset-settings-back" /><Text style={styles.headerTitle}>Asset settings</Text></View>
+      <TopBar compact title="Asset settings" />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 80, gap: 14 }} keyboardShouldPersistTaps="handled">
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Depreciation</Text>

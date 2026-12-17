@@ -17,6 +17,7 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface Form {
   form_id: string;
   title: string;
@@ -88,7 +89,7 @@ export default function AdminForms() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -97,18 +98,14 @@ export default function AdminForms() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Form Management</Text>
-        <TouchableOpacity 
+      <TopBar compact title="Form Management" right={<HeaderActions><TouchableOpacity 
           onPress={() => router.push('/hr/create-form')} 
           style={styles.addButton}
         >
           <Ionicons name="add" size={24} color={Colors.white} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Status Filter */}
       <View style={styles.filterContainer}>

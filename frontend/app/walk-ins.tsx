@@ -20,6 +20,7 @@ import { canViewFullProfiles } from '../utils/privacy';
 
 import { BackButton } from '../components/BackButton';
 
+import { TopBar, HeaderActions } from '../components/ui/TopBar';
 export default function WalkInsScreen() {
   // Use stable selectors to prevent infinite re-renders
   const user = useAuthStore((state) => state.user, shallow);
@@ -338,11 +339,7 @@ export default function WalkInsScreen() {
 
   return (
     <View style={styles.container} data-testid="walk-ins-screen">
-      <View style={styles.header}>
-        <BackButton testID="walk-ins-back" />
-        <Text style={styles.headerTitle}>Walk-In Tracker</Text>
-        <TouchableOpacity onPress={doRefresh} data-testid="walk-ins-refresh"><Ionicons name="refresh" size={22} color={WColors.primary} /></TouchableOpacity>
-      </View>
+      <TopBar compact title="Walk-In Tracker" right={<HeaderActions><TouchableOpacity onPress={doRefresh} data-testid="walk-ins-refresh"><Ionicons name="refresh" size={22} color={WColors.primary} /></TouchableOpacity></HeaderActions>} />
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabBar}>
         {tabs.map(t => (

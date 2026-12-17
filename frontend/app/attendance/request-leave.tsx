@@ -21,6 +21,7 @@ import { BackButton } from '../../components/BackButton';
 import { DateInput } from '../../components/DateInput';
 import { LeaveDocs, LeaveFile, DocRule } from '../../components/leave/LeaveDocs';
 
+import { TopBar } from '../../components/ui/TopBar';
 const LEAVE_TYPES = [
   { key: 'annual', label: 'Annual Leave', description: 'Paid vacation leave', color: '#3B82F6', icon: 'sunny-outline' },
   { key: 'sick', label: 'Sick Leave', description: 'Medical/health reasons', color: '#EF4444', icon: 'medical-outline' },
@@ -117,13 +118,9 @@ export default function RequestLeave() {
   const days = calculateDays();
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Request Leave</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Request Leave" />
 
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
         {/* Leave Type Selection */}

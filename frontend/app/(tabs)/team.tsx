@@ -7,6 +7,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 const PRIORITY_COLORS: Record<string, string> = {
   critical: '#EF4444', high: '#F97316', medium: '#EAB308', low: '#3B82F6',
 };
@@ -65,19 +66,16 @@ export default function Team() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /><Text style={styles.loadingText}>Loading team...</Text></View>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>My Team</Text>
-          <Text style={styles.headerSub}>{teamMembers.length} team member{teamMembers.length !== 1 ? 's' : ''}</Text>
-        </View>
+        <TopBar compact title="My Team" sub={<>{teamMembers.length} team member{teamMembers.length !== 1 ? 's' : ''}</>} back={false} />
 
         {/* Team Summary Stats */}
         {teamDashboard && teamDashboard.team_count > 0 && (

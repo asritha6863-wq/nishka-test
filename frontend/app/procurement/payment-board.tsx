@@ -12,6 +12,7 @@ import { DhText } from '../../components/Dirham';
 import { openRequest, ddmmyyyy } from '../../components/procurement/shared';
 import { PaymentApprovals, PayReq } from '../../components/procurement/PaymentApprovals';
 
+import { TopBar } from '../../components/ui/TopBar';
 const aed = (n: number, cur?: string) => `${cur || 'AED'} ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 type Row = PayReq & { pr_id?: string; level?: string };
 type Unasked = { po_id: string; pr_id?: string; number: string; supplier: string; branch: string; total_aed: number; issued_wd: number; requested_by?: { name?: string }; payment_due_date?: string; due_in_days?: number | null };
@@ -57,8 +58,8 @@ export default function PaymentBoardScreen() {
   const approver = d?.approver_names?.join(', ') || 'the Finance head';
   const payer = d?.payer_names?.join(', ') || 'Accounts';
   return (
-    <SafeAreaView style={s.container} testID="payment-board-screen">
-      <View style={s.header}><BackButton testID="payment-board-back" /><View style={{ flex: 1 }}><Text style={s.title}>Payment board</Text><Text style={s.sub}>Supplier payments — to make, to approve and not asked yet</Text></View></View>
+    <SafeAreaView style={s.container} testID="payment-board-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Payment board" sub="Supplier payments — to make, to approve and not asked yet" />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} tintColor={Colors.primary} />}>
         {err ? <Text style={s.err} testID="payment-board-error">{err}</Text> : !d ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : <>
           <View style={s.stats} testID="payment-board-stats">

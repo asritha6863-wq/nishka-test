@@ -20,6 +20,7 @@ import { BackButton } from '../../components/BackButton';
 import { LeaveDocs } from '../../components/leave/LeaveDocs';
 import { ReturnTicket } from '../../components/leave/ReturnTicket';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
   sick: '#EF4444',
@@ -109,7 +110,7 @@ export default function MyLeaves() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -118,19 +119,15 @@ export default function MyLeaves() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>My Leave Requests</Text>
-        <TouchableOpacity
+      <TopBar compact title="My Leave Requests" right={<HeaderActions><TouchableOpacity
           style={styles.addButton}
           onPress={() => router.push('/attendance/request-leave' as any)}
           data-testid="add-leave-btn"
         >
           <Ionicons name="add" size={24} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Filter Tabs */}
       <View style={styles.filterTabs}>

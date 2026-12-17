@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { st, StatusPill, Pill, Chips, Amt, notify, ddmmyyyy, hoursText, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 const FILTERS = [{ key: 'all', label: 'All' }, { key: 'with_travel_desk', label: 'Need options' }, { key: 'options_sent', label: 'Options sent' }, { key: 'option_selected', label: 'To book' }, { key: 'pending_reapproval', label: 'Re-approval' }, { key: 'booked', label: 'Booked' }, { key: 'closed', label: 'Billed / closed' }];
 
 export default function TravelDeskQueue() {
@@ -42,11 +43,8 @@ export default function TravelDeskQueue() {
   };
   const workChips = [{ key: '', label: 'Everyone' }, ...(w.members || []).map((m: any) => ({ key: m.employee_id, label: `${m.employee_id === w.me ? 'Me' : (m.name || '').split(' ')[0]} · ${m.active}` })), { key: 'unassigned', label: `Unassigned · ${w.unassigned || 0}` }];
   return (
-    <SafeAreaView style={st.container} testID="travel-desk-queue">
-      <View style={st.header}>
-        <BackButton testID="desk-back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
-        <View style={{ flex: 1 }}><Text style={st.headerTitle}>Travel desk</Text><Text style={st.headerSub}>{d ? `${c.with_travel_desk || 0} need options · ${c.option_selected || 0} to book · ${c.sla_breached || 0} over SLA` : ' '}</Text></View>
-      </View>
+    <SafeAreaView style={st.container} testID="travel-desk-queue" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Travel desk" sub={<>{d ? `${c.with_travel_desk || 0} need options · ${c.option_selected || 0} to book · ${c.sla_breached || 0} over SLA` : ' '}</>} onBack={() => (router.canGoBack() ? router.back() : router.replace('/travel' as any))} />
       {err ? <View style={{ padding: 20 }}><View style={st.warn}><Text style={st.warnTxt} testID="desk-error">{err}</Text></View></View> : !d ? <ActivityIndicator color={TRAVEL_BLUE} style={{ marginTop: 40 }} /> : (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
           <Chips options={FILTERS} value={f} onChange={setF} testID="desk-filter" />

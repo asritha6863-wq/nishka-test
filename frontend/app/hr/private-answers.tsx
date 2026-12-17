@@ -8,6 +8,7 @@ import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 import { confirmDialog } from '../../utils/dialog';
 
+import { TopBar } from '../../components/ui/TopBar';
 const dmy = (s?: string) => { const d = s ? new Date(s) : null; return d && !isNaN(d.getTime()) ? `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}` : ''; };
 
 function Answer({ r, i }: { r: any; i: number }) {
@@ -55,7 +56,7 @@ export default function PrivateAnswersScreen() {
 
   return (
     <SafeAreaView style={st.safe} edges={['top']} testID="private-answers-screen">
-      <View style={st.header}><BackButton testID="pa-back" /><Text style={st.title}>Private answers</Text><View style={{ width: 40 }} /></View>
+      <TopBar compact title="Private answers" />
       {seals === null ? <ActivityIndicator style={{ marginTop: 40 }} color={Colors.primary} /> : (
         <ScrollView contentContainerStyle={{ padding: 16, gap: 10, paddingBottom: 40 }}>
           {!!err && <Text style={st.err} testID="pa-error">{err}</Text>}

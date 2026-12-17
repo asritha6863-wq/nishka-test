@@ -17,6 +17,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface GPAlert {
   id: string;
   branch: string;
@@ -114,14 +115,8 @@ export default function GPAlertsCenter() {
     new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 }).format(n || 0);
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>GP Alerts Center</Text>
-          <Text style={styles.headerSub}>Gold gross-profit anomalies</Text>
-        </View>
-        <TouchableOpacity
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="GP Alerts Center" sub="Gold gross-profit anomalies" right={<HeaderActions><TouchableOpacity
           style={[styles.evalBtn, evaluating && { opacity: 0.6 }]}
           onPress={runEvaluate}
           disabled={evaluating}
@@ -135,8 +130,7 @@ export default function GPAlertsCenter() {
               <Text style={styles.evalBtnText}>Re-evaluate</Text>
             </>
           )}
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       <View style={styles.tabs}>
         {(['unresolved', 'resolved'] as FilterTab[]).map(k => (

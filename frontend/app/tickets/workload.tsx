@@ -8,6 +8,7 @@ import { BackButton } from '../../components/BackButton';
 import Colors from '../../constants/Colors';
 import { api } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Person = { employee_id: string; name: string; role: string; away_until?: string | null; open: number; not_started: number; types: { code: string; name: string; n: number }[] };
 type Line = { code: string; name: string; open: number; goes_to: string; backup?: string | null; backup_hours?: number | null };
 type Dept = { category: string; name: string; share_by: string; level_1: string[]; open: number; unassigned: number; people: Person[]; types: Line[] };
@@ -60,12 +61,8 @@ export default function WorkloadScreen() {
   useEffect(() => { load(); }, [load]);
 
   return (
-    <SafeAreaView style={s.container} testID="workload-screen">
-      <View style={s.header}>
-        <BackButton />
-        <Text style={s.headerTitle}>Workload</Text>
-        <View style={{ width: 40 }} />
-      </View>
+    <SafeAreaView style={s.container} testID="workload-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Workload" />
       {loading ? (
         <ActivityIndicator style={{ marginTop: 40 }} color={Colors.primary} />
       ) : error ? (

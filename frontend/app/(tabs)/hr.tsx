@@ -16,6 +16,7 @@ import { Colors } from '../../constants/Colors';
 import { api } from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 // Each action has an optional RBAC gate: [module, action]
 // If no permission is specified, the tile is visible to all who reach this tab
 const actions: { route: string; emoji: string; color: string; title: string; sub: string; perm?: [string, string]; fullAccess?: boolean; staffAdmin?: boolean }[] = [
@@ -82,7 +83,7 @@ export default function HRPanel() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -91,10 +92,8 @@ export default function HRPanel() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>HR Control Panel</Text>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="HR Control Panel" back={false} />
 
       <ScrollView
         style={styles.scrollView}

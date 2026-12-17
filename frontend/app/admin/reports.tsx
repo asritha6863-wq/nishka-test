@@ -16,6 +16,7 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 export default function AdminReports() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
@@ -58,7 +59,7 @@ export default function AdminReports() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -67,13 +68,9 @@ export default function AdminReports() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Reports & Analytics</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Reports & Analytics" />
 
       <ScrollView style={styles.content}>
         {/* Stats Overview */}

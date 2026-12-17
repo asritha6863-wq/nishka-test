@@ -19,6 +19,7 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 // Sales target categories — directors set a SINGLE Gross Profit (GP) target per
 // branch, which they then distribute to their teams. (Previously Gold/Diamond/
 // Silver/Scheme/New-Customers/Repairs — simplified per user request.)
@@ -132,7 +133,7 @@ export default function SalesTargets() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading sales targets...</Text>
@@ -142,13 +143,9 @@ export default function SalesTargets() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton testID="back-button" />
-        <Text style={styles.headerTitle}>Store Sales Targets</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Store Sales Targets" />
 
       {/* Message */}
       {message && (

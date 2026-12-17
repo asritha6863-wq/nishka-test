@@ -24,6 +24,7 @@ import { SearchableDropdown } from '../../components/SearchableDropdown';
 import { SignatureCard } from '../../components/SignatureCard';
 import { Platform } from 'react-native';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // Phone country codes with digit limits
 const COUNTRY_CODES = [
   { code: '+971', name: 'UAE', digits: 9 },
@@ -494,11 +495,7 @@ export default function UserDetailPage() {
   if (!userDetails) {
     return (
       <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>User Not Found</Text>
-          <View style={{ width: 40 }} />
-        </View>
+        <TopBar compact title="User Not Found" />
         <View style={styles.emptyState}>
           <Ionicons name="person-outline" size={64} color={Colors.textDisabled} />
           <Text style={styles.emptyText}>User not found</Text>
@@ -510,10 +507,7 @@ export default function UserDetailPage() {
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Employee Profile</Text>
-        {canEditUser && (
+      <TopBar compact title="Employee Profile" right={<HeaderActions>{canEditUser && (
           <TouchableOpacity 
             onPress={openEdit}
             style={styles.editButton}
@@ -522,8 +516,7 @@ export default function UserDetailPage() {
           >
             <Ionicons name="create-outline" size={24} color={Colors.primary} />
           </TouchableOpacity>
-        )}
-      </View>
+        )}</HeaderActions>} />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Profile Card */}

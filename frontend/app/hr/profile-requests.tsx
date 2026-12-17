@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 import Colors from '../../constants/Colors';
 
+import { TopBar } from '../../components/ui/TopBar';
 type ProfileRequest = {
   request_id: string;
   employee_id: string;
@@ -127,13 +128,9 @@ export default function ProfileRequests() {
   const pendingCount = requests.length;
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.title}>Profile Edit Requests</Text>
-          <Text style={styles.subtitle}>Review and manage employee profile changes</Text>
-        </View>
+        <TopBar compact title="Profile Edit Requests" sub="Review and manage employee profile changes" />
 
         {/* Filter Tabs */}
         <View style={styles.filterRow}>

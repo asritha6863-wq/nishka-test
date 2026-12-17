@@ -10,6 +10,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { WeeklyOffBoard } from '../../components/duty/WeeklyOffBoard';
 
+import { TopBar } from '../../components/ui/TopBar';
 // pt.420 — fixed weekly off per employee: store manager / Store Director set it once, only HR changes it (with a reason)
 type Staff = { employee_id: string; name: string; designation?: string; weekly_off?: string | null; weekly_off_set_by?: string | null; weekly_off_set_at?: string | null; weekly_off_history?: { dow?: string; previous?: string; name?: string; at: string; reason?: string }[] };
 type Data = { branch: string; staff: Staff[]; allowed_days: string[]; can: { set: boolean; change: boolean; view: boolean }; unset: number; min_headcount?: number; thin_share?: number };
@@ -99,16 +100,12 @@ export default function WeeklyOffScreen() {
     finally { setBusy(''); setStaged({}); await load(); if (failed.length) showAlert('Some were not saved', failed.join('\n')); }
   };
 
-  if (err) return <SafeAreaView style={styles.container}><View style={styles.header}><BackButton testID="dr-wo-back" /><Text style={styles.headerTitle}>Weekly offs</Text><View style={{ width: 26 }} /></View><View style={styles.center} testID="dr-wo-denied"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.emptyTitle}>{err}</Text></View></SafeAreaView>;
-  if (!data) return <SafeAreaView style={styles.container}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
+  if (err) return <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}><TopBar compact title="Weekly offs" /><View style={styles.center} testID="dr-wo-denied"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.emptyTitle}>{err}</Text></View></SafeAreaView>;
+  if (!data) return <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}><View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View></SafeAreaView>;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton testID="dr-wo-back" />
-        <View style={{ flex: 1, alignItems: 'center' }}><Text style={styles.headerTitle}>Weekly offs · {data.branch}</Text><Text style={styles.headerSub} testID="dr-wo-unset">{data.unset ? `${data.unset} without a weekly off` : 'everyone has one'}</Text></View>
-        <View style={{ width: 26 }} />
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>Weekly offs · {data.branch}</>} sub={<>{data.unset ? `${data.unset} without a weekly off` : 'everyone has one'}</>} />
       <View style={styles.tabs}>
         {(['board', 'set', 'report'] as const).map((t) => <TouchableOpacity key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabOn]} testID={`dr-wo-tab-${t}`}><Text style={[styles.tabText, tab === t && { color: '#fff' }]}>{t === 'board' ? 'Board' : t === 'set' ? 'By person' : 'Report'}</Text></TouchableOpacity>)}
       </View>

@@ -21,6 +21,7 @@ import { useAuthStore } from '../../store/authStore';
 import { BackButton } from '../../components/BackButton';
 import { SetupTemplatesTabs } from '../../components/tickets/SetupChecklistTemplates';
 
+import { TopBar } from '../../components/ui/TopBar';
 const ROLE_LABELS: Record<string, { title: string; self: string; reviewer_1: string; reviewer_2: string }> = {
   employee: { title: 'Employee', self: 'Self Assessment', reviewer_1: 'Manager Review', reviewer_2: 'Director Review' },
   manager: { title: 'Manager', self: 'Self Assessment', reviewer_1: 'Director Review', reviewer_2: 'COO Review' },
@@ -275,7 +276,7 @@ export default function AdminSettings() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -284,13 +285,9 @@ export default function AdminSettings() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Settings</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Settings" />
 
       <ScrollView style={styles.content}>
         {/* Branches Section — pt.451: ONE place to manage stores (same list as the portal's Master Settings / Branch Management) */}

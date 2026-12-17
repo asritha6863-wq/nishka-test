@@ -10,6 +10,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { st, StatusPill, Amt, Chips, ddmmyyyy, dateTime, routeText, TRAVEL_BLUE } from '../../components/travel/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 const TABS = [{ key: 'unpaid', label: 'Unpaid' }, { key: 'returned', label: 'Returned' }, { key: 'paid', label: 'Paid' }, { key: 'all', label: 'All' }];
 
 export default function TravelAccounts() {
@@ -25,11 +26,8 @@ export default function TravelAccounts() {
   useEffect(() => { setD(null); load(); }, [load]);
   const bills = d?.bills || [];
   return (
-    <SafeAreaView style={st.container} testID="travel-accounts">
-      <View style={st.header}>
-        <BackButton testID="travel-accounts-back" />
-        <View style={{ flex: 1 }}><Text style={st.headerTitle}>Bills & Accounts</Text><Text style={st.headerSub}>Every bill tied to who travelled, where and who approved</Text></View>
-      </View>
+    <SafeAreaView style={st.container} testID="travel-accounts" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Bills & Accounts" sub="Every bill tied to who travelled, where and who approved" />
       {err ? <View style={{ padding: 30, alignItems: 'center' }} testID="travel-accounts-error"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={{ color: '#475569', marginTop: 10, textAlign: 'center' }}>{err}</Text></View> : (
         <ScrollView contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 60 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={TRAVEL_BLUE} />}>
           {d && <View style={[st.card, { flexDirection: 'row', flexWrap: 'wrap', gap: 14 }]} testID="travel-accounts-summary">

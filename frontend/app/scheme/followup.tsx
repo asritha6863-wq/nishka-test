@@ -13,6 +13,7 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { isoToDisplayDate } from '../../utils/dateFormat';
 
+import { TopBar } from '../../components/ui/TopBar';
 const BUCKETS: { key: string; label: string; color: string; icon: any }[] = [
   { key: 'to_call', label: 'To call', color: '#9D174D', icon: 'call-outline' },
   { key: 'overdue', label: 'Overdue', color: '#DC2626', icon: 'alert-circle-outline' },
@@ -69,11 +70,7 @@ export default function SchemeFollowup() {
   const counts = data?.counts || {};
   return (
     <SafeAreaView style={styles.container} testID="scheme-followup-page">
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.title}>Scheme Follow-up</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Scheme Follow-up" />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: 80 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
         {err ? <View style={styles.errBox} testID="sf-error"><Ionicons name="lock-closed-outline" size={16} color="#B91C1C" /><Text style={styles.errText}>{err}</Text></View> : null}
         {data && (

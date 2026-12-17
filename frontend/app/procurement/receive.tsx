@@ -15,6 +15,7 @@ import { SignaturePad, Pt } from '../../components/SignaturePad';
 import { api, authedUrl } from '../../services/api';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar } from '../../components/ui/TopBar';
 type PoLine = { line_id: string; description: string; brand?: string; model?: string; qty: number; unit?: string; received_qty?: number };
 type Po = { po_id: string; number: string; status: string; branch: string; pr_id?: string; supplier: { name: string }; lines: PoLine[]; can_receive?: boolean; supply_kind?: string };
 type Match = { description?: string | null; qty: number; unit?: string | null; score: number; short?: boolean; over?: boolean; closed?: boolean };
@@ -121,13 +122,7 @@ export default function ReceiveByPhoto() {
 
   return (
     <SafeAreaView style={styles.container} testID="receive-screen">
-      <View style={styles.header}>
-        <BackButton testID="receive-back" />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>{po?.supply_kind === 'service' ? 'Service received' : 'Receive goods'}{po ? ` · ${po.number}` : ''}</Text>
-          <Text style={styles.headerSub}>{po ? `${po.supplier?.name} → ${po.branch}` : 'Photograph the delivery note — quantities fill themselves'}</Text>
-        </View>
-      </View>
+      <TopBar compact title={<>{po?.supply_kind === 'service' ? 'Service received' : 'Receive goods'}{po ? ` · ${po.number}` : ''}</>} sub={<>{po ? `${po.supplier?.name} → ${po.branch}` : 'Photograph the delivery note — quantities fill themselves'}</>} />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 80, gap: 12 }} keyboardShouldPersistTaps="handled">
         {!!err && <Text style={styles.err} testID="receive-error">{err}</Text>}
         {!po && !err ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 30 }} /> : done ? (

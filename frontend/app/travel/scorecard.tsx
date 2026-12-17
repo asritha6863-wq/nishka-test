@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { st, Chips, Pill, TRAVEL_BLUE } from '../../components/travel/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = [{ key: '3', label: '3 months' }, { key: '6', label: '6 months' }, { key: '12', label: '12 months' }];
 const hrs = (h: number | null | undefined) => (h == null ? '—' : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${Math.round(h)} h` : `${(h / 24).toFixed(1)} d`);
 const n0 = (v: number | null | undefined) => (v == null ? '—' : Math.round(v).toLocaleString('en-US'));
@@ -67,11 +68,8 @@ export default function AgencyScorecard() {
   const fastest = rows.find((r) => r.key === d?.fastest);
   const cheapest = rows.find((r) => r.key === d?.cheapest);
   return (
-    <SafeAreaView style={st.container} testID="travel-scorecard">
-      <View style={st.header}>
-        <BackButton testID="travel-scorecard-back" />
-        <View style={{ flex: 1 }}><Text style={st.headerTitle}>Agency scorecard</Text><Text style={st.headerSub}>Who answers fastest · who books cheapest</Text></View>
-      </View>
+    <SafeAreaView style={st.container} testID="travel-scorecard" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Agency scorecard" sub="Who answers fastest · who books cheapest" />
       {err ? <View style={{ padding: 30, alignItems: 'center' }} testID="travel-scorecard-error"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={{ color: '#475569', marginTop: 10, textAlign: 'center' }}>{err}</Text></View> : (
         <ScrollView contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 60 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}>
           <Chips options={MONTHS} value={months} onChange={setMonths} testID="travel-scorecard-months" />

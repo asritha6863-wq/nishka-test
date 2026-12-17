@@ -9,6 +9,7 @@ import { BoardRow } from '../../components/attendance/BoardRow';
 import Colors from '../../constants/Colors';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar } from '../../components/ui/TopBar';
 // pt.505 — Staff Attendance board: everyone's punch in / out (machine or app), hours, late, not in yet / leave / weekly off
 const TILES: [string, string, string, string[]][] = [
   ['in', 'Punched in', '#047857', ['late', 'on_time', 'present', 'worked_on_off']], ['late', 'Late', '#B45309', ['late']],
@@ -69,15 +70,11 @@ export default function StaffAttendanceBoard() {
   const today = uaeToday();
 
   return (
-    <SafeAreaView style={s.container}>
-      <View style={s.header}>
-        <BackButton />
-        <Text style={s.title}>Staff Attendance</Text>
-        <DownloadOnly allow={!!data?.excel}><TouchableOpacity onPress={excel} style={s.xl} testID="board-excel-btn">
+    <SafeAreaView style={s.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Staff Attendance" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}><DownloadOnly allow={!!data?.excel}><TouchableOpacity onPress={excel} style={s.xl} testID="board-excel-btn">
           <Ionicons name="download-outline" size={16} color="#047857" />
           <Text style={s.xlText}>Excel</Text>
-        </TouchableOpacity></DownloadOnly>
-      </View>
+        </TouchableOpacity></DownloadOnly></View>} />
       <View style={s.dateRow}>
         <TouchableOpacity onPress={() => setDate(shift(date, -1))} style={s.arrow} testID="board-prev-day"><Ionicons name="chevron-back" size={18} color={Colors.primary} /></TouchableOpacity>
         <Text style={s.date} testID="board-date">{nice(date)}</Text>

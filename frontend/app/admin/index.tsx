@@ -19,6 +19,7 @@ import { BackButton } from '../../components/BackButton';
 import { StorageHealthCard } from '../../components/admin/StorageHealthCard';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface DashboardStats {
   totalUsers: number;
   totalForms: number;
@@ -139,7 +140,7 @@ export default function AdminDashboard() {
 
   if (!hasAdminAccess) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.accessDenied}>
           <Ionicons name="lock-closed-outline" size={24} color={Colors.error} />
           <Text style={styles.accessDeniedTitle}>Access Denied</Text>
@@ -260,17 +261,9 @@ export default function AdminDashboard() {
   ];
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <BackButton onPress={() => router.replace('/(tabs)')} />
-          <View>
-            <Text style={styles.headerTitle}>Admin Portal</Text>
-            <Text style={styles.headerSubtitle}>Nishka One</Text>
-          </View>
-        </View>
-        <View style={styles.headerRight}>
+      <TopBar compact title="Admin Portal" sub="Nishka One" onBack={() => router.replace('/(tabs)')} right={<HeaderActions><View style={styles.headerRight}>
           <View style={styles.userInfo}>
             <Text style={styles.userName}>{user?.name}</Text>
             <Text style={styles.userRole}>{user?.role?.toUpperCase()}</Text>
@@ -278,8 +271,7 @@ export default function AdminDashboard() {
           <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
             <Ionicons name="exit-outline" size={24} color={Colors.error} />
           </TouchableOpacity>
-        </View>
-      </View>
+        </View></HeaderActions>} />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Quick Stats */}

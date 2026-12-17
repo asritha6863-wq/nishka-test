@@ -18,6 +18,7 @@ import { BarChart } from 'react-native-gifted-charts';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface EmployeeSummary {
   employee_id: string;
   name: string;
@@ -77,7 +78,7 @@ export default function AnnualSummary() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading Annual Summaries...</Text>
@@ -87,15 +88,9 @@ export default function AnnualSummary() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <View>
-          <Text style={styles.headerTitle}>Annual Summary Reports</Text>
-          <Text style={styles.headerSubtitle}>Consolidated Performance Overview</Text>
-        </View>
-      </View>
+      <TopBar compact title="Annual Summary Reports" sub="Consolidated Performance Overview" />
 
       {/* Year Selector */}
       <View style={styles.yearSelector}>

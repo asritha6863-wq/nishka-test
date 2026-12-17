@@ -16,6 +16,7 @@ import { useAuthStore } from '../../store/authStore';
 import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // Web-aware alert (Alert.alert no-ops on react-native-web).
 const notify = (msg: string) => {
   if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(msg);
@@ -97,12 +98,8 @@ export default function AdminTabAccess() {
 
   if (!isFullAccess) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Admin Tab Access</Text>
-          <View style={{ width: 40 }} />
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Admin Tab Access" />
         <View style={styles.centerFill}>
           <Ionicons name="lock-closed" size={56} color={Colors.textSecondary} />
           <Text style={styles.deniedTitle}>Access Restricted</Text>
@@ -113,14 +110,8 @@ export default function AdminTabAccess() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Admin Tab Access</Text>
-          <Text style={styles.headerSub}>Who can see the Admin (⚙️) tab</Text>
-        </View>
-        <TouchableOpacity
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Admin Tab Access" sub="Who can see the Admin (⚙️) tab" right={<HeaderActions><TouchableOpacity
           style={[styles.saveBtn, saving && { opacity: 0.6 }]}
           onPress={save}
           disabled={saving}
@@ -132,8 +123,7 @@ export default function AdminTabAccess() {
           ) : (
             <Text style={styles.saveBtnText}>Save</Text>
           )}
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {loading ? (
         <View style={styles.centerFill}>

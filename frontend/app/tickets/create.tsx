@@ -29,6 +29,7 @@ import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
 
+import { TopBar } from '../../components/ui/TopBar';
 interface TicketType {
   code: string;
   name: string;
@@ -491,7 +492,7 @@ export default function CreateTicketPage() {
   // Show loading while auth is being hydrated
   if (authLoading || loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading...'}</Text>
@@ -506,15 +507,9 @@ export default function CreateTicketPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton onPress={goBack} />
-        <Text style={styles.headerTitle}>
-          {createdTicketId ? 'Ticket Created' : step === 1 ? 'Select Category' : step === 2 ? 'Select Issue Type' : 'Ticket Details'}
-        </Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title={<>{createdTicketId ? 'Ticket Created' : step === 1 ? 'Select Category' : step === 2 ? 'Select Issue Type' : 'Ticket Details'}</>} onBack={goBack} />
 
       {/* Progress */}
       {!createdTicketId && <View style={styles.progressContainer}>

@@ -20,6 +20,7 @@ import { ApproverTold } from '../../components/tickets/ApproverTold';  // pt.626
 import { QuoteToPoCard } from '../../components/procurement/QuoteToPoCard';
 import { Chain, ACTION_META, Action, InboxRow, ActionModal, useRequisitionAction, money, ddmmyyyy, DONE_STATES, Step, forName } from '../../components/procurement/shared';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 type Line = { line_id: string; description: string; qty: number; unit?: string; est_unit_price?: number; est_total?: number; item_id?: string | null; price_is_total?: boolean; gross_weight?: number | null; net_weight?: number | null; brand?: string; model?: string; ornament_text?: string; list_price?: number | null; discount?: number | null };
 type Approval = { stage: string; stage_label: string; action: string; by: { name: string; employee_id?: string }; at: string; note?: string; on_behalf?: boolean };
 type PR = {
@@ -81,14 +82,7 @@ export default function RequisitionDetail() {
 
   return (
     <SafeAreaView style={styles.container} testID="pr-detail">
-      <View style={styles.header}>
-        <BackButton testID="pr-detail-back" />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>{pr?.number || 'Request'}</Text>
-          {!!pr && <Text style={styles.headerSub} testID="pr-detail-type-line">{pr.type_label}{pr.supply_kind ? ` · ${pr.supply_kind === 'service' ? 'Service' : 'Goods'}` : ''} · {pr.branch}{pr.category_name ? ` · ${pr.category_name}` : ''}</Text>}
-        </View>
-        <TouchableOpacity onPress={load} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} testID="pr-detail-refresh"><Ionicons name="refresh" size={18} color={Colors.textSecondary} /></TouchableOpacity>
-      </View>
+      <TopBar compact title={pr?.number || 'Request'} sub={pr ? <>{pr.type_label}{pr.supply_kind ? ` · ${pr.supply_kind === 'service' ? 'Service' : 'Goods'}` : ''} · {pr.branch}{pr.category_name ? ` · ${pr.category_name}` : ''}</> : undefined} right={<HeaderActions><TouchableOpacity onPress={load} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} testID="pr-detail-refresh" style={{ padding: 6 }}><Ionicons name="refresh" size={18} color={Colors.textSecondary} /></TouchableOpacity></HeaderActions>} />
       {err ? <View style={styles.center} testID="pr-detail-error"><Ionicons name="lock-closed-outline" size={44} color="#CBD5E1" /><Text style={styles.errTxt}>{err}</Text></View> : !pr ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} /> : (
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 80, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
           <View style={styles.card}>

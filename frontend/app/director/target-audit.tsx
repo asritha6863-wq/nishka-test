@@ -11,6 +11,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { fmtDateTime } from '../../utils/dateFormat';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = ['All', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 type AuditEntry = {
@@ -64,15 +65,7 @@ export default function TargetAuditPage() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1, marginLeft: 8 }}>
-          <Text style={styles.title} testID="target-audit-title">Target Audit Log</Text>
-          <Text style={styles.subtitle}>
-            {scope === null ? 'All branches' : (scope.length ? scope.join(' · ') : 'No branches in your scope')}
-          </Text>
-        </View>
-      </View>
+      <TopBar compact title="Target Audit Log" sub={<>{scope === null ? 'All branches' : (scope.length ? scope.join(' · ') : 'No branches in your scope')}</>} />
 
       <View style={styles.filters}>
         <View style={styles.yearRow}>

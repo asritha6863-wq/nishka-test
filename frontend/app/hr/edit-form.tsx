@@ -19,6 +19,7 @@ import { Colors } from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface CustomOption {
   label: string;
   marks: string;
@@ -329,7 +330,7 @@ export default function EditForm() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading form...</Text>
@@ -339,18 +340,15 @@ export default function EditForm() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={styles.headerContent}>
-          <Text style={styles.headerTitle}>Edit Form</Text>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Edit Form" right={<HeaderActions><View style={styles.headerContent}>
+          
           {originalFormStatus && (
             <View style={[styles.statusBadge, { backgroundColor: getStatusColor(originalFormStatus) }]}>
               <Text style={styles.statusText}>{originalFormStatus.toUpperCase()}</Text>
             </View>
           )}
-        </View>
-      </View>
+        </View></HeaderActions>} />
 
       {/* Success Message */}
       {successState.show && (

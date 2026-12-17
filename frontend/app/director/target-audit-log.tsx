@@ -20,6 +20,7 @@ import { BackButton } from '../../components/BackButton';
 import { formatDateTimeDDMMYYYY } from '../../utils/dateFormat';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // Roles permitted to view the target audit trail — mirrors the Set Sales
@@ -207,12 +208,8 @@ export default function TargetAuditLog() {
 
   if (!allowed) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Target Audit Log</Text>
-          <View style={{ width: 40 }} />
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Target Audit Log" />
         <View style={styles.centerFill}>
           <Ionicons name="lock-closed" size={56} color={Colors.textSecondary} />
           <Text style={styles.deniedTitle}>Access Restricted</Text>
@@ -225,14 +222,8 @@ export default function TargetAuditLog() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>Target Audit Log</Text>
-          <Text style={styles.headerSub}>Who changed which target, when</Text>
-        </View>
-        <DownloadOnly><TouchableOpacity
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Target Audit Log" sub="Who changed which target, when" right={<HeaderActions><DownloadOnly><TouchableOpacity
           style={[styles.exportBtn, filtered.length === 0 && { opacity: 0.4 }]}
           onPress={handleExport}
           disabled={filtered.length === 0}
@@ -241,8 +232,7 @@ export default function TargetAuditLog() {
         >
           <Ionicons name="download-outline" size={16} color={Colors.white} />
           <Text style={styles.exportBtnText}>CSV</Text>
-        </TouchableOpacity></DownloadOnly>
-      </View>
+        </TouchableOpacity></DownloadOnly></HeaderActions>} />
 
       {/* Filters */}
       <View style={styles.filters}>

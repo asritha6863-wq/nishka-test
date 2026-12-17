@@ -31,6 +31,7 @@ import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const MAROON = '#7E1B27';
 
 // RN-Web's Alert.alert silently drops multi-button confirms (and single-button
@@ -175,21 +176,20 @@ export default function SOPKBReview() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
-        {selectMode ? (
+      <TopBar compact title={<>{selected.size} selected</>} right={<HeaderActions>{selectMode ? (
           <>
             <TouchableOpacity onPress={exitSelect} style={styles.backArrow} testID="sop-kb-select-cancel">
               <Ionicons name="close" size={24} color="#374151" />
             </TouchableOpacity>
-            <Text style={styles.headerTitle}>{selected.size} selected</Text>
+            
             <TouchableOpacity onPress={() => setSelected(new Set(drafts.map(d => d.id)))} style={styles.selectAllBtn} testID="sop-kb-select-all">
               <Text style={styles.selectAllText}>Select all</Text>
             </TouchableOpacity>
           </>
         ) : (
           <>
-            <BackButton />
-            <Text style={styles.headerTitle}>📝 Review Drafts</Text>
+            
+            
             {drafts.length > 0 && (
               <TouchableOpacity onPress={() => setSelectMode(true)} style={styles.selectAllBtn} testID="sop-kb-select-mode">
                 <Ionicons name="checkmark-done-outline" size={16} color={MAROON} />
@@ -200,8 +200,7 @@ export default function SOPKBReview() {
               <Text style={styles.countPillText}>{drafts.length}</Text>
             </View>
           </>
-        )}
-      </View>
+        )}</HeaderActions>} />
 
       {loading ? (
         <View style={styles.center}><ActivityIndicator color={MAROON} size="large" /></View>
@@ -363,15 +362,11 @@ function DraftEditor({ draft, employeeId, onBack, onPublished, onDiscarded }: an
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={onBack} style={styles.backArrow} testID="sop-kb-editor-back">
+      <TopBar compact title="Edit & Publish" back={false} right={<HeaderActions><TouchableOpacity onPress={onBack} style={styles.backArrow} testID="sop-kb-editor-back">
           <Ionicons name="chevron-back" size={24} color={MAROON} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle} numberOfLines={1}>Edit & Publish</Text>
-        <TouchableOpacity onPress={discard} style={styles.discardBtn} disabled={!!busy} testID="sop-kb-editor-discard">
+        </TouchableOpacity><TouchableOpacity onPress={discard} style={styles.discardBtn} disabled={!!busy} testID="sop-kb-editor-discard">
           <Ionicons name="trash-outline" size={18} color="#B91C1C" />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
         <Text style={styles.label}>Title *</Text>

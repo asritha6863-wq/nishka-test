@@ -18,6 +18,7 @@ import Colors from '../../constants/Colors';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface QuarterlyForm {
   form_id: string;
   title: string;
@@ -133,7 +134,7 @@ export default function QuarterlyReviews() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading Quarterly Reviews...</Text>
@@ -143,15 +144,9 @@ export default function QuarterlyReviews() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <View>
-          <Text style={styles.headerTitle}>Quarterly Performance Reviews</Text>
-          <Text style={styles.headerSubtitle}>Comprehensive Performance Assessments</Text>
-        </View>
-      </View>
+      <TopBar compact title="Quarterly Performance Reviews" sub="Comprehensive Performance Assessments" />
 
       {/* Year Selector */}
       <View style={styles.yearSelector}>

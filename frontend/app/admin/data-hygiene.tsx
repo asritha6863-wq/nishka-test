@@ -17,6 +17,7 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface Issue {
   key: string;
   label: string;
@@ -107,7 +108,7 @@ export default function DataHygiene() {
 
   if (!hasAccess) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.accessDenied}>
           <Ionicons name="lock-closed-outline" size={28} color={Colors.error} />
           <Text style={styles.accessTitle}>Access Denied</Text>
@@ -124,19 +125,10 @@ export default function DataHygiene() {
 
   return (
     <SafeAreaView style={styles.container} data-testid="data-hygiene-screen">
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <BackButton onPress={() => router.replace('/admin')} />
-          <View>
-            <Text style={styles.headerTitle}>Data Hygiene</Text>
-            <Text style={styles.headerSubtitle}>Branch & employee integrity check</Text>
-          </View>
-        </View>
-        <TouchableOpacity style={styles.rescanBtn} onPress={loadReport} data-testid="rescan-button">
+      <TopBar compact title="Data Hygiene" sub="Branch & employee integrity check" onBack={() => router.replace('/admin')} right={<HeaderActions><TouchableOpacity style={styles.rescanBtn} onPress={loadReport} data-testid="rescan-button">
           <Ionicons name="refresh" size={18} color={Colors.white} />
           <Text style={styles.rescanText}>Rescan</Text>
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {loading ? (

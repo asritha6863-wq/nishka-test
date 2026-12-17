@@ -12,6 +12,7 @@ import { PeoplePicker, Person } from '../../components/assets/PeoplePicker';
 import { AssetFilesCard } from '../../components/assets/AssetFilesCard';
 import { DamageReportModal } from '../../components/assets/DamageReportModal';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 type Act = 'return' | 'repair' | 'retire' | null;
 const ACT_META: Record<string, { title: string; label: string; color: string; needNote: boolean; hint: string }> = {
   return: { title: 'Return to stock', label: 'Return', color: '#2563EB', needNote: false, hint: 'Condition on return (optional)' },
@@ -63,7 +64,7 @@ export default function AssetDetail() {
     else post('assign', { to_employee_id: p.employee_id }, `${a?.tag} handed to ${p.name} — they confirm receipt in My Assets.`);
   };
 
-  if (!a) return <SafeAreaView style={styles.container}><ActivityIndicator color={ASSET_TEAL} style={{ marginTop: 60 }} /></SafeAreaView>;
+  if (!a) return <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}><ActivityIndicator color={ASSET_TEAL} style={{ marginTop: 60 }} /></SafeAreaView>;
   const p = a.purchase || {};
   const canHand = a.can_manage && (a.status === 'in_stock' || a.status === 'pending_receipt');
   const canTransfer = a.can_manage && a.status === 'assigned';
@@ -73,14 +74,7 @@ export default function AssetDetail() {
 
   return (
     <SafeAreaView style={styles.container} testID="asset-detail">
-      <View style={styles.header}>
-        <BackButton testID="asset-back" />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle} testID="asset-detail-tag">{a.tag}</Text>
-          <Text style={styles.headerSub}>{[a.type_label, a.brand, a.model].filter(Boolean).join(' · ')}</Text>
-        </View>
-        {a.can_manage && <TouchableOpacity onPress={() => router.push(`/it-assets/new?id=${a.asset_id}` as any)} style={styles.editBtn} testID="asset-edit-btn"><Ionicons name="create-outline" size={18} color={ASSET_TEAL} /></TouchableOpacity>}
-      </View>
+      <TopBar compact title={<>{a.tag}</>} sub={<>{[a.type_label, a.brand, a.model].filter(Boolean).join(' · ')}</>} right={<HeaderActions>{a.can_manage && <TouchableOpacity onPress={() => router.push(`/it-assets/new?id=${a.asset_id}` as any)} style={styles.editBtn} testID="asset-edit-btn"><Ionicons name="create-outline" size={18} color={ASSET_TEAL} /></TouchableOpacity>}</HeaderActions>} />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
         <View style={[styles.hero, { borderColor: (STATUS_COLORS[a.status] || '#999') + '66' }]}>
           <Ionicons name={TYPE_ICONS[a.type] || 'cube-outline'} size={28} color={ASSET_TEAL} />

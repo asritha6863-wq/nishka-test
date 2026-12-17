@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
 import { confirmDialog, showAlert } from '../../utils/dialog';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // Custom Select component for web compatibility
 const WebSelect: React.FC<{
   value: string;
@@ -298,12 +299,8 @@ export default function BranchesScreen() {
 
   if (!canAccess) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Branch Management</Text>
-          <View style={{ width: 40 }} />
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Branch Management" />
         <View style={styles.accessDenied}>
           <Ionicons name="lock-closed" size={64} color={Colors.textSecondary} />
           <Text style={styles.accessDeniedText}>Access Denied</Text>
@@ -313,17 +310,13 @@ export default function BranchesScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Branch Management</Text>
-        {canAdd && (
+      <TopBar compact title="Branch Management" right={<HeaderActions>{canAdd && (
           <TouchableOpacity onPress={() => setShowAddForm(!showAddForm)} style={styles.addBtn}>
             <Ionicons name={showAddForm ? "close" : "add"} size={24} color={Colors.white} />
           </TouchableOpacity>
-        )}
-      </View>
+        )}</HeaderActions>} />
 
       {/* Info Card */}
       <View style={styles.infoCard}>

@@ -6,6 +6,7 @@ import Colors from '../../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 // RETIRED SCREEN.
 // The old "Module Access Settings" wrote to a secondary `module_permissions`
 // table whose toggles were overridden by the RBAC Permission Center — causing
@@ -14,12 +15,8 @@ import { BackButton } from '../../components/BackButton';
 export default function ModuleSettings() {
   const router = useRouter();
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Module Access</Text>
-        <View style={{ width: 40 }} />
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Module Access" />
       <View style={styles.body}>
         <View style={styles.iconWrap}>
           <Ionicons name="shield-checkmark" size={48} color={Colors.primary} />

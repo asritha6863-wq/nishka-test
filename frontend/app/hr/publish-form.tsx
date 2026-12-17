@@ -21,6 +21,7 @@ import { BackButton } from '../../components/BackButton';
 import { DateInput } from '../../components/DateInput';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
+import { TopBar } from '../../components/ui/TopBar';
 const AVAILABLE_ROLES = ROLE_FILTERS.map((r) => ({ key: r.id, label: r.label }));
 
 export default function PublishForm() {
@@ -311,7 +312,7 @@ export default function PublishForm() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -327,11 +328,8 @@ export default function PublishForm() {
   const canSaveTemplate = filterDepartment !== 'all';
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton onPress={handleBack} testID="publish-form-back-btn" />
-        <Text style={styles.headerTitle}>Publish Form</Text>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Publish Form" onBack={handleBack} />
 
       <ScrollView style={styles.scrollView}>
         {/* pt.482 — one-tap republish to the same people after a keep / reopen recall */}

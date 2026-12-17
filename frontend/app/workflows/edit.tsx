@@ -10,6 +10,7 @@ import { workflowAPI } from '../../services/api';
 import { Step, FormField, AutomationRule, AutomationAction, prettyRole, TRIGGER_LABELS } from '../../constants/workflowHelpers';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const OWNER_IDS = ['007'];
 const genId = () => Math.random().toString(36).slice(2, 10);
 const keyFromLabel = (l: string) => l.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `field_${genId()}`;
@@ -128,28 +129,22 @@ export default function WorkflowEditor() {
 
   if (!canBuild) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.empty}><Ionicons name="lock-closed" size={28} color={Colors.error} /><Text style={styles.emptyText}>Only SuperAdmin or HR can build workflows.</Text></View>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <BackButton onPress={() => router.back()} />
-          <Text style={styles.headerTitle} numberOfLines={1}>{id ? 'Edit Workflow' : 'New Workflow'}</Text>
-        </View>
-        <View style={styles.viewToggle}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>{id ? 'Edit Workflow' : 'New Workflow'}</>} onBack={() => router.back()} right={<HeaderActions><View style={styles.viewToggle}>
           {(['form', 'flow'] as const).map((v) => (
             <TouchableOpacity key={v} style={[styles.toggleBtn, view === v && styles.toggleBtnActive]} onPress={() => setView(v)} testID={`wf-view-${v}`} data-testid={`wf-view-${v}`}>
               <Ionicons name={v === 'form' ? 'list' : 'git-network'} size={15} color={view === v ? Colors.white : Colors.textSecondary} />
               <Text style={[styles.toggleText, view === v && styles.toggleTextActive]}>{v === 'form' ? 'Form' : 'Flow'}</Text>
             </TouchableOpacity>
           ))}
-        </View>
-      </View>
+        </View></HeaderActions>} />
 
       {loading ? (
         <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />

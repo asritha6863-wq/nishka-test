@@ -11,6 +11,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useT } from '../../i18n';
 import { serviceDeskAPI, DeskSetup, SupportGroup, CannedReply, Kind, MemberState, errText } from '../../services/serviceDeskApi';
 
+import { TopBar } from '../../components/ui/TopBar';
 const STATE_COLOR: Record<MemberState, string> = { available: '#15803D', away: '#B45309', on_leave: '#7C3AED', inactive: '#64748B' };
 const STATE_LABEL: Record<MemberState, string> = { available: 'Available', away: 'Away', on_leave: 'On leave', inactive: 'Left the company' };
 const PRIOS = ['critical', 'high', 'medium', 'low'];
@@ -304,13 +305,7 @@ export default function ServiceDeskScreen() {
   const catName = (id: string) => data?.categories.find((c) => c.category_id === id)?.name || id;
   return (
     <SafeAreaView style={s.page} edges={['top']}>
-      <View style={s.header}>
-        <BackButton testID="sd-back" />
-        <View style={{ flex: 1 }}>
-          <Text style={s.title}>{t('Service desk')}</Text>
-          <Text style={s.secSub}>{t('Who gets new tickets, how fast to reply, and saved replies')}</Text>
-        </View>
-      </View>
+      <TopBar compact title={<>{t('Service desk')}</>} sub={<>{t('Who gets new tickets, how fast to reply, and saved replies')}</>} />
       <ScrollView contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}>
         {!data && !err && <ActivityIndicator style={{ marginTop: 40 }} color={Colors.primary} />}
         {!!err && <Text style={s.err} testID="sd-error">{err}</Text>}

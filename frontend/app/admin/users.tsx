@@ -20,6 +20,7 @@ import { api } from '../../services/api';
 import { BackButton } from '../../components/BackButton';
 import { Ionicons } from '@expo/vector-icons';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface User {
   employee_id: string;
   name: string;
@@ -180,7 +181,7 @@ export default function AdminUsers() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -189,15 +190,11 @@ export default function AdminUsers() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>User Management</Text>
-        <TouchableOpacity onPress={handleCreate} style={styles.addButton}>
+      <TopBar compact title="User Management" right={<HeaderActions><TouchableOpacity onPress={handleCreate} style={styles.addButton}>
           <Ionicons name="add" size={24} color={Colors.white} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Search and Filter */}
       <View style={styles.filterContainer}>

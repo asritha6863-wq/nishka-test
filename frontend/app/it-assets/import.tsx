@@ -11,6 +11,7 @@ import { api } from '../../services/api';
 import { ASSET_TEAL, downloadXlsx, notify } from '../../components/assets/shared';
 import { DownloadOnly } from '../../components/DownloadOnly';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface Preview { rows: Array<{ row: number; tag: string; type: string; brand_model: string; serial: string; assigned_to: string; cost: number; errors: string[]; action?: 'insert' | 'update' }>; valid: number; invalid: number; inserted: number; updated?: number; to_insert?: number; to_update?: number; dry_run: boolean }
 
 export default function AssetImport() {
@@ -46,7 +47,7 @@ export default function AssetImport() {
 
   return (
     <SafeAreaView style={styles.container} testID="asset-import">
-      <View style={styles.header}><BackButton testID="asset-import-back" /><Text style={styles.headerTitle}>Import assets from Excel</Text></View>
+      <TopBar compact title="Import assets from Excel" />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 12 }}>
         <View style={styles.step}>
           <Text style={styles.stepN}>1</Text>

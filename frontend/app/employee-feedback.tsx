@@ -6,6 +6,7 @@ import { BackButton } from '../components/BackButton';
 import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 
+import { TopBar } from '../components/ui/TopBar';
 export default function EmployeeFeedback() {
   const user = useAuthStore((state) => state.user);
   const [subject, setSubject] = useState('');
@@ -81,11 +82,7 @@ export default function EmployeeFeedback() {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.title}>We're Listening</Text>
-          <Text style={styles.subtitle}>Help us build a better Nishka</Text>
-        </View>
+        <TopBar compact title="We're Listening" sub="Help us build a better Nishka" />
 
         <View style={styles.card}>
           <Text style={styles.label}>Category</Text>

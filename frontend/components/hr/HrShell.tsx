@@ -6,11 +6,13 @@ import { useAuthStore } from '../../store/authStore';
 import { hrApi, HrAccess } from '../../services/hrApi';
 import { tr, useT } from '../../i18n';
 import { LanguageSwitch } from '../LanguageSwitch';
+import { Pill } from '../ui/TopBar';
+import { useFullPage } from '../ui/pageFrame';
 
 /** The HR module's frame: dark sidebar (wide screens) or slide-out menu (phones), search bar on top, grey page behind white cards. */
 export const PLUM = '#2A0E15';
 export const ROSE = '#C04365';
-export const PAGE = '#F3F0F1';
+export const PAGE = '#F6F1F0';   // same page colour as the tile look
 const WIDE = 900;
 
 type Item = { route: string; label: string; icon: keyof typeof Ionicons.glyphMap; show: (a: HrAccess) => boolean; exact?: boolean };
@@ -84,6 +86,8 @@ export function HrShell({ children }: { children: React.ReactNode }) {
     const hrSide = !!me && HR(me);
     router.push({ pathname: hrSide ? '/hr/candidates' : '/hr/vacancies', params: { q: t } } as any);
   };
+  useFullPage();   // the HR frame lays out its own sidebar and page
+  const narrow = width < 600;
   const isActive = (i: Item) => (i.exact ? path === i.route : path.startsWith(i.route));
 
   const Menu = ({ compact }: { compact: boolean }) => (
@@ -125,15 +129,16 @@ export function HrShell({ children }: { children: React.ReactNode }) {
         {wide && <Menu compact={collapsed} />}
         <View style={s.main}>
           <View style={s.top}>
-            {!wide && <TouchableOpacity onPress={() => setDrawer(true)} style={s.iconBtn} testID="menu-open"><Ionicons name="menu" size={22} color={PLUM} /></TouchableOpacity>}
+            {!wide && <TouchableOpacity onPress={() => setDrawer(true)} style={s.iconBtn} testID="menu-open"><Ionicons name="menu" size={22} color="#fff" /></TouchableOpacity>}
+            <Pill label={tr('Back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)' as any))} testID="shell-back" />
             <View style={s.searchWrap}>
               <Ionicons name="search-outline" size={17} color="#9b8b90" />
               <TextInput style={[s.search, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null]} placeholder={tr("Search for anything…")} placeholderTextColor="#9b8b90" value={q} onChangeText={setQ}
                 onSubmitEditing={search} returnKeyType="search" testID="shell-search" />
             </View>
             <LanguageSwitch />
-            <TouchableOpacity style={s.iconBtn} onPress={() => router.push('/notifications' as any)} testID="shell-bell"><Ionicons name="notifications-outline" size={21} color={PLUM} /></TouchableOpacity>
-            <View style={s.avatarTop}><Text style={s.avatarTxt}>{initials}</Text></View>
+            <TouchableOpacity style={s.iconBtn} onPress={() => router.push('/notifications' as any)} testID="shell-bell"><Ionicons name="notifications-outline" size={21} color="#fff" /></TouchableOpacity>
+            {!narrow && <Pill label={tr('Home')} onPress={() => { try { router.dismissTo('/(tabs)' as any); } catch { router.replace('/(tabs)' as any); } }} testID="shell-home" />}
           </View>
           <View style={{ flex: 1 }} key={lang}>{children}</View>
         </View>
@@ -166,8 +171,8 @@ const s = StyleSheet.create({
   me: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 12, marginTop: 6, borderTopWidth: 1, borderTopColor: '#4a2430', paddingHorizontal: 6 },
   avatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#D98CA0', alignItems: 'center', justifyContent: 'center' }, avatarTxt: { color: PLUM, fontWeight: '800', fontSize: 13 },
   meName: { color: '#fff', fontSize: 13, fontWeight: '600' }, meRole: { color: '#BFA0AA', fontSize: 11.5 },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#ece4e6' },
-  searchWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 10, paddingHorizontal: 12, backgroundColor: '#fff', maxWidth: 760 },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#4A1226', paddingHorizontal: 16, paddingTop: 26, paddingBottom: 14 },
+  searchWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 0, borderRadius: 999, paddingHorizontal: 14, backgroundColor: '#fff', maxWidth: 760, minHeight: 40 },
   search: { flex: 1, paddingVertical: 9, fontSize: 14, color: PLUM },
   iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   avatarTop: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#F3C3D0', alignItems: 'center', justifyContent: 'center' },

@@ -18,6 +18,7 @@ import { api } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface AcknowledgedUser {
   employee_id: string;
   name: string;
@@ -74,7 +75,7 @@ export default function SOPReportPage() {
   // Check authorization
   if (isAuthLoading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -84,11 +85,8 @@ export default function SOPReportPage() {
 
   if (!['hr', 'superadmin', 'coo', 'director'].includes(user?.role || '')) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Access Denied</Text>
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Access Denied" />
         <View style={styles.accessDenied}>
           <Ionicons name="lock-closed" size={64} color={Colors.error} />
           <Text style={styles.accessDeniedText}>
@@ -101,7 +99,7 @@ export default function SOPReportPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading report...</Text>
@@ -112,11 +110,8 @@ export default function SOPReportPage() {
 
   if (!report) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.headerTitle}>Report Not Found</Text>
-        </View>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+        <TopBar compact title="Report Not Found" />
         <View style={styles.errorContainer}>
           <Ionicons name="alert-circle-outline" size={64} color={Colors.error} />
           <Text style={styles.errorText}>Unable to load acknowledgment report.</Text>
@@ -145,15 +140,12 @@ export default function SOPReportPage() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <View style={styles.headerContent}>
+      <TopBar compact title="Acknowledgment Report" right={<HeaderActions><View style={styles.headerContent}>
           <Text style={styles.sopCode}>{report.sop_code}</Text>
-          <Text style={styles.headerTitle} numberOfLines={1}>Acknowledgment Report</Text>
-        </View>
-      </View>
+          
+        </View></HeaderActions>} />
 
       <ScrollView 
         style={styles.content}

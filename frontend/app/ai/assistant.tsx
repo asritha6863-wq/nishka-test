@@ -11,6 +11,7 @@ import { api } from '../../services/api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAssistantVoice } from '../../hooks/useAssistantVoice';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Msg = { message_id?: string; role: 'user' | 'assistant'; content: string; intent?: string; pending?: boolean };
 
 const Md = ({ text, light }: { text: string; light?: boolean }) => (
@@ -110,7 +111,7 @@ export default function AiAssistant() {
   if (!access.allowed) {
     return (
       <SafeAreaView style={s.safe}>
-        <View style={s.header}><TouchableOpacity onPress={() => router.back()} testID="ai-back"><Ionicons name="arrow-back" size={22} color="#1A1A2E" /></TouchableOpacity><Text style={s.title}>Nishka AI</Text><View style={{ width: 22 }} /></View>
+        <TopBar compact title="Nishka AI" back={false} right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}><TouchableOpacity onPress={() => router.back()} testID="ai-back"><Ionicons name="arrow-back" size={22} color="#1A1A2E" /></TouchableOpacity></View>} />
         <View style={s.denied} testID="ai-denied"><Ionicons name="lock-closed" size={18} color="#92400E" /><Text style={s.deniedText}>{access.reason || 'Not available for your role yet'}</Text></View>
         <TouchableOpacity onPress={() => router.replace('/ai-search')} style={s.linkBtn} testID="ai-open-classic"><Text style={s.linkText}>Open classic Ask Nishka instead</Text></TouchableOpacity>
       </SafeAreaView>
@@ -120,17 +121,12 @@ export default function AiAssistant() {
   const cur = sessions.find(x => x.session_id === current);
   return (
     <SafeAreaView style={s.safe}>
-      <View style={s.header}>
-        <TouchableOpacity onPress={() => router.back()} testID="ai-back"><Ionicons name="arrow-back" size={22} color="#1A1A2E" /></TouchableOpacity>
-        <TouchableOpacity onPress={() => setShowSessions(true)} style={{ flex: 1, alignItems: 'center' }} testID="ai-sessions-open">
-          <Text style={s.title}>Nishka AI</Text>
-          <Text style={s.sub} numberOfLines={1}>{cur?.title || 'New conversation'} · tap for conversations</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={toggleAlwaysRead} testID="ai-always-read" style={{ marginRight: 10 }} accessibilityLabel={alwaysRead ? 'Answers are read aloud' : 'Answers are silent unless asked by voice'}>
+      <TopBar compact title="Nishka AI" sub={<>{cur?.title || 'New conversation'} · tap for conversations</>} back={false} right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}><TouchableOpacity onPress={() => router.back()} testID="ai-back"><Ionicons name="arrow-back" size={22} color="#1A1A2E" /></TouchableOpacity><TouchableOpacity onPress={() => setShowSessions(true)} style={{ flex: 1, alignItems: 'center' }} testID="ai-sessions-open">
+          
+          
+        </TouchableOpacity><TouchableOpacity onPress={toggleAlwaysRead} testID="ai-always-read" style={{ marginRight: 10 }} accessibilityLabel={alwaysRead ? 'Answers are read aloud' : 'Answers are silent unless asked by voice'}>
           <Ionicons name={alwaysRead ? 'volume-high' : 'volume-mute-outline'} size={22} color={alwaysRead ? '#7E22CE' : '#9CA3AF'} />
-        </TouchableOpacity>
-        <TouchableOpacity onPress={newSession} testID="ai-new-session"><Ionicons name="add-circle-outline" size={24} color="#7E22CE" /></TouchableOpacity>
-      </View>
+        </TouchableOpacity><TouchableOpacity onPress={newSession} testID="ai-new-session"><Ionicons name="add-circle-outline" size={24} color="#7E22CE" /></TouchableOpacity></View>} />
       {(voice.state !== 'idle' || voice.error) && (
         <View style={[s.voiceBar, voice.error ? { backgroundColor: '#FEF2F2', borderColor: '#FECACA' } : null]} testID="ai-voice-status">
           {voice.state === 'listening' && <><Ionicons name="mic" size={15} color="#B91C1C" /><Text style={s.voiceText}>Listening… speak your question, pause to send (or tap the mic)</Text></>}

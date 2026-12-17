@@ -14,6 +14,7 @@ import Colors from '../constants/Colors';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 
+import { TopBar } from '../components/ui/TopBar';
 type Person = { employee_id: string; name: string; role?: string; designation?: string; branch_id?: string };
 
 export default function ViewAsScreen() {
@@ -80,10 +81,7 @@ export default function ViewAsScreen() {
 
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
-      <View style={s.header}>
-        <BackButton />
-        <Text style={s.title}>View As Staff</Text>
-      </View>
+      <TopBar compact title="View As Staff" />
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" testID="view-as-screen">
         {linkState === 'opening' && !viewAs && (
           <View style={{ alignItems: 'center', marginTop: 40, gap: 12 }} testID="view-as-opening">

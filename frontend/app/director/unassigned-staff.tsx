@@ -17,6 +17,7 @@ import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { confirmDialog, showAlert } from '../../utils/dialog';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 type Member = { employee_id: string; name: string; designation: string };
 type BranchGroup = {
   branch: string;
@@ -112,14 +113,10 @@ export default function UnassignedStaffPage() {
 
   return (
     <SafeAreaView style={styles.container} testID="unassigned-screen">
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle} testID="unassigned-title">Unassigned Staff</Text>
-        <View style={[styles.countPill, total === 0 && styles.countPillOk]} testID="unassigned-total">
+      <TopBar compact title="Unassigned Staff" right={<HeaderActions><View style={[styles.countPill, total === 0 && styles.countPillOk]} testID="unassigned-total">
           <Ionicons name={total === 0 ? 'checkmark' : 'alert'} size={13} color="#fff" />
           <Text style={styles.countPillText}>{total}</Text>
-        </View>
-      </View>
+        </View></HeaderActions>} />
 
       {loading ? (
         <View style={styles.centerFill}><ActivityIndicator size="large" color={Colors.primary} /></View>

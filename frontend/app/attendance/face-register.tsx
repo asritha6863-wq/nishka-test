@@ -13,6 +13,7 @@ import { BackButton } from '../../components/BackButton';
 
 import { loadFaceModels } from '../../utils/faceApi';
 
+import { TopBar } from '../../components/ui/TopBar';
 let faceapi: any;
 
 type Step = 'loading' | 'ready' | 'detecting' | 'blink_check' | 'capturing' | 'preview' | 'submitting' | 'done' | 'error';
@@ -267,11 +268,7 @@ export default function FaceRegisterScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-      <View style={styles.header}>
-        <BackButton testID="face-register-back" />
-        <Text style={styles.headerTitle}>Face Registration</Text>
-        <View style={{ width: 24 }} />
-      </View>
+      <TopBar compact title="Face Registration" />
 
       {/* Instructions */}
       <View style={styles.instructionCard}>

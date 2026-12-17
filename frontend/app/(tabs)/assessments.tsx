@@ -17,6 +17,7 @@ import { api } from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { Chip } from '../../components/Chip';
 
+import { TopBar } from '../../components/ui/TopBar';
 // Status colors
 const getStatusColor = (status: string) => {
   switch (status?.toLowerCase()) {
@@ -183,7 +184,7 @@ export default function Assessments() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading assessments...</Text>
@@ -193,11 +194,9 @@ export default function Assessments() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Assessments</Text>
-      </View>
+      <TopBar compact title="Assessments" back={false} />
 
       {/* Director Quick Actions */}
       {user?.role === 'director' && (

@@ -15,6 +15,7 @@ import { LanguageSwitch } from '../../components/LanguageSwitch';
 import { TopBar, Pill, NavLink } from '../../components/ui/TopBar';
 import { TileGrid } from '../../components/ui/Tiles';
 import { useHomeAccess } from '../../hooks/useHomeAccess';
+import { useFullPage } from '../../components/ui/pageFrame';
 import { GroupCards } from '../../components/home/GroupCards';
 import { MODULE_GROUPS, WORK_BADGE } from '../../constants/moduleGroups';
 import UI from '../../constants/ui';
@@ -27,6 +28,7 @@ export default function Home() {
   const router = useRouter();
   const { t } = useT();
   const a = useHomeAccess();
+  useFullPage();   // Home lays itself out across the full width
   const user = a.user;
   const [refreshing, setRefreshing] = useState(false);
   const [celebrations, setCelebrations] = useState<any>(null);

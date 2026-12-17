@@ -19,6 +19,7 @@ import { sopAPI, designationAPI, userAPI } from '../../services/api';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface SOP {
   sop_code: string;
   title: string;
@@ -186,7 +187,7 @@ export default function SOPDesignationMatrixPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading assignment matrix...</Text>
@@ -196,13 +197,9 @@ export default function SOPDesignationMatrixPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>SOP Assignment Matrix</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="SOP Assignment Matrix" />
 
       {/* Info Banner */}
       <View style={styles.infoBanner}>

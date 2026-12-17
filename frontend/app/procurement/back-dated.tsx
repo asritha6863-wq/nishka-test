@@ -10,6 +10,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { openRequest } from '../../components/procurement/shared';
 
+import { TopBar } from '../../components/ui/TopBar';
 type Row = { po_id: string; number: string; pr_id?: string; supplier?: string; branch?: string; at: string; at_display: string; created?: string; po_date?: string | null;
   days_back?: number | null; kind: 'set' | 'reset'; reason?: string; by?: { name?: string; employee_id?: string }; stage?: string; version?: number };
 type Report = { month: string; month_label: string; rows: Row[]; summary: { changes: number; pos: number; resets: number; after_issue: number; max_days?: number | null; avg_days?: number | null; by_person: { name: string; count: number }[] } };
@@ -45,8 +46,8 @@ export default function BackDatedScreen() {
   useFocusEffect(useCallback(() => { load(month); }, [load, month]));
   const sm = d?.summary;
   return (
-    <SafeAreaView style={s.container} testID="backdated-screen">
-      <View style={s.header}><BackButton testID="backdated-back" /><View style={{ flex: 1 }}><Text style={s.title}>Back-dated POs</Text><Text style={s.sub}>Who changed the PO date, how many days back, and why</Text></View></View>
+    <SafeAreaView style={s.container} testID="backdated-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Back-dated POs" sub="Who changed the PO date, how many days back, and why" />
       <View style={s.monthRow}>
         <TouchableOpacity onPress={() => setMonth(shift(month, -1))} style={s.arrow} testID="backdated-prev"><Ionicons name="chevron-back" size={18} color={Colors.textPrimary} /></TouchableOpacity>
         <Text style={s.month} testID="backdated-month">{d?.month_label || month}</Text>

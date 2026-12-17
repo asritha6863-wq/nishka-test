@@ -9,6 +9,7 @@ import { workflowAPI } from '../../services/api';
 import { fmtGst, statusColor } from '../../constants/workflowHelpers';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 export default function MyRequests() {
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string }>();
@@ -41,13 +42,8 @@ export default function MyRequests() {
   );
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <BackButton onPress={() => router.back()} />
-          <Text style={styles.headerTitle}>Requests</Text>
-        </View>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Requests" onBack={() => router.back()} />
 
       <View style={styles.tabs}>
         <TabBtn id="mine" label="My Requests" icon="documents-outline" />

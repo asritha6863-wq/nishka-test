@@ -24,6 +24,7 @@ import { CurrencyBlock, FX_DEFAULT, FxState, FxLookups, perAedOf, toAed, fxMoney
 import { PriceModeToggle, WeightInputs, weightError, OrnamentPick, SealToggle, guessOrnament, ornamentMissing, OrnType } from '../../components/procurement/LineExtras';
 import { DhText } from '../../components/Dirham';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface Line { description: string; brand?: string; model?: string; qty: string; unit: string; price: string; item_id?: string | null; price_is_total?: boolean; gross?: string; net?: string; ornament_type?: string; ornament_other?: string; ornament_manual?: boolean; price_mode_manual?: boolean }
 interface Category { category_id: string; name: string; color: string; default_type: string; owner_ids: string[]; owners: { name: string }[] }
 interface CatalogueItem { item_id: string; code: string; name: string; category: string; unit: string; default_price: number }
@@ -419,13 +420,7 @@ export default function NewRequisition() {
 
   return (
     <SafeAreaView style={styles.container} testID="pr-new-screen">
-      <View style={styles.header}>
-        <BackButton testID="pr-new-back" />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.headerTitle}>{tr('New request')}</Text>
-          <Text style={styles.headerSub} numberOfLines={2} testID="pr-chain-note">{headerSub}</Text>
-        </View>
-      </View>
+      <TopBar compact title={<>{tr('New request')}</>} sub={<>{headerSub}</>} />
       {loading ? <View style={styles.centerFill}><ActivityIndicator size="large" color={Colors.primary} /></View> : (
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">

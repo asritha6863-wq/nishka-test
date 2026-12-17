@@ -8,6 +8,7 @@ import { useAuthStore } from '../store/authStore';
 import { api } from '../services/api';
 import { offerEnableBiometric } from '../services/biometric';
 
+import { TopBar } from '../components/ui/TopBar';
 export default function ChangePassword() {
   const user = useAuthStore((state) => state.user);
   const [currentPassword, setCurrentPassword] = useState('');
@@ -65,11 +66,7 @@ export default function ChangePassword() {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView style={styles.scroll}>
-        <View style={styles.header}>
-          <BackButton />
-          <Text style={styles.title}>Change password</Text>
-          <Text style={styles.subtitle}>Update your security</Text>
-        </View>
+        <TopBar compact title="Change password" sub="Update your security" />
 
         <View style={styles.card}>
           <Text style={styles.label}>Current Password</Text>

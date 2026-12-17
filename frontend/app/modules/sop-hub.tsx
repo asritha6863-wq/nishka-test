@@ -16,6 +16,7 @@ import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
 import { api, sopAPI } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 // Sub-tabs for SOP Hub with sub-module RBAC mapping.
 // v213.89 — "Search" replaces "Library" as the primary discovery surface.
 // Library is kept as a secondary tab so legacy browse still works.
@@ -168,7 +169,7 @@ export default function SOPHubPage() {
   // Show loading while auth is being hydrated
   if (authLoading || loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading SOP Hub...'}</Text>
@@ -183,13 +184,9 @@ export default function SOPHubPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>SOP Compliance</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="SOP Compliance" />
 
       {/* Sub-tabs */}
       <View style={styles.tabContainer}>

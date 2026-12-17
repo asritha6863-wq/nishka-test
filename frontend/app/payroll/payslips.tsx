@@ -19,6 +19,7 @@ import Colors from '../../constants/Colors';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export default function MyPayslips() {
@@ -61,7 +62,7 @@ export default function MyPayslips() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -70,12 +71,8 @@ export default function MyPayslips() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton onPress={() => selectedPayslip ? setSelectedPayslip(null) : router.canGoBack() ? router.back() : router.replace('/')} testID="payslips-back-btn" />
-        <Text style={styles.headerTitle}>{selectedPayslip ? 'Payslip Details' : 'My Payslips'}</Text>
-        <View style={{ width: 24 }} />
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>{selectedPayslip ? 'Payslip Details' : 'My Payslips'}</>} onBack={() => selectedPayslip ? setSelectedPayslip(null) : router.canGoBack() ? router.back() : router.replace('/')} />
 
       {!selectedPayslip ? (
         <>

@@ -23,6 +23,7 @@ import { getCurrentLocation } from '../../components/LocationGate';
 
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar } from '../../components/ui/TopBar';
 const LEAVE_TYPE_COLORS: Record<string, string> = {
   annual: '#3B82F6',
   week_off: '#0F766E',
@@ -223,7 +224,7 @@ export default function AttendanceHub() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading...</Text>
@@ -233,17 +234,9 @@ export default function AttendanceHub() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton testID="back-btn" />
-        <View style={styles.headerContent}>
-          <Text style={styles.headerTitle}>Attendance & Leave</Text>
-          <Text style={styles.headerSubtitle}>
-            {(() => { const d = new Date(); const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']; return `${days[d.getDay()]}, ${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; })()}
-          </Text>
-        </View>
-      </View>
+      <TopBar compact title="Attendance & Leave" sub={<>{(() => { const d = new Date(); const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']; return `${days[d.getDay()]}, ${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`; })()}</>} />
 
       <ScrollView
         style={styles.scrollView}

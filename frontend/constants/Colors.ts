@@ -21,9 +21,9 @@ export const Colors = {
   primaryDark: '#36121B',       // Deep Plum - Dark accent
   
   // Background Colors - LIGHT THEME (Brand compliant)
-  background: '#F8F3F3',        // Whisper White - Main background
+  background: '#F6F1F0',        // page background (same as the tile look, constants/ui.ts)
   cardBackground: '#FFFFFF',    // Pure white - Cards
-  border: '#F3C3D0',            // Classic Rose - Borders
+  border: '#EADCDC',            // quiet card borders (same as the tile look; Classic Rose stays as classicRose / primaryLighter)
   
   // Secondary Brand Colors
   dustyLavender: '#967E84',     // Dusty Lavender - Secondary accent
@@ -60,7 +60,7 @@ export const Colors = {
   
   // Tab bar specific
   tabBarBackground: '#FFFFFF',
-  tabBarBorder: '#F3C3D0',      // Classic Rose border
+  tabBarBorder: '#EADCDC',
 };
 
 // Legacy compatibility (gradually replace with Colors object)

@@ -8,6 +8,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { listTime } from '../../services/chat';
 
+import { TopBar } from '../../components/ui/TopBar';
 interface R { room_id: string; kind: string; name: string; members_count: number; last_message_at?: string; readable: boolean; reviewable: boolean; review_active: boolean }
 
 export default function ChatAdmin() {
@@ -34,8 +35,8 @@ export default function ChatAdmin() {
     catch (e: any) { setErr(e?.response?.data?.detail || 'Could not open it'); setRev(null); }
   };
   return (
-    <SafeAreaView style={s.container} testID="chat-admin-screen">
-      <View style={s.header}><BackButton testID="chat-admin-back" /><Text style={s.title}>Chat rules & review</Text></View>
+    <SafeAreaView style={s.container} testID="chat-admin-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Chat rules & review" />
       <ScrollView contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 60 }}>
         {!!err && <Text style={s.err} testID="chat-admin-error">{err}</Text>}
         {!!note && <Text style={s.ok} testID="chat-admin-note">{note}</Text>}

@@ -13,6 +13,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { BackButton } from '../../components/BackButton';
 import { DateInput } from '../../components/DateInput';
 
+import { TopBar } from '../../components/ui/TopBar';
 const TABS = ['Personal', 'Work', 'Address', 'Documents', 'Financial', 'Emergency'];
 
 const COUNTRY_CODES = [
@@ -755,7 +756,7 @@ export default function CreateUser() {
 
   if (loadingData) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
         </View>
@@ -764,11 +765,8 @@ export default function CreateUser() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Add New Employee</Text>
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Add New Employee" />
 
       {/* Tab Bar */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabBar}>

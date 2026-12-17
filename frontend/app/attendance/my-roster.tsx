@@ -14,6 +14,7 @@ import { OwedOffsCard } from '../../components/duty/OwedOffsCard';
 import { CoverList, Cover } from '../../components/duty/CoverList';
 import { SickNoteCard, SickNote } from '../../components/duty/SickNoteCard';
 
+import { TopBar } from '../../components/ui/TopBar';
 // pt.414 — My Duty: the published day-by-day duty roster (this week + next). Falls back to a clear "not published yet".
 type Day = { date: string; dow: string; is_today: boolean; code: string | null; label: string | null; slots: { start: string; end: string }[] | null; shift_name: string | null; branch: string | null; change_pending: boolean };
 
@@ -63,12 +64,8 @@ export default function MyDuty() {
   const dutyName = (d: Day) => d.code === 'OFF' ? 'Weekly off' : d.code === 'LEAVE' ? 'Leave' : (d.shift_name || d.code || '');
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <BackButton testID="roster-back-btn" />
-        <Text style={styles.headerTitle}>My Duty</Text>
-        <View style={{ width: 24 }} />
-      </View>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="My Duty" />
       <View style={styles.nav}>
         <TouchableOpacity onPress={() => shift(-7)} testID="duty-prev-week" style={styles.navBtn}><Ionicons name="chevron-back" size={22} color={Colors.primary} /></TouchableOpacity>
         <Text style={styles.navLabel}>{dateNum(iso(start))} – {dateNum(iso(new Date(start.getTime() + 13 * 86400000)))}</Text>

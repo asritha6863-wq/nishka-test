@@ -11,6 +11,7 @@ import { DhText } from '../../components/Dirham';
 import { openRequest } from '../../components/procurement/shared';
 import { PaymentsCalendar } from '../../components/procurement/PaymentsCalendar';
 
+import { TopBar } from '../../components/ui/TopBar';
 const money = (n: number) => `AED ${Number(n || 0).toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 type Po = { po_id: string; number: string; branch?: string; pr_id?: string; total: number; advances_paid: number; paid: number; balance_due: number; awaiting_approval: number; to_pay: number; invoices_waiting: number };
 type Grp = { supplier: string; po_count: number; po_value: number; advances_paid: number; other_paid: number; paid: number; balance_due: number; awaiting_approval: number; to_pay: number; invoices_waiting: number; invoices_waiting_amount: number; pos: Po[] };
@@ -55,8 +56,8 @@ export default function PaymentsBoardScreen() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const t = d?.totals || {};
   return (
-    <SafeAreaView style={s.container} testID="payments-board-screen">
-      <View style={s.header}><BackButton testID="payments-board-back" /><View style={{ flex: 1 }}><Text style={s.title}>{view === 'calendar' ? 'Payment calendar' : 'Paid vs unpaid'}</Text><Text style={s.sub}>{view === 'calendar' ? 'Balances due week by week · delivery + credit days' : 'Issued POs by supplier · advances, balances, invoices'}</Text></View></View>
+    <SafeAreaView style={s.container} testID="payments-board-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title={<>{view === 'calendar' ? 'Payment calendar' : 'Paid vs unpaid'}</>} sub={<>{view === 'calendar' ? 'Balances due week by week · delivery + credit days' : 'Issued POs by supplier · advances, balances, invoices'}</>} />
       <View style={s.tabs} testID="payments-board-tabs">{([['supplier', 'By supplier'], ['calendar', 'Calendar']] as const).map(([k, l]) => (
         <TouchableOpacity key={k} style={[s.tab, view === k && s.tabOn]} onPress={() => setView(k)} testID={`payments-board-tab-${k}`}><Text style={[s.tabTxt, view === k && s.tabTxtOn]}>{l}</Text></TouchableOpacity>))}</View>
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 60, gap: 10 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} tintColor={Colors.primary} />}>

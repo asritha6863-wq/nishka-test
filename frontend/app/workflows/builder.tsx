@@ -9,6 +9,7 @@ import { workflowAPI } from '../../services/api';
 import { statusColor } from '../../constants/workflowHelpers';
 import { BackButton } from '../../components/BackButton';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 const OWNER_IDS = ['007'];
 
 export default function WorkflowBuilderList() {
@@ -75,7 +76,7 @@ export default function WorkflowBuilderList() {
 
   if (!canBuild) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.denied}>
           <Ionicons name="lock-closed" size={28} color={Colors.error} />
           <Text style={styles.deniedText}>Only SuperAdmin or HR can build workflows.</Text>
@@ -88,16 +89,8 @@ export default function WorkflowBuilderList() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <BackButton onPress={() => router.back()} />
-          <View>
-            <Text style={styles.headerTitle}>Workflow Builder</Text>
-            <Text style={styles.headerSub}>{items.length} workflow{items.length === 1 ? '' : 's'}</Text>
-          </View>
-        </View>
-        <TouchableOpacity
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Workflow Builder" sub={<>{items.length} workflow{items.length === 1 ? '' : 's'}</>} onBack={() => router.back()} right={<HeaderActions><TouchableOpacity
           style={styles.newBtn}
           onPress={() => router.push('/workflows/edit' as any)}
           testID="wf-new-btn"
@@ -105,8 +98,7 @@ export default function WorkflowBuilderList() {
         >
           <Ionicons name="add" size={20} color={Colors.white} />
           <Text style={styles.newBtnText}>New Workflow</Text>
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 40 }}>
         {loading ? (

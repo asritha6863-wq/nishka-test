@@ -22,6 +22,7 @@ import { BackButton } from '../../components/BackButton';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 
+import { TopBar } from '../../components/ui/TopBar';
 // Form sections
 const FORM_SECTIONS = [
   { key: 'personal', label: 'Personal', icon: 'person-outline' },
@@ -1320,7 +1321,7 @@ export default function CreateEmployeePage() {
 
   if (authLoading || loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>Loading...</Text>
@@ -1334,11 +1335,7 @@ export default function CreateEmployeePage() {
   return (
     <SafeAreaView style={styles.container} data-testid="create-employee-page">
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Add New Employee</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <TopBar compact title="Add New Employee" />
 
       {/* Section Tabs */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsContainer}>

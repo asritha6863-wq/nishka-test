@@ -30,6 +30,7 @@ import { useRefreshOnReturn } from '../../hooks/useRefreshOnReturn';
 import { RatingLeaderboard } from '../../components/tickets/RatingLeaderboard';
 import { FixGallery } from '../../components/tickets/FixGallery';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 // Tab configuration - filtered by sub-module RBAC permissions
 const TAB_DEFINITIONS = [
   { key: 'dashboard', label: 'Dashboard', icon: 'stats-chart-outline', rbacModule: 'helpdesk', rbacAction: 'view' },
@@ -441,7 +442,7 @@ export default function TicketsHubPage() {
   // Show loading while auth is being hydrated
   if (authLoading || loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={Colors.primary} />
           <Text style={styles.loadingText}>{authLoading ? 'Authenticating...' : 'Loading Tickets...'}</Text>
@@ -456,15 +457,11 @@ export default function TicketsHubPage() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
       {/* Header */}
-      <View style={styles.header}>
-        <BackButton />
-        <Text style={styles.headerTitle}>Support Tickets</Text>
-        <TouchableOpacity onPress={() => router.push('/tickets/create')} style={styles.addButton} testID="tickets-hub-add-btn">
+      <TopBar compact title="Support Tickets" right={<HeaderActions><TouchableOpacity onPress={() => router.push('/tickets/create')} style={styles.addButton} testID="tickets-hub-add-btn">
           <Ionicons name="add-circle-outline" size={24} color={Colors.primary} />
-        </TouchableOpacity>
-      </View>
+        </TouchableOpacity></HeaderActions>} />
 
       {/* Sub-tabs with counts */}
       <View style={styles.tabContainer}>

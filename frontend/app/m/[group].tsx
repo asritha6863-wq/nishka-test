@@ -8,6 +8,7 @@ import { TileGrid } from '../../components/ui/Tiles';
 import { GroupCards } from '../../components/home/GroupCards';
 import { portalUrl } from '../../components/home/portalSections';
 import { useHomeAccess } from '../../hooks/useHomeAccess';
+import { useFullPage } from '../../components/ui/pageFrame';
 import UI from '../../constants/ui';
 import { useT } from '../../i18n';
 
@@ -22,6 +23,7 @@ export default function ModuleGroupScreen() {
   const router = useRouter();
   const { t } = useT();
   const a = useHomeAccess();
+  useFullPage();
   const found = a.groups.find((g) => g.group.key === group);
   const title = found ? t(found.group.title) : '';
   return (

@@ -11,6 +11,7 @@ import { PrivacyShield } from '../../../components/PrivacyShield';
 import { LabelText, LangChips, DEFAULT_LANGS, loadLang, saveLang } from '../../../components/help/TutorialBits';
 import { TutorialQuiz, QuizQ } from '../../../components/help/TutorialQuiz';
 
+import { TopBar, HeaderActions } from '../../../components/ui/TopBar';
 type Step = { title: string; body: string; image_url: string; who: string };
 type Doc = { key: string; title: string; summary: string; color: string; translating: boolean; asked_lang: string; steps: Step[]; quiz?: QuizQ[];
   my_quiz?: { first: { score: number; total: number } } | null };
@@ -65,12 +66,9 @@ export default function TutorialViewer() {
   return (
     <PrivacyShield>
       <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/help/tutorials' as any))} style={styles.back} testID="tutorial-back">
+        <TopBar compact title={<>{doc?.title || 'Guide'}</>} back={false} right={<HeaderActions><TouchableOpacity onPress={() => (router.canGoBack() ? router.back() : router.replace('/help/tutorials' as any))} style={styles.back} testID="tutorial-back">
             <Ionicons name="arrow-back" size={22} color={Colors.primaryDark} />
-          </TouchableOpacity>
-          <Text style={styles.hTitle} numberOfLines={1} testID="tutorial-title">{doc?.title || 'Guide'}</Text>
-        </View>
+          </TouchableOpacity></HeaderActions>} />
         <View style={styles.langBar}><LangChips langs={DEFAULT_LANGS} value={lang} onChange={pick} small /></View>
         {err ? <Text style={styles.err} testID="tutorial-error">{err}</Text> : null}
         {!doc && !err ? <ActivityIndicator color={Colors.primary} style={{ marginTop: 50 }} /> : null}

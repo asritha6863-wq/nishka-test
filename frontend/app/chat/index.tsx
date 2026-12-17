@@ -9,6 +9,7 @@ import { BackButton } from '../../components/BackButton';
 import { api } from '../../services/api';
 import { Room, KIND_ICON, initials, listTime } from '../../services/chat';
 
+import { TopBar } from '../../components/ui/TopBar';
 const FILTERS: [string, string][] = [['all', 'All'], ['unread', 'Unread'], ['dm', 'People'], ['groups', 'Groups'], ['channel', 'Channels']];
 
 export default function ChatList() {
@@ -27,15 +28,10 @@ export default function ChatList() {
     return f === 'all' || r.kind === f;
   }), [data, q, f]);
   return (
-    <SafeAreaView style={s.container} testID="chat-list-screen">
-      <View style={s.header}>
-        <BackButton testID="chat-list-back" />
-        <Text style={s.title}>Chats</Text>
-        {(data?.can_admin || data?.can_review) && (
+    <SafeAreaView style={s.container} testID="chat-list-screen" edges={['bottom', 'left', 'right']}>
+      <TopBar compact title="Chats" right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, padding: 3 }}>{(data?.can_admin || data?.can_review) && (
           <TouchableOpacity style={s.iconBtn} onPress={() => router.push('/chat/admin' as any)} testID="chat-admin-btn"><Ionicons name="shield-checkmark-outline" size={20} color={Colors.primaryDark} /></TouchableOpacity>
-        )}
-        <TouchableOpacity style={[s.iconBtn, { backgroundColor: Colors.primary }]} onPress={() => router.push('/chat/new' as any)} testID="chat-new-btn"><Ionicons name="create-outline" size={20} color="#fff" /></TouchableOpacity>
-      </View>
+        )}<TouchableOpacity style={[s.iconBtn, { backgroundColor: Colors.primary }]} onPress={() => router.push('/chat/new' as any)} testID="chat-new-btn"><Ionicons name="create-outline" size={20} color="#fff" /></TouchableOpacity></View>} />
       <View style={s.searchRow}>
         <Ionicons name="search" size={16} color={Colors.textSecondary} />
         <TextInput style={s.search} value={q} onChangeText={setQ} placeholder="Search chats" placeholderTextColor={Colors.textSecondary} testID="chat-search" />

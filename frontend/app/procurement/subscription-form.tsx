@@ -15,6 +15,7 @@ import { SearchableDropdown } from '../../components/SearchableDropdown';
 import { api } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 
+import { TopBar, HeaderActions } from '../../components/ui/TopBar';
 interface Form {
   name: string; supplier_id: string | null; supplier_name: string; amount: string; vat: string; currency: string; category_id: string; branch: string; for_department: string;
   bill_day: number; mode: string; frequency: string; on_invoice: string; first_month: string; owner_id: string; paid_by: string; notes: string;
@@ -122,10 +123,7 @@ export default function SubscriptionFormScreen() {
   const ownerName = users.find((u) => u.employee_id === f?.owner_id)?.name || user?.name || '';
   return (
     <SafeAreaView style={styles.container} testID="subscription-form-screen">
-      <View style={styles.header}>
-        <BackButton testID="sub-form-back" />
-        <View style={{ flex: 1 }}><Text style={styles.headerTitle}>{id ? 'Edit subscription' : 'New subscription'}</Text>{!!meta?.number && <Text style={styles.headerSub}>{meta.number}</Text>}</View>
-      </View>
+      <TopBar compact title={id ? 'Edit subscription' : 'New subscription'} sub={meta?.number ? meta.number : undefined} />
       {!f ? (err ? <Text style={styles.err} testID="sub-form-error">{err}</Text> : <ActivityIndicator color={Colors.primary} style={{ marginTop: 40 }} />) : (
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 120 }} keyboardShouldPersistTaps="handled">
