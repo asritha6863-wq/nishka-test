@@ -17,13 +17,14 @@ export function Pill({ label, onPress, testID }: { label: string; onPress: () =>
 
 export type NavLink = { label: string; onPress: () => void; testID?: string };
 type Props = { title?: string; greeting?: string; name?: string; right?: React.ReactNode; back?: boolean; home?: boolean; onBack?: () => void;
-  children?: React.ReactNode; full?: boolean; nav?: NavLink[] };
+  children?: React.ReactNode; full?: boolean; nav?: NavLink[]; sub?: string };
 
 /** full — wide screens: the header spans the page (left-aligned) instead of the centred column; nav — a row of text links under the name. */
-export function TopBar({ title, greeting, name, right, back = true, home = true, onBack, children, full, nav }: Props) {
+export function TopBar({ title, greeting, name, right, back = true, home = true, onBack, children, full, nav, sub }: Props) {
   const router = useRouter();
   const { t } = useT();
   const insets = useSafeAreaInsets();
+  const narrow = useWindowDimensions().width < 420;   // small phones: the line under the title is left out (it would be cut off)
   const goBack = onBack || (() => { if (router.canGoBack()) router.back(); else router.replace('/(tabs)' as any); });
   // back to the Home that is already open (no second Home on top); opened straight from a link → Home replaces this page
   const goHome = () => { try { router.dismissTo('/(tabs)' as any); } catch { router.replace('/(tabs)' as any); } };
@@ -41,7 +42,10 @@ export function TopBar({ title, greeting, name, right, back = true, home = true,
         ) : (
           <View style={s.row}>
             <View style={s.side}>{back && <Pill label={t('Back')} onPress={goBack} testID="topbar-back" />}</View>
-            <Text style={s.title} numberOfLines={1} testID="topbar-title">{title}</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={s.title} numberOfLines={1} testID="topbar-title">{title}</Text>
+              {!!sub && !narrow && <Text style={s.titleSub} numberOfLines={1}>{sub}</Text>}
+            </View>
             <View style={[s.side, { alignItems: 'flex-end' }]}>{right || (home && <Pill label={t('Home')} onPress={goHome} testID="topbar-home" />)}</View>
           </View>
         )}
@@ -71,7 +75,8 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   side: { width: 96 },
   rightRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  title: { flex: 1, textAlign: 'center', color: UI.headerText, fontSize: 21, fontWeight: '800' },
+  title: { textAlign: 'center', color: UI.headerText, fontSize: 21, fontWeight: '800' },
+  titleSub: { textAlign: 'center', color: UI.headerSub, fontSize: 13, marginTop: 2 },
   greet: { color: UI.headerSub, fontSize: 14 },
   name: { color: UI.headerText, fontSize: 20, fontWeight: '800', marginTop: 2 },
   pill: { borderWidth: 1, borderColor: UI.pillBorder, borderRadius: 999, paddingHorizontal: 16, minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start' },

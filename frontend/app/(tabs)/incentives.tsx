@@ -12,6 +12,8 @@ import { useRouter } from 'expo-router';
 import Svg, { Polyline, Circle as SvgCircle } from 'react-native-svg';
 import { DownloadOnly } from '../../components/DownloadOnly';
 import { MyFinesCard } from '../../components/tickets/MyFinesCard';
+import { ScreenShell } from '../../components/ui/ScreenShell';
+import UI from '../../constants/ui';
 
 const MONTH_NAMES = ['','January','February','March','April','May','June','July','August','September','October','November','December'];
 const formatNum = (n: number) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -869,11 +871,11 @@ const personalStyles = StyleSheet.create({
   poolNote: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 12, padding: 11, backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', borderRadius: 12 },
   poolNoteText: { flex: 1, fontSize: 12, color: '#1E40AF', lineHeight: 17 },
   card: {
-    marginHorizontal: 16, marginBottom: 16, backgroundColor: Colors.cardBackground,
-    borderRadius: 12, padding: 14, borderWidth: 1, borderColor: Colors.border,
+    marginHorizontal: 16, marginBottom: 16, backgroundColor: UI.tile,
+    borderRadius: 14, padding: 16, borderWidth: 1, borderColor: UI.tileBorder,
   },
   cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
+  cardTitle: { fontSize: 16, fontWeight: '800', color: UI.ink },
   cardSubtitle: { fontSize: 12, color: Colors.textSecondary, marginTop: 2 },
   rankPill: { backgroundColor: '#EEF2FF', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   rankNum: { color: '#3730A3', fontWeight: '800', fontSize: 13 },
@@ -997,11 +999,11 @@ const personalStyles = StyleSheet.create({
   highlightHintBest: { fontSize: 9, color: '#166534', fontStyle: 'italic', marginTop: 4 },
   highlightHintWorst: { fontSize: 9, color: '#991B1B', fontStyle: 'italic', marginTop: 4 },
   // Month navigator (3-month look-back)
-  monthNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 16, marginBottom: 12, paddingHorizontal: 6, paddingVertical: 6, backgroundColor: Colors.cardBackground, borderRadius: 999, borderWidth: 1, borderColor: Colors.border },
-  monthArrow: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.background },
+  monthNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 16, marginBottom: 12, paddingHorizontal: 8, paddingVertical: 8, backgroundColor: UI.tile, borderRadius: 999, borderWidth: 1, borderColor: UI.tileBorder},
+  monthArrow: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: UI.page },
   monthArrowDisabled: { opacity: 0.35 },
   monthLabelWrap: { alignItems: 'center', flex: 1 },
-  monthLabel: { fontSize: 14, fontWeight: '800', color: Colors.textPrimary, letterSpacing: 0.3 },
+  monthLabel: { fontSize: 15, fontWeight: '800', color: UI.ink, letterSpacing: 0.3 },
   monthHint: { fontSize: 9, color: Colors.textSecondary, marginTop: 1, fontWeight: '600' },
   // Trend mini-chart (3-month bar chart on My Performance card)
   trendBlock: { marginBottom: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: Colors.border },
@@ -1213,29 +1215,17 @@ export default function IncentivesTab() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={Colors.primary} />
+      <ScreenShell title="My Incentives" sub="Track your earnings & rewards" pad={0}>
+        <View style={[styles.loadingContainer, styles.loadingCard]}>
+          <ActivityIndicator size="large" color={UI.accent} />
           <Text style={styles.loadingText}>Loading your incentives...</Text>
         </View>
-      </SafeAreaView>
+      </ScreenShell>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView 
-        style={styles.scrollView}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[Colors.primary]} />
-        }
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>My Incentives</Text>
-          <Text style={styles.headerSubtitle}>Track your earnings & rewards</Text>
-        </View>
+    <ScreenShell title="My Incentives" sub="Track your earnings & rewards" refreshing={refreshing} onRefresh={onRefresh} pad={0} testID="incentives-screen">
 
         {/* Non-pool roles (HR / HOD) — clarify zeros are expected, not a bug. */}
         {['hr', 'hod'].includes(String(user?.role || '').toLowerCase()) && (
@@ -1307,13 +1297,14 @@ export default function IncentivesTab() {
                 the last 3 months. Without the latter, this card sat at
                 AED 0 for every salesperson with no scheme. */}
             <View style={styles.summaryGrid}>
-              <View style={[styles.summaryCard, { backgroundColor: '#D1FAE5' }]}>
+              <View style={styles.summaryCard}>
+                <View style={[styles.summaryDot, { backgroundColor: '#10B981' }]} />
                 <Text style={styles.summaryLabel}>Total Earned</Text>
                 <Aed
                   amount={(summary?.gross_incentive_earned || 0) + (ytdSummary?.total_earned || 0)}
-                  size={20}
+                  size={22}
                   bold
-                  color="#10B981"
+                  color={UI.ink}
                 />
                 {(ytdSummary?.total_earned || 0) > 0 && (
                   <View style={{flexDirection:'row', alignItems:'center', marginTop:3, flexWrap:'wrap'}}>
@@ -1323,27 +1314,30 @@ export default function IncentivesTab() {
                   </View>
                 )}
               </View>
-              <View style={[styles.summaryCard, { backgroundColor: '#DBEAFE' }]}>
+              <View style={styles.summaryCard}>
+                <View style={[styles.summaryDot, { backgroundColor: '#3B82F6' }]} />
                 <Text style={styles.summaryLabel}>Paid</Text>
-                <Aed amount={summary?.total_paid || 0} size={20} bold color="#3B82F6" />
+                <Aed amount={summary?.total_paid || 0} size={22} bold color={UI.ink} />
               </View>
-              <View style={[styles.summaryCard, { backgroundColor: '#FEF3C7' }]}>
+              <View style={styles.summaryCard}>
+                <View style={[styles.summaryDot, { backgroundColor: '#F59E0B' }]} />
                 <Text style={styles.summaryLabel}>Pending</Text>
-                <Aed amount={summary?.pending_amount || 0} size={20} bold color="#F59E0B" />
+                <Aed amount={summary?.pending_amount || 0} size={22} bold color={UI.ink} />
               </View>
-              <View style={[styles.summaryCard, { backgroundColor: '#E0E7FF' }]}>
+              <View style={styles.summaryCard}>
+                <View style={[styles.summaryDot, { backgroundColor: '#6366F1' }]} />
                 <Text style={styles.summaryLabel}>Balance</Text>
-                <Aed amount={summary?.balance_to_pay || 0} size={20} bold color="#6366F1" />
+                <Aed amount={summary?.balance_to_pay || 0} size={22} bold color={UI.ink} />
               </View>
             </View>
 
             <DownloadOnly><TouchableOpacity
               onPress={downloadMySlip}
-              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12, paddingVertical: 12, borderRadius: 10, borderWidth: 1, borderColor: '#F1C6D4', backgroundColor: '#FFF0F5' }}
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4, marginBottom: 16, marginHorizontal: 16, minHeight: 46, borderRadius: 12, borderWidth: 1.5, borderColor: UI.accent, backgroundColor: UI.tile }}
               testID="download-my-slip-btn" data-testid="download-my-slip-btn"
             >
-              <Ionicons name="document-text-outline" size={16} color="#C04365" />
-              <Text style={{ color: '#C04365', fontWeight: '700', fontSize: 13 }}>Download my incentive slip ({MONTH_NAMES[month]})</Text>
+              <Ionicons name="document-text-outline" size={17} color={UI.accent} />
+              <Text style={{ color: UI.accent, fontWeight: '700', fontSize: 14 }}>Download my incentive slip ({MONTH_NAMES[month]})</Text>
             </TouchableOpacity></DownloadOnly>
 
             {/* Scheme Stats */}
@@ -1430,9 +1424,7 @@ export default function IncentivesTab() {
           </View>
         )}
 
-        <View style={{ height: 40 }} />
-      </ScrollView>
-    </SafeAreaView>
+    </ScreenShell>
   );
 }
 
@@ -1475,13 +1467,20 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   summaryCard: {
-    width: '47%',
+    flexGrow: 1,
+    flexBasis: '45%',
     padding: 16,
-    borderRadius: 12,
+    borderRadius: 14,
+    backgroundColor: UI.tile,
+    borderWidth: 1,
+    borderColor: UI.tileBorder,
+    gap: 4,
   },
+  summaryDot: { position: 'absolute', top: 16, right: 16, width: 10, height: 10, borderRadius: 5 },
+  loadingCard: { backgroundColor: UI.tile, borderRadius: 14, borderWidth: 1, borderColor: UI.tileBorder, marginHorizontal: 16, paddingVertical: 50 },
   summaryLabel: {
-    fontSize: 12,
-    color: Colors.textSecondary,
+    fontSize: 13,
+    color: UI.muted,
     marginBottom: 4,
   },
   summaryValue: {
@@ -1501,17 +1500,17 @@ const styles = StyleSheet.create({
   },
   statsCard: {
     marginHorizontal: 16,
-    backgroundColor: Colors.cardBackground,
-    borderRadius: 12,
+    backgroundColor: UI.tile,
+    borderRadius: 14,
     padding: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: UI.tileBorder,
   },
   statsTitle: {
     fontSize: 16,
-    fontWeight: '600',
-    color: Colors.textPrimary,
+    fontWeight: '800',
+    color: UI.ink,
     marginBottom: 12,
   },
   statsGrid: {
@@ -1558,8 +1557,8 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 16,
-    fontWeight: '600',
-    color: Colors.textPrimary,
+    fontWeight: '800',
+    color: UI.ink,
     marginHorizontal: 16,
     marginBottom: 12,
     marginTop: 8,
@@ -1571,7 +1570,7 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: UI.tileBorder,
   },
   schemeHeader: {
     flexDirection: 'row',
@@ -1617,8 +1616,13 @@ const styles = StyleSheet.create({
   emptyState: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 60,
+    paddingVertical: 40,
     paddingHorizontal: 20,
+    marginHorizontal: 16,
+    backgroundColor: UI.tile,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: UI.tileBorder,
   },
   emptyTitle: {
     fontSize: 18,
@@ -1639,11 +1643,11 @@ const styles = StyleSheet.create({
   },
   schemesSummaryCard: {
     marginHorizontal: 16,
-    backgroundColor: Colors.cardBackground,
-    borderRadius: 12,
+    backgroundColor: UI.tile,
+    borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: UI.tileBorder,
   },
   schemeSummaryRow: {
     flexDirection: 'row',
