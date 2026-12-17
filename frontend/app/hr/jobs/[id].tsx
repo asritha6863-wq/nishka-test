@@ -9,6 +9,44 @@ import { showAlert } from '../../../utils/dialog';
 import { tr } from '../../../i18n';
 
 type Tab = 'ranking' | 'matches' | 'weights';
+
+/** HR checks the approved job before it goes on the careers site: title, location, description, then Publish. Published jobs can still be edited. */
+function PublishPanel({ job, busy, onSave, onPublish }: { job: any; busy: boolean; onSave: (b: { title: string; location: string; description: string }) => void; onPublish: () => void }) {
+  const ready = job.status === 'ready';
+  const [open, setOpen] = useState(ready);
+  const [title, setTitle] = useState(job.title || '');
+  const [location, setLocation] = useState(job.location || '');
+  const [description, setDescription] = useState(job.description || '');
+  const changed = title !== (job.title || '') || location !== (job.location || '') || description !== (job.description || '');
+  if (!ready && job.status !== 'open') return null;
+  return (
+    <View style={[s.panel, ready && s.readyPanel, { marginBottom: 12 }]} testID="job-publish-panel">
+      <TouchableOpacity onPress={() => setOpen(!open)} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }} testID="job-publish-toggle">
+        <View style={{ flex: 1 }}>
+          <Text style={s.name}>{ready ? tr('Ready to publish') : tr('On the careers site')}</Text>
+          <Text style={s.sub}>{ready ? tr('Approved. Check the job description, then publish it to the careers site. Candidates can apply only after that.')
+            : tr('Candidates can see and apply for this job. You can still correct the text.')}</Text>
+        </View>
+        <Text style={s.link}>{open ? tr('Hide') : tr('Edit')}</Text>
+      </TouchableOpacity>
+      {open && (<>
+        <Text style={s.wLbl}>{tr('Job title')}</Text>
+        <TextInput style={s.input} value={title} onChangeText={setTitle} testID="job-edit-title" />
+        <Text style={s.wLbl}>{tr('Location')}</Text>
+        <TextInput style={s.input} value={location} onChangeText={setLocation} testID="job-edit-location" />
+        <Text style={s.wLbl}>{tr('Job description (shown on the careers site)')}</Text>
+        <TextInput style={[s.input, { minHeight: 160, textAlignVertical: 'top' }]} multiline value={description} onChangeText={setDescription} testID="job-edit-description" />
+        <View style={s.actions}>
+          <TouchableOpacity style={[s.btn, s.ghost, (!changed || busy) && { opacity: 0.5 }]} disabled={!changed || busy} onPress={() => onSave({ title, location, description })} testID="job-edit-save">
+            <Text style={s.ghostTxt}>{tr('Save changes')}</Text></TouchableOpacity>
+          {ready && <TouchableOpacity style={[s.btn, busy && { opacity: 0.6 }]} disabled={busy} testID="job-publish"
+            onPress={() => (changed ? onSave({ title, location, description }) : onPublish())}>
+            <Text style={s.btnTxt}>{changed ? tr('Save first') : tr('Publish to careers')}</Text></TouchableOpacity>}
+        </View>
+      </>)}
+    </View>
+  );
+}
 const W = ['skills', 'experience', 'projects', 'education'] as const;
 
 export default function JobPage() {
@@ -50,9 +88,11 @@ export default function JobPage() {
             <Text style={s.sub}>{job.department} · {job.location || '-'} · interviews: {(job.interview_levels || []).join(' → ').replace(/_/g, ' ')}</Text></View>
         </View>
         {!!err && <Text style={s.err}>{err}</Text>}
+        <PublishPanel job={job} busy={busy} onSave={(b) => act(() => recruitApi.editJob(job.job_id, b), 'Saved.')}
+          onPublish={() => act(() => recruitApi.publishJob(job.job_id), 'Published. The job is now on the careers site.')} />
         <View style={s.actions}>
           <TouchableOpacity style={s.btn} onPress={() => router.push({ pathname: '/hr/candidates', params: { upload_job: job.job_id } } as any)} testID="job-upload"><Text style={s.btnTxt}>{tr("Upload CVs")}</Text></TouchableOpacity>
-          {manager && <TouchableOpacity style={[s.btn, s.ghost]} disabled={busy} onPress={() => act(() => recruitApi.jobStatus(job.job_id, job.status === 'open' ? 'closed' : 'open'))}>
+          {manager && job.status !== 'ready' && <TouchableOpacity style={[s.btn, s.ghost]} disabled={busy} onPress={() => act(() => recruitApi.jobStatus(job.job_id, job.status === 'open' ? 'closed' : 'open'))}>
             <Text style={s.ghostTxt}>{job.status === 'open' ? 'Close job' : 'Reopen job'}</Text></TouchableOpacity>}
         </View>
         <View style={s.tabs}>
@@ -122,6 +162,8 @@ const s = StyleSheet.create({
   score: { fontSize: 20, fontWeight: '800', color: Colors.textPrimary }, stage: { fontSize: 11.5, fontWeight: '700' },
   small: { backgroundColor: Colors.primary, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 }, smallTxt: { color: '#fff', fontWeight: '700', fontSize: 12 },
   panel: { backgroundColor: '#fff', borderRadius: 10, padding: 14, borderWidth: 1, borderColor: Colors.border, gap: 10 },
+  readyPanel: { borderColor: '#F59E0B', backgroundColor: '#FFFBEB' },
+  input: { borderWidth: 1, borderColor: Colors.border, borderRadius: 8, padding: 10, fontSize: 15, backgroundColor: '#fff', color: Colors.textPrimary },
   wRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, wLbl: { fontSize: 15, color: Colors.textPrimary },
   wIn: { width: 80, borderWidth: 1, borderColor: Colors.border, borderRadius: 8, padding: 8, textAlign: 'right', fontSize: 16 },
   hint: { color: Colors.textSecondary, fontSize: 13, marginBottom: 8, lineHeight: 19 }, link: { paddingVertical: 8, color: Colors.primary, fontWeight: '700', marginBottom: 10 },

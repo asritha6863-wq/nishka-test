@@ -318,6 +318,8 @@ async def job_status(job_id: str, body: JobStatusIn, request: Request):
     if body.status not in ("open", "closed"):
         _bad("Status must be open or closed.")
     j = await _job(job_id)
+    if body.status == "open" and not j.get("posted_at"):   # a job HR has not published yet goes live only through "Publish to careers"
+        _bad("Publish this job first: open it and tap Publish to careers.", 409)
     await db.hr_jobs.update_one({"job_id": job_id}, {"$set": {"status": body.status}})
     return {**{k: j[k] for k in ("job_id", "job_code", "title")}, "status": body.status}
 

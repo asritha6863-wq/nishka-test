@@ -23,6 +23,12 @@ export const AR4: Record<string, string> = {
   'Stock turn': 'دوران المخزون', 'Target log': 'سجل الأهداف', 'Incentive audit': 'تدقيق الحوافز', 'Profit warnings': 'تنبيهات الربح', 'CRM': 'إدارة العملاء',
   'Walk-ins': 'زوار المتجر', 'Scheme customers': 'عملاء الخطة', 'Scheme follow-up': 'متابعة الخطة', 'Scheme payouts': 'مدفوعات الخطة', 'Leadership': 'القيادة',
   'Workflows': 'سير العمل', 'Message log': 'سجل الرسائل', 'Security log': 'سجل الأمان', 'WhatsApp delivery': 'تسليم رسائل واتساب', 'Admin settings': 'إعدادات الإدارة',
+  'Ready to publish': 'جاهزة للنشر', 'On the careers site': 'منشورة في موقع الوظائف',
+  'Approved. Check the job description, then publish it to the careers site. Candidates can apply only after that.': 'تمت الموافقة. راجع الوصف الوظيفي ثم انشره في موقع الوظائف. لا يمكن للمتقدمين التقديم إلا بعد النشر.',
+  'Candidates can see and apply for this job. You can still correct the text.': 'يمكن للمتقدمين رؤية هذه الوظيفة والتقديم عليها. لا يزال بإمكانك تعديل النص.',
+  'Hide': 'إخفاء', 'Edit': 'تعديل', 'Job title': 'المسمى الوظيفي', 'Location': 'الموقع', 'Job description (shown on the careers site)': 'الوصف الوظيفي (يظهر في موقع الوظائف)',
+  'Save changes': 'حفظ التغييرات', 'Save first': 'احفظ أولاً', 'Publish to careers': 'نشر في موقع الوظائف', 'Check the job description and publish it': 'راجع الوصف الوظيفي وانشره',
+  'READY TO PUBLISH': 'جاهزة للنشر', 'ON THE CAREERS SITE': 'منشورة', 'CLOSED': 'مغلقة', 'FILLED': 'مكتملة',
   'HR dashboard': 'لوحة الموارد البشرية', 'Interviews': 'المقابلات', 'Interns': 'المتدربون', 'New joiners': 'الموظفون الجدد',
   'Branches': 'الفروع', 'Active forms': 'النماذج النشطة',
 };

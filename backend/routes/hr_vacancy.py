@@ -239,8 +239,9 @@ async def _open_job(v: dict) -> dict:
         "description": v["job_description"], "requirements": v["requirements"], "headcount": v["headcount"], "openings": v["headcount"],
         "location": v.get("location"), "min_years": v["requirements"].get("min_years", 0), "languages": v["requirements"].get("languages", []),
         "salary_min": v.get("salary_min"), "salary_max": v.get("salary_max"),            # internal only: never shown on the public pages
-        "interview_levels": levels, "apply_slug": secrets.token_urlsafe(9), "status": "open", "scoring_weights": dict(DEFAULT_WEIGHTS),
-        "posted_at": now_iso(), "created_at": now_iso(),
+        # "ready": approved, waiting for HR to check the job description and publish it — not on the careers site yet (see publish_job)
+        "interview_levels": levels, "apply_slug": secrets.token_urlsafe(9), "status": "ready", "scoring_weights": dict(DEFAULT_WEIGHTS),
+        "posted_at": None, "created_at": now_iso(),
     }
     try:
         await db.hr_jobs.insert_one(job)
@@ -259,10 +260,10 @@ async def _finish_approval(v: dict, actor: dict, who: str) -> dict:
         logger.warning("[hr] talent-pool matching failed for %s: %s", job.get("job_code"), e)
     hr = await users_with(role="hr")
     rec = await users_with(cap="recruiter")
-    await notify([v["requested_by"]], "Vacancy approved", f"Your request {v['job_code']} ({v['title']}) is approved and the job is now open.", ref_type="hr_vacancy",
-                 ref_id=v["vacancy_id"], path=_path(v))
-    await notify(_ids(hr) + _ids(rec), "New job opened", f"{v['job_code']} · {v['title']} ({v['department']}) is open for applications.", ref_type="hr_job",
-                 ref_id=job["job_id"], path=_path(v))
+    await notify([v["requested_by"]], "Vacancy approved", f"Your request {v['job_code']} ({v['title']}) is approved. HR will check the job description and publish it on the careers site.",
+                 ref_type="hr_vacancy", ref_id=v["vacancy_id"], path=_path(v))
+    await notify(_ids(hr) + _ids(rec), "Job ready to publish", f"{v['job_code']} · {v['title']} ({v['department']}) was approved by the {who}. Check the job description and publish it to the careers site.",
+                 ref_type="hr_job", ref_id=job["job_id"], path=f"/hr/jobs/{job['job_id']}")
     return job
 
 
@@ -556,16 +557,92 @@ async def list_jobs(request: Request, status: Optional[str] = None, q: Optional[
     if q and q.strip():
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
         flt["$or"] = [{"title": rx}, {"job_code": rx}, {"department": rx}]
-    rows = await db.hr_jobs.find(flt, {"_id": 0}).sort("posted_at", -1).to_list(500)
-    return {"items": rows, "total": len(rows)}
+    rows = await db.hr_jobs.find(flt, {"_id": 0}).sort("created_at", -1).to_list(500)
+    rows.sort(key=lambda j: 0 if j.get("status") == "ready" else 1)          # waiting for HR first
+    return {"items": [_with_link(j) for j in rows], "total": len(rows), "careers_site": careers_site()}
+
+
+def careers_site() -> str:
+    """The company's own careers website (env CAREERS_SITE_URL, e.g. https://careers.nishkajewellery.com); '' = the app's own /apply page."""
+    import os
+    return (os.environ.get("CAREERS_SITE_URL") or "").strip().rstrip("/")
+
+
+def _with_link(j: dict) -> dict:
+    site = careers_site()
+    return {**j, "public_url": f"{site}/apply/{j['apply_slug']}" if site and j.get("apply_slug") else None}
+
+
+def _hr_staff(u: dict) -> bool:
+    return is_admin(u) or is_hr_manager(u) or has_cap(u, "recruiter")
 
 
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: str, request: Request):
     u = await load_actor(request)
-    if not (is_admin(u) or is_hr_manager(u) or has_cap(u, "recruiter")):
+    if not _hr_staff(u):
         _bad("Job not found.", 404)
     j = await db.hr_jobs.find_one({"job_id": job_id}, {"_id": 0})
     if not j:
         _bad("Job not found.", 404)
-    return j
+    return _with_link(j)
+
+
+class JobEditIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    title: Optional[str] = None
+    location: Optional[str] = None
+    description: Optional[str] = None
+
+
+@router.put("/jobs/{job_id}")
+async def edit_job(job_id: str, body: JobEditIn, request: Request):
+    """HR checks the approved job description before (or after) it is on the careers site: title, location, description."""
+    u = await load_actor(request)
+    if not _hr_staff(u):
+        _bad("Only HR can change a job.", 403)
+    j = await db.hr_jobs.find_one({"job_id": job_id}, {"_id": 0})
+    if not j:
+        _bad("Job not found.", 404)
+    if j.get("status") not in ("ready", "open"):
+        _bad("Only a job that is ready or open can be changed.", 409)
+    upd: dict = {}
+    if body.title is not None:
+        t = clean_text(body.title, 120)
+        if len(t) < 3:
+            _bad("The job title needs at least 3 characters.")
+        upd["title"] = t
+    if body.location is not None:
+        loc = clean_text(body.location, 120)
+        if not loc:
+            _bad("Enter the job location.")
+        upd["location"] = loc
+    if body.description is not None:
+        d = (body.description or "").strip()[:8000]
+        if len(d) < 30:
+            _bad("The job description needs at least 30 characters.")
+        upd["description"] = d
+    if not upd:
+        return _with_link(j)
+    upd.update({"updated_at": now_iso(), "updated_by": u["employee_id"]})
+    await db.hr_jobs.update_one({"job_id": job_id}, {"$set": upd, "$push": {"history": {"action": "edited", "by": u["employee_id"], "at": now_iso(), "fields": sorted(k for k in upd if k not in ("updated_at", "updated_by"))}}})
+    return _with_link(await db.hr_jobs.find_one({"job_id": job_id}, {"_id": 0}))
+
+
+@router.post("/jobs/{job_id}/publish")
+async def publish_job(job_id: str, request: Request):
+    """HR publishes an approved job: from now on it is on the careers site and candidates can apply."""
+    u = await load_actor(request)
+    if not _hr_staff(u):
+        _bad("Only HR can publish a job.", 403)
+    j = await db.hr_jobs.find_one_and_update({"job_id": job_id, "status": "ready"},
+                                             {"$set": {"status": "open", "posted_at": now_iso(), "published_by": u["employee_id"], "published_at": now_iso()},
+                                              "$push": {"history": {"action": "published", "by": u["employee_id"], "at": now_iso()}}},
+                                             return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not j:
+        cur = await db.hr_jobs.find_one({"job_id": job_id}, {"_id": 0, "status": 1})
+        _bad("Job not found." if not cur else "This job is already published." if cur.get("status") == "open" else "This job is closed or filled.", 404 if not cur else 409)
+    v = await db.hr_vacancies.find_one({"vacancy_id": j.get("vacancy_id")}, {"_id": 0, "requested_by": 1, "vacancy_id": 1}) or {}
+    if v.get("requested_by"):
+        await notify([v["requested_by"]], "Job published", f"{j['job_code']} · {j['title']} is now on the careers site.", ref_type="hr_vacancy", ref_id=v["vacancy_id"], path=_path(v))
+    return _with_link(j)
