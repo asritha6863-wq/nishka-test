@@ -9,8 +9,9 @@ import { create } from 'zustand';
 import { AR as AR1 } from './ar';
 import { AR2 } from './ar2';
 import { AR3 } from './ar3';
+import { AR4 } from './ar4';
 
-const AR: Record<string, string> = { ...AR3, ...AR2, ...AR1 };
+const AR: Record<string, string> = { ...AR4, ...AR3, ...AR2, ...AR1 };
 
 export type Lang = 'en' | 'ar';
 const KEY = 'nishka_lang';

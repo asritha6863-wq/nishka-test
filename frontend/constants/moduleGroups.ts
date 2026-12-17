@@ -1,0 +1,55 @@
+/** The Home tiles: each groups the modules (constants/platformModules.ts) and a few direct screens. A group shows when the person
+ *  may use at least one thing in it; a group with only one thing opens it straight away. Anything the server grants that is in no
+ *  group lands in "More", so no module is ever lost from Home. To move a module to another tile, move its key here. */
+export type GroupLink = { key: string; title: string; icon: string; route: string; needs: string };   // needs = a module / permission key
+export type CardId = 'security' | 'delivery' | 'escalation' | 'leadership' | 'duty' | 'assets' | 'forms' | 'hrstats' | 'requisitions' | 'signatures'
+  | 'spend' | 'budget' | 'conversion' | 'streak' | 'licences';
+export type ModuleGroup = { key: string; title: string; icon: string; modules: string[]; links?: GroupLink[]; cards?: CardId[]; portal?: boolean };
+
+export const MODULE_GROUPS: ModuleGroup[] = [
+  { key: 'dashboard', title: 'Dashboard', icon: 'grid-outline', modules: ['reports', 'chairman-report', 'leadership-reports', 'workflow-hub'],
+    cards: ['security', 'delivery', 'escalation', 'leadership'] },
+  { key: 'attendance', title: 'Attendance', icon: 'finger-print-outline', modules: ['attendance', 'my-duty', 'duty-roster', 'salaries'],
+    links: [{ key: 'leave', title: 'Leave', icon: 'airplane-outline', route: '/attendance/my-leaves', needs: 'attendance' },
+            { key: 'payslips', title: 'Payslips', icon: 'cash-outline', route: '/payroll/payslips', needs: 'attendance' }],
+    cards: ['duty'] },
+  { key: 'tasks', title: 'Tasks', icon: 'checkbox-outline', modules: ['task-management'] },
+  { key: 'my-hr', title: 'My HR', icon: 'id-card-outline', modules: ['incentives'],
+    links: [{ key: 'attendance', title: 'Attendance', icon: 'calendar-outline', route: '/attendance', needs: 'attendance' },
+            { key: 'payslips', title: 'Payslips', icon: 'cash-outline', route: '/payroll/payslips', needs: 'attendance' },
+            { key: 'my-duty', title: 'My duty', icon: 'time-outline', route: '/attendance/my-roster', needs: 'my-duty' },
+            { key: 'training', title: 'Training', icon: 'easel-outline', route: '/training', needs: 'training' },
+            { key: 'leave', title: 'Leave', icon: 'airplane-outline', route: '/attendance/my-leaves', needs: 'attendance' },
+            { key: 'review', title: 'My review', icon: 'trending-up-outline', route: '/(tabs)/assessments', needs: 'appraisals' }],
+    cards: ['assets', 'forms'] },
+  { key: 'people', title: 'People', icon: 'people-outline', modules: ['hrms', 'hr-module', 'my-team', 'unassigned-staff', 'form-scores', 'performance-review'],
+    links: [{ key: 'team', title: 'Team', icon: 'people-circle-outline', route: '/(tabs)/team', needs: 'hr_team' }],
+    cards: ['hrstats'] },
+  { key: 'procurement', title: 'Procurement', icon: 'cart-outline', modules: ['procurement', 'assets', 'travel'],
+    cards: ['requisitions', 'signatures', 'spend', 'budget'] },
+  { key: 'sales', title: 'Sales', icon: 'trending-up-outline',
+    modules: ['sales-turnover', 'branch-performance', 'branch-compare', 'top-salespeople', 'sales-targets', 'stock-turn', 'target-audit', 'incentive-audit',
+              'profit-warnings', 'crm', 'walk-ins', 'scheme-customers', 'scheme-followup', 'scheme-payouts'],
+    cards: ['conversion', 'streak'] },
+  { key: 'accounts', title: 'Accounts', icon: 'book-outline', modules: ['internal-control'] },
+  { key: 'sop', title: 'SOP', icon: 'clipboard-outline', modules: ['sop'] },
+  { key: 'helpdesk', title: 'Helpdesk', icon: 'help-buoy-outline', modules: ['tickets'] },
+  { key: 'chat', title: 'Chat', icon: 'chatbubble-outline', modules: [], links: [{ key: 'chat', title: 'Chat', icon: 'chatbubble-outline', route: '/chat', needs: 'chat' }] },
+  { key: 'ai', title: 'Nishka AI', icon: 'sparkles-outline', modules: ['ai-search'] },
+  { key: 'admin', title: 'Admin', icon: 'settings-outline', modules: ['whatsapp-delivery', 'message-log', 'security-log'],
+    links: [{ key: 'admin-settings', title: 'Admin settings', icon: 'construct-outline', route: '/(tabs)/hr', needs: 'admin-tab' }],
+    cards: ['licences'], portal: true },
+];
+
+/** Short tile labels (the module title is used when a module has none). */
+export const TILE_LABEL: Record<string, string> = {
+  'reports': 'Reports', 'chairman-report': "Chairman's report", 'leadership-reports': 'Leadership', 'workflow-hub': 'Workflows',
+  'attendance': 'Attendance', 'my-duty': 'My duty', 'duty-roster': 'Duty roster', 'salaries': 'Salaries', 'task-management': 'Tasks',
+  'incentives': 'Incentives', 'hrms': 'Team records', 'hr-module': 'Hiring', 'my-team': 'My team', 'unassigned-staff': 'Unassigned staff',
+  'form-scores': 'Form scores', 'performance-review': 'Performance', 'procurement': 'Purchases', 'assets': 'IT assets', 'travel': 'Travel',
+  'sales-turnover': 'Sales & turnover', 'branch-performance': 'Branches', 'branch-compare': 'Compare branches', 'top-salespeople': 'Top salespeople',
+  'sales-targets': 'Sales targets', 'stock-turn': 'Stock turn', 'target-audit': 'Target log', 'incentive-audit': 'Incentive audit',
+  'profit-warnings': 'Profit warnings', 'crm': 'CRM', 'walk-ins': 'Walk-ins', 'scheme-customers': 'Scheme customers', 'scheme-followup': 'Scheme follow-up',
+  'scheme-payouts': 'Scheme payouts', 'internal-control': 'Accounts', 'sop': 'SOP', 'tickets': 'Helpdesk', 'ai-search': 'Nishka AI',
+  'whatsapp-delivery': 'WhatsApp delivery', 'message-log': 'Message log', 'security-log': 'Security log', 'training': 'Training',
+};

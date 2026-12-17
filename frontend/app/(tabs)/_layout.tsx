@@ -232,10 +232,9 @@ export default function TabsLayout() {
     return true;
   };
   
-  // wide web Home has its own sidebar, so the phone-style bottom bar is hidden there
-  const { width: winW } = useWindowDimensions();
+  // the tile Home has no bottom bar (every tab is a Home tile, Profile is in its header); the other tab screens keep it for now
   const pathNow = usePathname();
-  const hideBar = Platform.OS === 'web' && winW >= 1000 && (pathNow === '/' || pathNow === '/index');
+  const hideBar = pathNow === '/' || pathNow === '/index';
   // pt.639 — Tasks and My Incentives open from a Home card even when they are not in this person's tab bar. Since Expo Router 58
   // `href: null` shuts the route itself (the card bounced back to Home / a blank screen), so these two only hide their tab button.
   const offBar = (tab: string, path: string) => (isTabVisible(tab) ? { href: path as any } : { tabBarItemStyle: { display: 'none' as const } });
