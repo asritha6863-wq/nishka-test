@@ -1,1 +1,0 @@
-{"permissions": {"sales_dashboard": ["view"], "sales_turnover": ["view"], "hr_employee_directory": ["view", "add"], "helpdesk": [], "helpdesk_my_tickets": [], "helpdesk_pending": [], "helpdesk_it_queue": [], "helpdesk_all": [], "incentives": [], "crm": ["view", "add", "approve", "publish", "assign"], "scheme_customers": [], "walk_ins": ["view", "add"], "travel": []}}

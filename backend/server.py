@@ -365,6 +365,8 @@ from routes import ticket_actions  # pt.326 — quick replies · store reopen ·
 app.include_router(ticket_actions.router)
 from routes import ticket_handoff  # noqa: E402  pt.538 — loop in another department / hand over
 app.include_router(ticket_handoff.router)
+from routes import service_desk  # noqa: E402  Service Desk phase 1 — support groups, availability, incident / request, SLA by priority, canned replies
+app.include_router(service_desk.router)
 from routes import ticket_purchase_gate  # noqa: E402  pt.650 — Supply Chain purchase: the SCM head approves → Procurement takes it over
 app.include_router(ticket_purchase_gate.router)
 from routes import ticket_item_handover  # noqa: E402  pt.650 — an item was handed over: who received it · confirm or close
@@ -661,6 +663,9 @@ _SAFETY_ALLOW_LIST_SUBSTRINGS = [
     "/api/forms/",
     # pt.511 — removing a saved hotel is SOFT (copy kept in travel_hotels_trash), travel desk / Ops Head / admins only
     "/api/travel/hotels/",
+    # Service Desk — removing a support group or a canned reply is SOFT (is_active=False), admins / the owner only
+    "/api/service-desk/groups/",
+    "/api/service-desk/canned/",
 ]
 
 # Tasks phase 2 — removing ONE checklist line or ONE comment inside a task (permission-checked, the task itself stays).

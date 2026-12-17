@@ -639,7 +639,8 @@ async def _loop():
         from routes.ticket_approver_alerts import mail_waiting_once   # pt.625 — once: approval e-mail to every approver + the tickets waiting now
         from routes.ticket_handler_mail import run_handler_reminders   # pt.627 — a reminder e-mail every 24 hours until the handler reacts
         from routes.ticket_type_route import run_backup_handover   # pt.638 — untouched within the issue type's hours → its backup (before Level 2 / 3)
-        for job in (run_backup_handover, run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders,
+        from routes.service_desk import run_response_sla   # Service Desk — first reply overdue for its priority → the handler is told once
+        for job in (run_backup_handover, run_response_sla, run_ticket_escalations, run_reply_nudges, run_helpdesk_digest, run_daily_plans, run_confirmation_nudges, run_sla_checks, run_monthly_scorecards, run_pm_register, run_store_flow_escalations, run_approval_reminders,
                     run_mistakes_weekly, run_mistakes_summary, run_mistake_alerts, mail_waiting_once, run_handler_reminders):
             try:
                 res = await job()

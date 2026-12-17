@@ -978,18 +978,25 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
         elif pm_details:
             pm_details["approver"] = {"employee_id": created_by, "name": creator.get("name", created_by), "role_label": "Store director"}
             pm_details["approval_rule"] = "Raised by the store director — no approval needed"
+    # Service Desk — incidents skip the manager / HOD approval; payment corrections, KYC and the store chains keep theirs
+    from routes.service_desk import kind_of as _sd_kind, response_hours as _sd_response_hours
+    ticket_kind = _sd_kind(type_info)
+    support_group = None
+    if ticket_kind == "incident" and needs_approval and not pm_details and store_flow is None:
+        needs_approval, pending_approval_by, pending_approval_by_name, approval_route = False, None, None, None
     if needs_approval:
         # Ticket needs approval before going to assignee
         initial_status = "pending_approval"
         assigned_to = None
         assigned_to_name = None
     else:
-        # No approval needed — assign directly to the issue type's own person (pt.638), else routing Level 1
+        # No approval needed — the issue type's own person (pt.638), else the support group's next member, else routing Level 1
         from routes.ticket_type_route import first_person
-        first = await first_person(type_info, routing, emergency, commit=not plan_only)
+        first = await first_person(type_info, routing, emergency, commit=not plan_only, category=ticket.category)
         if first["employee_id"]:
             assigned_to, assigned_to_name, type_route, initial_status = first["employee_id"], first["name"], first["route"], "assigned"
             why_first = first.get("note")
+            support_group = first.get("group")
         else:
             initial_status = "open"
         if pm_details and (pm_details.get("owner") or {}).get("employee_id"):  # pt.506 — director's own payment correction → fixed owner
@@ -1048,13 +1055,15 @@ async def _create_or_plan(ticket: TicketCreate, created_by: str, plan_only: bool
         "assigned_by": "system" if assigned_to else None,
         "assigned_at": now if assigned_to else None,
         "type_route": type_route,
+        "kind": ticket_kind,
+        "support_group": support_group,
         
         # Escalation tracking
         "escalation_level": 1 if assigned_to else 0,
         "escalation_history": [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat(), **({"reason": why_first} if why_first else {})}] if assigned_to else [],
         
         # SLA
-        "sla_response_due": now + timedelta(hours=TICKET_PRIORITIES[priority]["response_hours"]),
+        "sla_response_due": now + timedelta(hours=await _sd_response_hours(priority)),   # Service Desk — set per priority in the setup screen
         "sla_resolution_due": now + timedelta(hours=sla_hours),
         "sla_breached": False,
         
@@ -2013,10 +2022,13 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
     
     from routes.ticket_type_route import first_person, type_line   # pt.638 — the issue type's own person, else Level 1
     owner = (ticket.get("payment_correction") or {}).get("owner") or {} if pm else {}
-    first = await first_person(await type_line(ticket.get("category"), ticket.get("type_code")), routing, bool(ticket.get("emergency")), commit=not owner.get("employee_id"))
+    first = await first_person(await type_line(ticket.get("category"), ticket.get("type_code")), routing, bool(ticket.get("emergency")), commit=not owner.get("employee_id"),
+                               category=None if owner.get("employee_id") else ticket.get("category"))
     why_first = first.get("note")
+    support_group = None
     if first["employee_id"]:
         assigned_to, assigned_to_name, type_route, new_status = first["employee_id"], first["name"], first["route"], "assigned"
+        support_group = first.get("group")
     if owner.get("employee_id"):  # the fixed owner takes it
         assigned_to, assigned_to_name, new_status, type_route, why_first = owner["employee_id"], owner.get("name") or "", "assigned", None, None
     
@@ -2037,6 +2049,7 @@ async def _approve_ticket(ticket_id: str, approved_by: str = ""):
         update_fields["assigned_by"] = "system"
         update_fields["assigned_at"] = now
         update_fields["type_route"] = type_route
+        update_fields["support_group"] = support_group if not pm else None
         update_fields["escalation_level"] = 1
         update_fields["escalation_history"] = [{"level": 1, "employee_id": assigned_to, "employee_name": assigned_to_name, "assigned_at": now.isoformat(), **({"reason": why_first} if why_first else {})}]
     if pm:
@@ -2704,6 +2717,9 @@ async def add_ticket_comment(ticket_id: str, comment: TicketComment, created_by:
         "details": f"Added {'internal ' if comment.is_internal else ''}comment",
         "created_at": now
     })
+    if not comment.is_internal:   # Service Desk — the handler's first reply to the requester stops the first-response clock
+        from routes.service_desk import mark_response
+        await mark_response(ticket, created_by, now)
     if ticket.get("store_flow") and not comment.is_internal:  # pt.506 — the department hears about new information by e-mail
         try:
             from routes.ticket_store_flow import on_comment

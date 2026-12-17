@@ -1,5 +1,0 @@
-{"9013": [
-  ["i1-incentives", [["goto", "/"], ["text", "Incentives", true], ["wait", 25000]]],
-  ["i2-fines", [["wheel", 560], ["wait", 1500]]],
-  ["i3-fines", [["wheel", 500], ["wait", 1500]]]
-]}

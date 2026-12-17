@@ -8,8 +8,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { AR as AR1 } from './ar';
 import { AR2 } from './ar2';
+import { AR3 } from './ar3';
 
-const AR: Record<string, string> = { ...AR2, ...AR1 };
+const AR: Record<string, string> = { ...AR3, ...AR2, ...AR1 };
 
 export type Lang = 'en' | 'ar';
 const KEY = 'nishka_lang';

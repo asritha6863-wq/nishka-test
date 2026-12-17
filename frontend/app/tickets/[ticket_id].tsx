@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Colors from '../../constants/Colors';
 import { EscalationPlanStrip } from '../../components/tickets/EscalationPlanStrip';
 import { QuickReplies } from '../../components/tickets/QuickReplies';
+import { CannedPicker } from '../../components/tickets/CannedPicker';
 import { ReopenPanel } from '../../components/tickets/ReopenPanel';
 import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
@@ -901,6 +902,21 @@ export default function TicketDetailPage() {
                 <Text style={styles.infoLabel}>Category</Text>
                 <Text style={styles.infoValue}>{ticket.type_name}</Text>
               </View>
+              {/* Service Desk — incident or request, and the support group that got it */}
+              {!!(ticket as any).kind && (
+                <View style={styles.infoCard} testID="ticket-kind">
+                  <Ionicons name={(ticket as any).kind === 'incident' ? 'flash-outline' : 'clipboard-outline'} size={20} color={(ticket as any).kind === 'incident' ? '#DC2626' : '#2563EB'} />
+                  <Text style={styles.infoLabel}>Kind</Text>
+                  <Text style={styles.infoValue}>{(ticket as any).kind === 'incident' ? 'Incident' : 'Request'}</Text>
+                </View>
+              )}
+              {!!(ticket as any).support_group?.name && (
+                <View style={styles.infoCard} testID="ticket-support-group">
+                  <Ionicons name="people-outline" size={20} color={Colors.textSecondary} />
+                  <Text style={styles.infoLabel}>Support group</Text>
+                  <Text style={styles.infoValue}>{(ticket as any).support_group.name}</Text>
+                </View>
+              )}
               {ticket.device_name && (
                 <View style={styles.infoCard}>
                   <Ionicons name="hardware-chip-outline" size={20} color={Colors.textSecondary} />
@@ -1196,6 +1212,7 @@ export default function TicketDetailPage() {
               numberOfLines={4}
               testID="comment-text-input"
             />
+            {(isITSide || canAssign) && <CannedPicker ticketId={ticket_id!} onPick={setNewComment} onManage={() => setShowCommentModal(false)} />}
             <PendingImages items={shots.items} onPick={shots.pick} onRemove={shots.remove} />
             {canAssign && (
               <TouchableOpacity 

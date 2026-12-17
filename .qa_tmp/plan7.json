@@ -1,2 +1,0 @@
-{"9013": [["z-list", [["goto", "/help/tutorials"]]], ["z-view", [["goto", "/help/tutorial/tickets"], ["tid", "tutorial-lang-ml"], ["wait", 3000], ["tid", "tutorial-next"], ["tid", "tutorial-next"], ["tid", "tutorial-next"], ["tid", "tutorial-next"]]]],
- "9001": [["z-admin", [["goto", "/help/tutorials"], ["tid", "tutorial-admin-tickets"]]]]}

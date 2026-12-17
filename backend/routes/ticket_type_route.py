@@ -150,10 +150,11 @@ async def own_person(category: str, code: str) -> str:
     return u["employee_id"] if u else ""
 
 
-async def first_person(line: Optional[dict], routing: Optional[dict], emergency: bool = False, commit: bool = False) -> dict:
-    """Who a ticket of this issue type goes to now → {employee_id, name, route[, note]}; `route` is kept on the ticket (`type_route`)
+async def first_person(line: Optional[dict], routing: Optional[dict], emergency: bool = False, commit: bool = False, category: Optional[str] = None) -> dict:
+    """Who a ticket of this issue type goes to now → {employee_id, name, route, group[, note]}; `route` is kept on the ticket (`type_route`)
     when the line has its own person or a backup (or someone is being covered), else None. `note` — why it went there (shared / cover).
-    `commit` — the ticket is really being assigned (not only planned)."""
+    `commit` — the ticket is really being assigned (not only planned).
+    Service Desk: with no own person, the category's support group (round-robin over members who are available) comes before Level 1."""
     from routes.ticket_escalation import EMERGENCY_HOURS
     line = line or {}
     own = await _active((line.get("handler") or {}).get("employee_id"))
@@ -165,17 +166,27 @@ async def first_person(line: Optional[dict], routing: Optional[dict], emergency:
             cover = {"employee_id": own["employee_id"], "name": own.get("name") or own["employee_id"], "until": until}
             own = bk if bk and bk["employee_id"] != own["employee_id"] and not await away_until(bk["employee_id"]) else None
             bk = None
+    picked = None
+    if not own and category:
+        from routes.service_desk import pick_from_group
+        try:
+            picked = await pick_from_group(category, dry_run=not commit)
+        except Exception as e:  # noqa: BLE001 — a group problem must never stop a ticket; Level 1 takes it
+            logger.warning("[service-desk] round-robin failed for %s: %s", category, e)
+    group = (picked or {}).get("group")
     if own:
         eid, name, note = own["employee_id"], own.get("name") or own["employee_id"], None
+    elif picked:
+        eid, name, note = picked["employee_id"], picked["name"], f"Support group {group['name']} — next available member in turn"
     else:
         l1 = await level_1_pick(routing, commit)
         eid, name, note = l1.get("employee_id"), l1.get("name") or "", l1.get("note")
     if not eid:
-        return {"employee_id": None, "name": None, "route": None}
+        return {"employee_id": None, "name": None, "route": None, "group": None}
     if cover:
         note = " · ".join(x for x in [f"{cover['name']} is on leave until {dmy(cover['until'])} — this ticket came to {name} instead", note] if x)
     bk = bk if bk and bk["employee_id"] != eid else None
-    out = {"employee_id": eid, "name": name, "route": None, **({"note": note} if note else {})}
+    out = {"employee_id": eid, "name": name, "route": None, "group": group, **({"note": note} if note else {})}
     if own or bk or cover:
         hours = float(line.get("backup_hours") or line.get("sla_hours") or 24)
         out["route"] = {"type_code": line.get("code"), "handler_id": eid, "handler_name": name, "own": bool(own), "backup_id": bk["employee_id"] if bk else None,

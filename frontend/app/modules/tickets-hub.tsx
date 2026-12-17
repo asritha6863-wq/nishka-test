@@ -19,6 +19,7 @@ import { BackButton } from '../../components/BackButton';
 import { Chip } from '../../components/Chip';
 import Colors from '../../constants/Colors';
 import { useAuthStore } from '../../store/authStore';
+import { ServiceDeskEntry } from '../../components/tickets/ServiceDeskEntry';
 import { api } from '../../services/api';
 import { MistakesEntry } from '../../components/tickets/MistakesEntry';
 import { TrainingCalendarEntry } from '../../components/tickets/TrainingCalendarEntry';
@@ -373,6 +374,7 @@ export default function TicketsHubPage() {
             <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
           </TouchableOpacity>
         )}
+        <ServiceDeskEntry />
         <MistakesEntry />
         <TrainingCalendarEntry />
         {/* Stats Grid - Clickable for priority filtering */}
