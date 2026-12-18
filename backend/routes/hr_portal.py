@@ -23,6 +23,7 @@ from helpers import object_storage
 from helpers.hr_access import clean_text, notify, now_iso, today_uae, users_with
 from helpers.hr_cv_score import MAX_CV_BYTES, sniff
 from helpers.hr_hiring import code_hash, mask_email, queue_mail, sha, six_digits
+from helpers.hr_candidate_status import mail_status, public_status
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/public/candidate", tags=["HR · Candidate portal (public)"])
@@ -153,6 +154,7 @@ def _view(c: dict, rounds: List[dict]) -> dict:
                  "start_date": off["start_date"], "valid_until": off["valid_until"], "probation_months": off["probation_months"], "sent_at": off.get("sent_at"),
                  "signed_at": off.get("signed_at"), "declined_reason": off.get("declined_reason")}
     return {"full_name": c["full_name"], "email": c["email"], "job_title": c.get("job_title"), "department": c.get("department"), "stage": c["stage"],
+            "status": public_status(c),
             "application": app, "application_submitted_at": c.get("application_submitted_at"), "required_fields": list(REQUIRED_FIELDS),
             "documents": docs, "required_documents": [t for t in REQUIRED_DOCS if t not in have], "document_types": list(DOC_TYPES),
             "interviews": steps, "offer": offer}
@@ -308,6 +310,11 @@ async def get_document(token: str, doc_id: str, request: Request):
 
 
 # --------------------------------------------------------------------------- the offer
+def _not_paused(c: dict):
+    if c.get("stage") == "on_hold":
+        _err(409, "Your application is on hold for the moment. HR will contact you.")
+
+
 def _offer(c: dict) -> dict:
     o = c.get("offer")
     if not o or o.get("status") == "superseded":
@@ -329,6 +336,7 @@ async def offer_letter(token: str, request: Request):
 async def offer_signed(token: str, request: Request, file: UploadFile = File(...)):
     c = await _auth(request, token)
     o = _offer(c)
+    _not_paused(c)
     if o["status"] != "sent":
         _err(409, "The signed offer was already sent." if o["status"] in ("signed_uploaded", "signed") else "This offer is closed.")
     if date.fromisoformat(o["valid_until"]) < today_uae():
@@ -348,6 +356,7 @@ async def offer_signed(token: str, request: Request, file: UploadFile = File(...
     staff = await users_with(role="hr") + await users_with(cap="recruiter")
     await notify([u["employee_id"] for u in staff], "Signed offer received", f"{c['full_name']} uploaded the signed offer for {c.get('job_title')}.", ref_type="hr_candidate",
                  ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=True)
+    mail_status(row, "offer_accepted")
     return {"ok": True}
 
 
@@ -360,6 +369,7 @@ class DeclineIn(BaseModel):
 async def offer_decline(token: str, body: DeclineIn, request: Request):
     c = await _auth(request, token)
     o = _offer(c)
+    _not_paused(c)
     reason = clean_text(body.reason, 500)
     if len(reason) < 3:
         _err(422, "Tell us briefly why.")
@@ -374,4 +384,5 @@ async def offer_decline(token: str, body: DeclineIn, request: Request):
     staff = await users_with(role="hr") + await users_with(cap="recruiter")
     await notify([u["employee_id"] for u in staff], "Offer declined", f"{c['full_name']} declined the offer for {c.get('job_title')}: {reason}", ref_type="hr_candidate",
                  ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=True)
+    mail_status(row, "offer_declined")
     return {"ok": True}

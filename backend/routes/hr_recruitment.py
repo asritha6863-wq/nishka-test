@@ -17,6 +17,7 @@ from database import db
 from helpers import object_storage
 from helpers.hr_access import clean_text, has_cap, is_admin, is_hr_manager, load_actor, norm_dept, now_iso
 from helpers.hr_bank import CONTENT_TYPES, STAGES, ensure_bank_indexes, guess_identity, public_view, store_cv
+from helpers.hr_candidate_status import ACTIVE_STAGES, REJECT_REASONS, mail_status
 from helpers.hr_cv_score import DEFAULT_WEIGHTS, MAX_CV_BYTES, score_cv
 from routes.hr_careers import EMAIL_RX
 
@@ -203,6 +204,7 @@ class StageIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     stage: str
     note: Optional[str] = None
+    reason_code: Optional[str] = None        # when rejecting: a key of REJECT_REASONS
 
 
 @router.post("/candidates/{cid}/stage")
@@ -214,12 +216,102 @@ async def set_stage(cid: str, body: StageIn, request: Request):
             _bad(f"A {c['stage']} candidate can be moved to: {', '.join(sorted(MANUAL[c['stage']]))}.", 409 if body.stage in STAGES else 422)
         _bad("This candidate is already in the interview process. Use the interview and offer steps.", 409)
     note = clean_text(body.note, 1000)
-    if body.stage == "rejected" and len(note) < 3:
-        _bad("Write a note saying why.")
+    if body.stage == "rejected":
+        return await _reject(u, c, body.reason_code or "other", note)
     row = await db.hr_candidates.find_one_and_update({"candidate_id": cid, "stage": c["stage"]}, {"$set": {"stage": body.stage, "updated_at": now_iso()},
                                                      "$push": {"history": _hist(u, f"stage:{body.stage}", note)}}, return_document=ReturnDocument.AFTER, projection={"_id": 0, "cv_text": 0})
     if not row:
         _bad("This candidate has already moved on. Refresh the page.", 409)
+    if c.get("job_id"):                      # CV-bank entries without a job never applied, so they are not e-mailed
+        mail_status(row, "shortlisted" if body.stage == "shortlisted" else "under_review")
+    return row
+
+
+# --------------------------------------------------------------------------- hold, resume and reject at any stage
+class HoldIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    note: Optional[str] = None
+
+
+class RejectIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    reason_code: str = "other"
+    note: Optional[str] = None
+
+
+@router.get("/recruitment/reject-reasons")
+async def reject_reasons(request: Request):
+    await _hr(request)
+    return {"reasons": [{"code": k, "label": v} for k, v in REJECT_REASONS.items()]}
+
+
+async def _reject(u: dict, c: dict, reason_code: str, note: str) -> dict:
+    """Reject from any active stage (or from hold). Open interview rounds are closed and an unsigned offer is withdrawn."""
+    if reason_code not in REJECT_REASONS:
+        _bad("Choose a reason.")
+    if len(note) < 3:
+        _bad("Write a note saying why.")
+    frm = c["stage"]
+    if frm not in ACTIVE_STAGES + ("on_hold",):
+        _bad("This candidate is no longer in the process.", 409)
+    if frm == "offered" and (c.get("offer") or {}).get("status") in ("signed_uploaded", "signed"):
+        _bad("The candidate has already signed the offer. Talk to them before rejecting.", 409)
+    rej = {"reason_code": reason_code, "reason": REJECT_REASONS[reason_code], "note": note, "from_stage": (c.get("hold") or {}).get("prev_stage") if frm == "on_hold" else frm,
+           "by": u["employee_id"], "by_name": u.get("name") or u["employee_id"], "at": now_iso()}
+    upd = {"$set": {"stage": "rejected", "rejection": rej, "updated_at": now_iso()}, "$unset": {"hold": ""},
+           "$push": {"history": _hist(u, "stage:rejected", f"{REJECT_REASONS[reason_code]}: {note}")}}
+    if (c.get("offer") or {}).get("status") == "sent":
+        upd["$set"]["offer.status"] = "withdrawn"
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": c["candidate_id"], "stage": frm}, upd, return_document=ReturnDocument.AFTER, projection={"_id": 0, "cv_text": 0})
+    if not row:
+        _bad("This candidate has already moved on. Refresh the page.", 409)
+    await db.hr_interviews.update_many({"candidate_id": c["candidate_id"], "status": {"$in": ["pending", "active"]}}, {"$set": {"status": "skipped", "decision_needed": False}})
+    if c.get("job_id"):
+        mail_status(row, "rejected")
+    return row
+
+
+@router.post("/candidates/{cid}/reject")
+async def reject_candidate(cid: str, body: RejectIn, request: Request):
+    u = await _hr(request)
+    return await _reject(u, await _cand(cid), body.reason_code, clean_text(body.note, 1000))
+
+
+@router.post("/candidates/{cid}/hold")
+async def hold_candidate(cid: str, body: HoldIn, request: Request):
+    u = await _hr(request)
+    c = await _cand(cid)
+    if c["stage"] not in ACTIVE_STAGES:
+        _bad("Only a candidate who is still in the process can be put on hold.", 409)
+    if c["stage"] == "offered" and (c.get("offer") or {}).get("status") in ("signed_uploaded", "signed"):
+        _bad("The candidate has already signed the offer.", 409)
+    note = clean_text(body.note, 1000)
+    if len(note) < 3:
+        _bad("Write a note saying why.")
+    hold = {"prev_stage": c["stage"], "note": note, "by": u["employee_id"], "by_name": u.get("name") or u["employee_id"], "at": now_iso()}
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": cid, "stage": c["stage"]}, {"$set": {"stage": "on_hold", "hold": hold, "updated_at": now_iso()},
+                                                     "$push": {"history": _hist(u, "stage:on_hold", note)}}, return_document=ReturnDocument.AFTER, projection={"_id": 0, "cv_text": 0})
+    if not row:
+        _bad("This candidate has already moved on. Refresh the page.", 409)
+    if c.get("job_id"):
+        mail_status(row, "on_hold")
+    return row
+
+
+@router.post("/candidates/{cid}/resume")
+async def resume_candidate(cid: str, body: HoldIn, request: Request):
+    u = await _hr(request)
+    c = await _cand(cid)
+    prev = (c.get("hold") or {}).get("prev_stage")
+    if c["stage"] != "on_hold" or prev not in ACTIVE_STAGES:
+        _bad("This candidate is not on hold.", 409)
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": cid, "stage": "on_hold"}, {"$set": {"stage": prev, "updated_at": now_iso()}, "$unset": {"hold": ""},
+                                                     "$push": {"history": _hist(u, f"stage:{prev}", "resumed from hold. " + clean_text(body.note, 500))}},
+                                                     return_document=ReturnDocument.AFTER, projection={"_id": 0, "cv_text": 0})
+    if not row:
+        _bad("This candidate has already moved on. Refresh the page.", 409)
+    if c.get("job_id"):
+        mail_status(row, "resumed")
     return row
 
 

@@ -45,16 +45,24 @@ export const hrApi = {
 
 export const STAGE_LABEL: Record<string, string> = {
   applied: 'Applied', shortlisted: 'Shortlisted', invited: 'Invited', interviewing: 'Interviewing', offered: 'Offered', joined: 'Joined', rejected: 'Rejected', withdrawn: 'Withdrawn',
+  on_hold: 'On hold',
 };
 export const STAGE_COLOR: Record<string, string> = {
   applied: '#2196F3', shortlisted: '#4CAF50', invited: '#9C27B0', interviewing: '#FF9800', offered: '#00897B', joined: '#2E7D32', rejected: '#F44336', withdrawn: '#78909C',
+  on_hold: '#8D6E63',
 };
+// stages from which HR may still put a candidate on hold or reject them (keep in step with ACTIVE_STAGES in backend/helpers/hr_candidate_status.py)
+export const ACTIVE_STAGES = ['applied', 'shortlisted', 'invited', 'interviewing', 'offered'];
 
 export const recruitApi = {
   candidates: (params: Record<string, any>) => api.get('/hr/candidates', { params }).then(r => r.data),
   candidate: (id: string) => api.get(`/hr/candidates/${id}`).then(r => r.data),
   editCandidate: (id: string, body: any) => api.put(`/hr/candidates/${id}`, body).then(r => r.data),
   setStage: (id: string, stage: string, note?: string) => api.post(`/hr/candidates/${id}/stage`, { stage, note }).then(r => r.data),
+  rejectReasons: () => api.get('/hr/recruitment/reject-reasons').then(r => r.data.reasons as { code: string; label: string }[]),
+  reject: (id: string, reason_code: string, note: string) => api.post(`/hr/candidates/${id}/reject`, { reason_code, note }).then(r => r.data),
+  hold: (id: string, note: string) => api.post(`/hr/candidates/${id}/hold`, { note }).then(r => r.data),
+  resume: (id: string, note?: string) => api.post(`/hr/candidates/${id}/resume`, { note }).then(r => r.data),
   setPool: (id: string, in_pool: boolean, note?: string) => api.post(`/hr/candidates/${id}/talent-pool`, { in_pool, note }).then(r => r.data),
   cvUrl: (id: string) => `${api.defaults.baseURL}/hr/candidates/${id}/cv`,
   upload: (fd: FormData) => api.post('/hr/candidates/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 300000 }).then(r => r.data),

@@ -27,6 +27,7 @@ from helpers.hr_bank import ensure_bank_indexes, public_view
 from helpers.hr_hiring import (CRITERIA, EMPLOYEE_KINDS, LEVEL_LABEL, RECOMMENDATIONS, activate_next, build_rounds, interviewers_for, kind_error, may_conduct, new_token,
                                next_employee_code, offer_letter_pdf, queue_mail)
 from routes.hr_portal import MIME, read_upload
+from helpers.hr_candidate_status import mail_status
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/hr", tags=["HR · Hiring"])
@@ -74,6 +75,13 @@ async def _job(job_id: Optional[str]) -> dict:
     if not j:
         _bad("This candidate is not linked to a job.", 409)
     return j
+
+
+def _not_on_hold(c: dict):
+    if c.get("stage") == "on_hold":
+        _bad("This candidate is on hold. HR must resume the application first.", 409)
+    if c.get("stage") in ("rejected", "withdrawn"):
+        _bad("This candidate is no longer in the process.", 409)
 
 
 async def _staff_ids() -> List[str]:
@@ -160,6 +168,7 @@ async def start_interviews(cid: str, request: Request):
         _bad("This candidate has already moved on. Refresh the page.", 409)
     first = await activate_next(cid)
     await _tell_interviewers(first, c, j)
+    mail_status(row, "interviews_started", j["title"])
     return {"rounds": await _rounds(cid), "candidate": public_view(row)}
 
 
@@ -198,6 +207,7 @@ async def schedule(iid: str, body: ScheduleIn, request: Request):
         _bad("Interview not found.", 404)
     if r["status"] not in ("pending", "active"):
         _bad("This interview is already finished.", 409)
+    _not_on_hold(await _cand(r["candidate_id"]))
     if body.mode not in ("in_person", "video", "phone"):
         _bad("Choose in person, video or phone.")
     try:
@@ -241,14 +251,15 @@ async def decide(iid: str, body: DecideIn, request: Request):
     if len(note) < 3:
         _bad("Write a note saying why.")
     c = await _cand(r["candidate_id"])
+    _not_on_hold(c)
     j = await _job(r["job_id"])
     claimed = await db.hr_interviews.find_one_and_update({"interview_id": iid, "decision_needed": True}, {"$set": {"decision_needed": False, "decision": {"action": body.action, "note": note, "by": u["employee_id"], "at": now_iso()}}},
                                                          return_document=ReturnDocument.AFTER)
     if not claimed:
         _bad("A decision was already taken. Refresh the page.", 409)
     if body.action == "reject":
-        await db.hr_interviews.update_many({"candidate_id": c["candidate_id"], "status": {"$in": ["pending", "active"]}}, {"$set": {"status": "skipped"}})
-        await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"stage": "rejected", "updated_at": now_iso()}, "$push": {"history": _hist(u, "stage:rejected", note)}})
+        from routes.hr_recruitment import _reject          # one place for rejecting: reason kept for the reports, candidate e-mailed
+        await _reject(u, c, "interview", note)
         return {"candidate_stage": "rejected"}
     await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, "interview_continue", note)}})
     nxt = await activate_next(c["candidate_id"])
@@ -262,7 +273,9 @@ async def decide(iid: str, body: DecideIn, request: Request):
 async def _finish_if_done(c: dict, j: dict):
     left = await db.hr_interviews.count_documents({"candidate_id": c["candidate_id"], "status": {"$in": ["pending", "active"]}})
     if left == 0:
-        await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"interview_complete": True, "updated_at": now_iso()}})
+        await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"interview_complete": True, "updated_at": now_iso()},
+                                                                                "$push": {"history": {"action": "interviews_complete", "by": "system", "by_name": "System", "at": now_iso(), "note": ""}}})
+        mail_status(c, "interviews_done", j["title"])
         await notify(await _staff_ids(), "Interviews finished", f"{c['full_name']} · {j['job_code']} {j['title']}: every round is done. You can send the offer.", ref_type="hr_candidate",
                      ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=False)
 
@@ -346,6 +359,7 @@ class EvalIn(BaseModel):
 async def submit_evaluation(iid: str, body: EvalIn, request: Request):
     u = await load_actor(request)
     r, j = await _my_round(u, iid, need_turn=True)
+    _not_on_hold(await _cand(r["candidate_id"]))
     if body.recommendation not in RECOMMENDATIONS:
         _bad("Choose proceed, hold or reject.")
     comments = clean_text(body.comments, 3000)
@@ -495,7 +509,7 @@ async def join(cid: str, body: JoinIn, request: Request):
         _bad("This candidate has already moved on. Refresh the page.", 409)
     app = c.get("application") or {}
     code = await next_employee_code(body.kind)
-    emp = {"employee_code": code, "kind": body.kind, "full_name": c["full_name"], "email": c["email"], "phone": app.get("phone"), "nationality": app.get("nationality"),
+    emp = {"employee_code": code, "kind": body.kind, "full_name": c["full_name"], "email": c["email"], "phone": app.get("phone") or c.get("phone"), "nationality": app.get("nationality"),
            "date_of_birth": app.get("date_of_birth"), "passport_number": app.get("passport_number"), "passport_expiry": app.get("passport_expiry"), "visa_status": app.get("visa_status"),
            "department": j["department"], "designation": clean_text(body.designation, 120) or (c.get("offer") or {}).get("position_title") or j["title"], "joining_date": jd.isoformat(),
            "salary_monthly": (c.get("offer") or {}).get("salary_monthly"), "status": "active", "source_candidate_id": cid, "created_by": u["employee_id"], "created_at": now_iso(), "history": [_hist(u, "created_from_candidate")]}
@@ -507,4 +521,5 @@ async def join(cid: str, body: JoinIn, request: Request):
     await db.hr_jobs.update_one({"job_id": j["job_id"]}, {"$set": {"openings": left, **({"status": "filled"} if left == 0 else {})}})
     emp.pop("_id", None)
     await notify(await _staff_ids(), "New joiner", f"{c['full_name']} joined as {emp['designation']} ({code}).", ref_type="hr_employee", ref_id=code, path="/hr/module", email=False)
+    mail_status(row, "joined", j["title"])
     return {"employee": emp, "job_openings_left": left}

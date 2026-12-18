@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 MATCH_MIN_SCORE = float(os.environ.get("HR_MATCH_MIN_SCORE", "50"))     # talent-pool CVs scoring at least this are offered for a new job
 MATCH_MAX_SCAN = 2000
 EMAIL_IN_TEXT = re.compile(r"[A-Za-z0-9._%+\-']+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-STAGES = ("applied", "shortlisted", "invited", "interviewing", "offered", "joined", "rejected", "withdrawn")
+STAGES = ("applied", "shortlisted", "invited", "interviewing", "offered", "joined", "rejected", "withdrawn", "on_hold")
 CONTENT_TYPES = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 
 

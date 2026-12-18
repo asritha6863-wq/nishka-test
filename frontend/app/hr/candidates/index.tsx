@@ -8,7 +8,7 @@ import { BackButton } from '../../../components/BackButton';
 import { recruitApi, errText, STAGE_COLOR, STAGE_LABEL } from '../../../services/hrApi';
 import { tr } from '../../../i18n';
 
-const STAGES = ['all', 'applied', 'shortlisted', 'invited', 'interviewing', 'offered', 'joined', 'rejected'];
+const STAGES = ['all', 'applied', 'shortlisted', 'invited', 'interviewing', 'offered', 'on_hold', 'joined', 'rejected', 'withdrawn'];
 
 export default function Candidates() {
   const router = useRouter();

@@ -133,7 +133,9 @@ async def _thank_you(email: str, name: str, title: str):
 
 
 @router.post("/apply/{slug}")
-async def apply(slug: str, request: Request, full_name: str = Form(...), email: str = Form(...), consent: str = Form(""), cv: UploadFile = File(...)):
+async def apply(slug: str, request: Request, full_name: str = Form(...), email: str = Form(...), consent: str = Form(""), cv: UploadFile = File(...),
+                phone: str = Form(""), city: str = Form(""), experience: str = Form(""), expected_salary: str = Form(""), notice_period: str = Form(""),
+                source: str = Form("")):
     await _ensure_indexes()
     j = await db.hr_jobs.find_one({"apply_slug": slug, "status": "open"}, {"_id": 0})
     if not j:
@@ -173,6 +175,15 @@ async def apply(slug: str, request: Request, full_name: str = Form(...), email: 
            "cv": {"path": path, "kind": kind, "size": len(data), "filename": re.sub(r"[^\w.\- ]", "_", (cv.filename or f"cv.{kind}"))[:120]},
            "cv_text": text, "score": score, "consent": {"privacy": True, "at": now_iso(), "ip": ip},
            "history": [{"action": "applied", "by": "candidate", "by_name": name, "at": now_iso(), "note": ""}], "created_at": now_iso(), "updated_at": now_iso()}
+    # optional details the careers site already asked for (shown to HR; the candidate portal asks again for anything missing)
+    ph = re.sub(r"[^0-9+\- ]", "", phone or "")[:20].strip()
+    extra = {k: clean_text(v, 80) for k, v in (("city", city), ("experience", experience), ("expected_salary", expected_salary), ("notice_period", notice_period)) if (v or "").strip()}
+    if ph:
+        doc["phone"] = ph
+    if extra:
+        doc["careers_profile"] = extra
+    if (source or "").strip().lower() == "careers_site":
+        doc["source"] = "careers_site"
     try:
         await db.hr_candidates.insert_one(doc)
     except DuplicateKeyError:
@@ -186,3 +197,89 @@ async def apply(slug: str, request: Request, full_name: str = Form(...), email: 
     _BG.add(t)
     t.add_done_callback(_BG.discard)
     return {"ok": True, "message": "Thank you. We have received your application.", "reference": cid.upper()}
+
+
+# --------------------------------------------------------------------------- the company careers site: status and withdraw
+# The careers site (a separate server) asks for the status of the applications it forwarded, and can withdraw one when the
+# candidate withdraws there. Protected by a shared key (env CAREERS_SYNC_KEY, sent as the header X-Careers-Key); without the
+# key set these two endpoints do not exist. Only the candidate-facing status is returned, never notes, scores or reasons.
+from pydantic import BaseModel, ConfigDict, Field  # noqa: E402
+from typing import List  # noqa: E402
+
+
+class SyncItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    email: str
+    slug: str
+
+
+class SyncIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    items: List[SyncItem] = Field(default_factory=list, max_length=300)
+
+
+class WithdrawIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    email: str
+    slug: str
+    reason: Optional[str] = None
+
+
+def _sync_key(request: Request):
+    import hmac
+    want = (os.environ.get("CAREERS_SYNC_KEY") or "").strip()
+    got = (request.headers.get("x-careers-key") or "").strip()
+    if not want:
+        _err(404, "Not found.")
+    if not got or not hmac.compare_digest(want.encode(), got.encode()):
+        _err(403, "Forbidden.")
+
+
+async def _find(email: str, slug: str) -> Optional[dict]:
+    j = await db.hr_jobs.find_one({"apply_slug": slug}, {"_id": 0, "job_id": 1, "title": 1})
+    if not j:
+        return None
+    c = await db.hr_candidates.find_one({"job_id": j["job_id"], "email": (email or "").strip().lower()}, {"_id": 0, "cv_text": 0})
+    if c and not c.get("job_title"):
+        c["job_title"] = j["title"]
+    return c
+
+
+@router.post("/status")
+async def careers_status(body: SyncIn, request: Request):
+    from helpers.hr_candidate_status import public_status
+    _sync_key(request)
+    out = []
+    for it in body.items:
+        c = await _find(it.email, it.slug)
+        out.append({"email": it.email, "slug": it.slug, "found": bool(c), **(public_status(c) if c else {"code": "unknown", "label": "", "message": ""})})
+    return {"items": out}
+
+
+@router.post("/withdraw")
+async def careers_withdraw(body: WithdrawIn, request: Request):
+    from helpers.hr_candidate_status import mail_status, public_status
+    _sync_key(request)
+    c = await _find(body.email, body.slug)
+    if not c:
+        _err(404, "Application not found.")
+    if c["stage"] in ("joined", "rejected", "withdrawn"):
+        return {"ok": True, **public_status(c)}
+    if (c.get("offer") or {}).get("status") in ("signed_uploaded", "signed"):
+        _err(409, "You have already accepted the offer. Please contact HR.")
+    reason = clean_text(body.reason, 500)
+    upd = {"$set": {"stage": "withdrawn", "withdrawal": {"reason": reason, "from_stage": c["stage"], "at": now_iso(), "via": "careers_site"}, "updated_at": now_iso()},
+           "$unset": {"hold": ""},
+           "$push": {"history": {"action": "withdrawn_by_candidate", "by": "candidate", "by_name": c["full_name"], "at": now_iso(), "note": reason}}}
+    if (c.get("offer") or {}).get("status") == "sent":
+        upd["$set"]["offer.status"] = "declined"
+    from pymongo import ReturnDocument
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": c["candidate_id"], "stage": c["stage"]}, upd, return_document=ReturnDocument.AFTER, projection={"_id": 0, "cv_text": 0})
+    if not row:
+        _err(409, "The application changed in the meantime. Please try again.")
+    await db.hr_interviews.update_many({"candidate_id": c["candidate_id"], "status": {"$in": ["pending", "active"]}}, {"$set": {"status": "skipped", "decision_needed": False}})
+    staff = await users_with(role="hr") + await users_with(cap="recruiter")
+    await notify([u["employee_id"] for u in staff], "Application withdrawn", f"{c['full_name']} withdrew the application for {c.get('job_title')}. {reason}",
+                 ref_type="hr_candidate", ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=False)
+    mail_status(row, "withdrawn")
+    return {"ok": True, **public_status(row)}
