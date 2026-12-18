@@ -49,6 +49,7 @@ async def _ensure_indexes():
     await db.hr_portal_sessions.create_index("expires_at", expireAfterSeconds=0)
     await db.hr_portal_sessions.create_index("session_hash", unique=True)
     await db.hr_candidates.create_index("portal.token_hash")
+    await db.hr_candidates.create_index("portal.site_token_hash", sparse=True)
     _indexed = True
 
 
@@ -65,8 +66,10 @@ def _utc_now() -> datetime:
 
 
 async def _by_token(token: str) -> dict:
+    """The e-mailed link token, or the careers-site token (portal.site_token_hash, made by POST /api/public/careers/portal-session)."""
     await _ensure_indexes()
-    c = await db.hr_candidates.find_one({"portal.token_hash": sha(token or "")}, {"_id": 0})
+    h = sha(token or "")
+    c = await db.hr_candidates.find_one({"$or": [{"portal.token_hash": h}, {"portal.site_token_hash": h}]}, {"_id": 0})
     exp = ((c or {}).get("portal") or {}).get("expires_at")
     if not c or not exp or datetime.fromisoformat(exp.replace("Z", "+00:00")) < datetime.now(timezone.utc):
         _err(404, "This link is not valid or has expired. Ask HR to send you a new invitation.")
@@ -136,6 +139,20 @@ async def verify(token: str, body: VerifyIn):
     return {"session": sess, "expires_in": SESSION_HOURS * 3600}
 
 
+async def site_session(c: dict) -> dict:
+    """For the company careers site (the candidate is already signed in there): a private token + a portal session, no e-mailed code.
+    Only for candidates HR has invited; the token is new each time and only its hash is kept."""
+    await _ensure_indexes()
+    from helpers.hr_hiring import new_token
+    import secrets
+    token, h = new_token()
+    now = _utc_now()
+    sess = secrets.token_urlsafe(32)
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"portal.site_token_hash": h, "portal.last_login_at": now_iso()}})
+    await db.hr_portal_sessions.insert_one({"session_hash": sha(sess), "candidate_id": c["candidate_id"], "created_at": now, "expires_at": now + timedelta(hours=SESSION_HOURS), "via": "careers_site"})
+    return {"token": token, "session": sess, "expires_in": SESSION_HOURS * 3600}
+
+
 # --------------------------------------------------------------------------- what the candidate sees
 def _view(c: dict, rounds: List[dict]) -> dict:
     app = c.get("application") or {}
@@ -155,7 +172,7 @@ def _view(c: dict, rounds: List[dict]) -> dict:
     if off and off.get("status") != "superseded":
         offer = {"status": off["status"], "position_title": off["position_title"], "salary_monthly": off["salary_monthly"], "allowances": off.get("allowances"),
                  "start_date": off["start_date"], "valid_until": off["valid_until"], "probation_months": off["probation_months"], "sent_at": off.get("sent_at"),
-                 "signed_at": off.get("signed_at"), "declined_reason": off.get("declined_reason")}
+                 "signed_at": off.get("signed_at"), "accepted_at": off.get("accepted_at"), "declined_reason": off.get("declined_reason")}
     return {"full_name": c["full_name"], "email": c["email"], "job_title": c.get("job_title"), "department": c.get("department"), "stage": c["stage"],
             "status": public_status(c),
             "application": app, "application_submitted_at": c.get("application_submitted_at"), "required_fields": list(REQUIRED_FIELDS),
@@ -184,6 +201,8 @@ class ApplicationIn(BaseModel):
     passport_expiry: Optional[str] = None
     visa_status: Optional[str] = None
     address: Optional[str] = None
+    education: Optional[str] = None             # degrees, schools, years
+    work_experience: Optional[str] = None       # previous employers, roles, years
     emergency_contact_name: Optional[str] = None
     emergency_contact_phone: Optional[str] = None
     languages: Optional[List[str]] = None
@@ -221,6 +240,8 @@ async def save_application(token: str, body: ApplicationIn, request: Request):
                 _err(422, "Enter a valid phone number.")
         elif k == "languages":
             v = [clean_text(x, 40) for x in v if clean_text(x, 40)][:15]
+        elif k in ("education", "work_experience", "address"):
+            v = clean_text(v, 2000)
         elif isinstance(v, str):
             v = clean_text(v, 300)
         cur[k] = v
@@ -355,7 +376,7 @@ async def offer_signed(token: str, request: Request, file: UploadFile = File(...
     c = await _auth(request, token)
     o = _offer(c)
     _not_paused(c)
-    if o["status"] != "sent":
+    if o["status"] not in ("sent", "accepted"):
         _err(409, "The signed offer was already sent." if o["status"] in ("signed_uploaded", "signed") else "This offer is closed.")
     if date.fromisoformat(o["valid_until"]) < today_uae():
         _err(409, "This offer has expired. Please contact HR.")
@@ -364,7 +385,7 @@ async def offer_signed(token: str, request: Request, file: UploadFile = File(...
     import asyncio
     if not await asyncio.to_thread(object_storage.put_object, path, data, MIME[kind]):
         _err(503, "We could not save the file just now. Please try again.")
-    row = await db.hr_candidates.find_one_and_update({"candidate_id": c["candidate_id"], "offer.status": "sent", "offer.version": o["version"]},
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": c["candidate_id"], "offer.status": o["status"], "offer.version": o["version"]},
                                                      {"$set": {"offer.status": "signed_uploaded", "offer.signed_path": path, "offer.signed_kind": kind, "offer.signed_at": now_iso(),
                                                                "offer.signed_filename": re.sub(r"[^\w.\- ]", "_", file.filename or f"signed.{kind}")[:120], "updated_at": now_iso()},
                                                       "$push": {"history": {"action": "offer_signed_uploaded", "by": "candidate", "by_name": c["full_name"], "at": now_iso(), "note": ""}}},
@@ -374,6 +395,32 @@ async def offer_signed(token: str, request: Request, file: UploadFile = File(...
     staff = await users_with(role="hr") + await users_with(cap="recruiter")
     await notify([u["employee_id"] for u in staff], "Signed offer received", f"{c['full_name']} uploaded the signed offer for {c.get('job_title')}.", ref_type="hr_candidate",
                  ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=True)
+    if o["status"] == "sent":                 # not again when they had already accepted with the button
+        mail_status(row, "offer_accepted")
+    return {"ok": True}
+
+
+@router.post("/{token}/offer/accept")
+async def offer_accept(token: str, request: Request):
+    """The candidate accepts the offer with one click. HR then confirms the joining (the employee record is made at Joined)."""
+    c = await _auth(request, token)
+    o = _offer(c)
+    _not_paused(c)
+    if o["status"] in ("accepted", "signed_uploaded", "signed"):
+        return {"ok": True, "already": True}
+    if o["status"] != "sent":
+        _err(409, "This offer is closed. Please contact HR.")
+    if date.fromisoformat(o["valid_until"]) < today_uae():
+        _err(409, "This offer has expired. Please contact HR.")
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": c["candidate_id"], "stage": "offered", "offer.status": "sent", "offer.version": o["version"]},
+                                                     {"$set": {"offer.status": "accepted", "offer.accepted_at": now_iso(), "updated_at": now_iso()},
+                                                      "$push": {"history": {"action": "offer_accepted", "by": "candidate", "by_name": c["full_name"], "at": now_iso(), "note": f"v{o['version']}"}}},
+                                                     return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _err(409, "This offer has already moved on. Refresh the page.")
+    staff = await users_with(role="hr") + await users_with(cap="recruiter")
+    await notify([u["employee_id"] for u in staff], "Offer accepted", f"{c['full_name']} accepted the offer for {c.get('job_title')}. You can now confirm the joining.",
+                 ref_type="hr_candidate", ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=True)
     mail_status(row, "offer_accepted")
     return {"ok": True}
 

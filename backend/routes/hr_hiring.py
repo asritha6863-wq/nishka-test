@@ -27,7 +27,7 @@ from helpers.hr_bank import ensure_bank_indexes, public_view
 from helpers.hr_hiring import (CRITERIA, EMPLOYEE_KINDS, LEVEL_LABEL, RECOMMENDATIONS, activate_next, build_rounds, interviewers_for, kind_error, may_conduct, new_token,
                                next_employee_code, offer_letter_pdf, queue_mail)
 from routes.hr_portal import MIME, read_upload
-from helpers.hr_candidate_status import DOC_LABEL, current_docs, doc_state, documents_pending, mail_documents, mail_status
+from helpers.hr_candidate_status import OFFER_TAKEN, DOC_LABEL, current_docs, doc_state, documents_pending, mail_documents, mail_status
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/hr", tags=["HR · Hiring"])
@@ -113,12 +113,17 @@ async def invite(cid: str, body: InviteIn, request: Request):
         return_document=ReturnDocument.AFTER, projection={"_id": 0})
     if not row:
         _bad("This candidate has already moved on. Refresh the page.", 409)
-    link = link_to(f"/candidate/{token}")
+    from routes.hr_vacancy import careers_site
+    site = careers_site()
+    on_site = bool(site) and c.get("source") == "careers_site" and bool(j.get("apply_slug"))
+    # candidates who applied on the company careers site fill everything in there (they are signed in); others get the private link + code
+    link = f"{site}/candidate.html?job={j['apply_slug']}" if on_site else link_to(f"/candidate/{token}")
+    how = ("<p style='font-size:12px;color:#666'>Log in to the careers site with the e-mail address you applied with. The page works for 30 days.</p>" if on_site else
+           "<p style='font-size:12px;color:#666'>The link is private and works for 30 days. We send a one-time code to this email address when you open it.</p>")
     queue_mail(c["email"], f"Invitation: {j['title']} at Nishka Jewellery",
                f"<p>Hi {c['full_name'].split()[0]},</p><p>Thank you for your interest in <b>{j['title']}</b>. We would like to take your application further.</p>"
-               f"<p>Please open your private candidate page to complete your application form, upload your documents and follow the interview steps:</p>"
-               f"<p><a href='{link}' style='background:#C04365;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none'>Open my candidate page</a></p>"
-               f"<p style='font-size:12px;color:#666'>The link is private and works for 30 days. We send a one-time code to this email address when you open it.</p>")
+               f"<p>Please open your candidate page to fill in your details, upload your documents and follow the interview steps:</p>"
+               f"<p><a href='{link}' style='background:#C04365;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none'>Open my candidate page</a></p>" + how)
     return {"invited": True, "expires_at": exp, "link": link, "candidate": public_view(row)}
 
 
@@ -443,34 +448,114 @@ def _date(s: str, label: str) -> date:
         _bad(f"Enter {label} as YYYY-MM-DD.")
 
 
-@router.post("/candidates/{cid}/offer")
-async def make_offer(cid: str, body: OfferIn, request: Request):
-    u = await _hr(request)
-    c = await _cand(cid)
-    j = await _job(c.get("job_id"))
+def _ready_for_offer(c: dict):
     if not c.get("interview_complete"):
         _bad("Every interview round must be finished before an offer can be sent.", 409)
     if c["stage"] not in ("interviewing", "offered"):
         _bad("This candidate is not ready for an offer.", 409)
-    old = c.get("offer") or {}
-    if old.get("status") in ("signed_uploaded", "signed"):
-        _bad("The candidate already signed the offer.", 409)
+    if (c.get("offer") or {}).get("status") in OFFER_TAKEN:
+        _bad("The candidate already accepted the offer.", 409)
+
+
+def _offer_terms(body: OfferIn, j: dict) -> dict:
     start, valid = _date(body.start_date, "the start date"), _date(body.valid_until, "the valid-until date")
     if start < today_uae():
         _bad("The start date cannot be in the past.")
     if valid < today_uae():
         _bad("The valid-until date cannot be in the past.")
+    return {"position_title": clean_text(body.position_title, 120) or j["title"], "salary_monthly": body.salary_monthly, "allowances": clean_text(body.allowances, 300),
+            "start_date": start.isoformat(), "probation_months": body.probation_months, "valid_until": valid.isoformat()}
+
+
+def _is_manager(u: dict) -> bool:
+    return is_admin(u) or is_hr_manager(u)
+
+
+@router.post("/candidates/{cid}/offer")
+async def make_offer(cid: str, body: OfferIn, request: Request):
+    """The HR Manager's offer goes out at once (their own approval). A recruiter's offer waits for the HR Manager (offer_draft)."""
+    u = await _hr(request)
+    c = await _cand(cid)
+    j = await _job(c.get("job_id"))
+    _ready_for_offer(c)
+    terms = _offer_terms(body, j)
+    if _is_manager(u):
+        approval = {"by": u["employee_id"], "by_name": u.get("name") or u["employee_id"], "at": now_iso(), "own": True}
+        return await _send_offer(c, j, terms, u, u, approval)
+    draft = {**terms, "drafted_by": u["employee_id"], "drafted_by_name": u.get("name") or u["employee_id"], "drafted_at": now_iso()}
+    row = await db.hr_candidates.find_one_and_update({"candidate_id": cid, "stage": c["stage"]}, {"$set": {"offer_draft": draft, "updated_at": now_iso()},
+                                                     "$push": {"history": _hist(u, "offer_drafted", f"AED {body.salary_monthly:,.0f} · waiting for the HR Manager")}},
+                                                     return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _bad("This candidate has already moved on. Refresh the page.", 409)
+    await notify([x["employee_id"] for x in await users_with(role="hr")], "Offer waiting for your approval",
+                 f"{c['full_name']} · {j['title']}: AED {body.salary_monthly:,.0f} a month, prepared by {draft['drafted_by_name']}.", ref_type="hr_candidate", ref_id=cid,
+                 path=f"/hr/candidates/{cid}", email=True)
+    return {"draft": draft, "candidate": public_view(row)}
+
+
+class ReturnIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    note: Optional[str] = None
+
+
+@router.post("/candidates/{cid}/offer/approve")
+async def approve_offer(cid: str, request: Request):
+    u = await _hr(request)
+    if not _is_manager(u):
+        _bad("Only the HR Manager approves offers.", 403)
+    c = await _cand(cid)
+    j = await _job(c.get("job_id"))
+    d = c.get("offer_draft")
+    if not d:
+        _bad("There is no offer waiting for approval.", 409)
+    _ready_for_offer(c)
+    if date.fromisoformat(d["start_date"]) < today_uae() or date.fromisoformat(d["valid_until"]) < today_uae():
+        _bad("A date in this offer is now in the past. Send it back so the dates can be corrected.", 409)
+    terms = {k: d[k] for k in ("position_title", "salary_monthly", "allowances", "start_date", "probation_months", "valid_until")}
+    sender = {"employee_id": d["drafted_by"], "name": d.get("drafted_by_name")}
+    approval = {"by": u["employee_id"], "by_name": u.get("name") or u["employee_id"], "at": now_iso(), "own": False}
+    out = await _send_offer(c, j, terms, sender, u, approval)
+    await db.hr_candidates.update_one({"candidate_id": cid}, {"$unset": {"offer_draft": ""}})
+    await notify([d["drafted_by"]], "Offer approved and sent", f"{c['full_name']} · {j['title']}: the HR Manager approved your offer.", ref_type="hr_candidate", ref_id=cid,
+                 path=f"/hr/candidates/{cid}", email=False)
+    return out
+
+
+@router.post("/candidates/{cid}/offer/return")
+async def return_offer(cid: str, body: ReturnIn, request: Request):
+    u = await _hr(request)
+    if not _is_manager(u):
+        _bad("Only the HR Manager approves offers.", 403)
+    c = await _cand(cid)
+    d = c.get("offer_draft")
+    if not d:
+        _bad("There is no offer waiting for approval.", 409)
+    note = clean_text(body.note, 500)
+    if len(note) < 3:
+        _bad("Write what should change.")
+    await db.hr_candidates.update_one({"candidate_id": cid}, {"$unset": {"offer_draft": ""}, "$set": {"updated_at": now_iso()},
+                                                              "$push": {"history": _hist(u, "offer_returned", note)}})
+    await notify([d["drafted_by"]], "Offer sent back", f"{c['full_name']}: {note}", ref_type="hr_candidate", ref_id=cid, path=f"/hr/candidates/{cid}", email=True)
+    return {"returned": True}
+
+
+async def _send_offer(c: dict, j: dict, terms: dict, sender: dict, actor: dict, approval: dict) -> dict:
+    """Creates the letter, sends it and moves the candidate to offered. `sender` prepared it, `actor` is the one acting now."""
+    cid = c["candidate_id"]
+    u = actor
+    old = c.get("offer") or {}
     version = int(old.get("version") or 0) + 1
-    offer = {"version": version, "reference": f"OFR-{date.today().year}-{c['candidate_id'][:6].upper()}-{version}", "position_title": clean_text(body.position_title, 120) or j["title"],
-             "department": j["department"], "salary_monthly": body.salary_monthly, "allowances": clean_text(body.allowances, 300), "start_date": start.isoformat(),
-             "probation_months": body.probation_months, "valid_until": valid.isoformat(), "status": "sent", "sent_at": now_iso(), "sent_by": u["employee_id"]}
+    offer = {"version": version, "reference": f"OFR-{date.today().year}-{c['candidate_id'][:6].upper()}-{version}", **terms, "department": j["department"],
+             "status": "sent", "sent_at": now_iso(), "sent_by": sender["employee_id"], "approval": approval}
     import asyncio
     pdf = await asyncio.to_thread(offer_letter_pdf, c, j, offer, u.get("name") or "HR Manager")
     path = f"{object_storage.APP_NAME}/hr/offers/{c['candidate_id']}-v{version}.pdf"
     if not await asyncio.to_thread(object_storage.put_object, path, pdf, "application/pdf"):
         _bad("The offer letter could not be saved. Try again.", 503)
     offer["letter_path"] = path
-    upd = {"$set": {"offer": offer, "stage": "offered", "updated_at": now_iso()}, "$push": {"history": _hist(u, "offer_sent", f"v{version} AED {body.salary_monthly:,.0f}")}}
+    who = "approved and sent by the HR Manager" if approval.get("own") else f"prepared by {sender.get('name') or sender['employee_id']}, approved by {approval['by_name']}"
+    upd = {"$set": {"offer": offer, "stage": "offered", "updated_at": now_iso()}, "$push": {"history": _hist(u, "offer_sent", f"v{version} AED {terms['salary_monthly']:,.0f} · {who}")}}
     if old:
         old["status"] = "superseded"
         upd["$push"]["offer_history"] = old
@@ -480,7 +565,7 @@ async def make_offer(cid: str, body: OfferIn, request: Request):
         _bad("The offer changed in the meantime. Refresh the page.", 409)
     queue_mail(c["email"], f"Your offer from Nishka Jewellery: {offer['position_title']}",
                f"<p>Hi {c['full_name'].split()[0]},</p><p>Congratulations! We are pleased to offer you the position of <b>{offer['position_title']}</b>.</p>"
-               f"<p>Please open your candidate page, download the offer letter, sign it and upload it before <b>{offer['valid_until']}</b>.</p>"
+               f"<p>Please open your candidate page to read the offer letter, then choose <b>Accept the offer</b> (you can also upload a signed copy) before <b>{offer['valid_until']}</b>.</p>"
                f"<p>If you need a new link, reply to this email or ask HR.</p>")
     return {"offer": {k: v for k, v in offer.items() if k != "letter_path"}, "candidate": public_view(row)}
 
@@ -534,8 +619,8 @@ async def join(cid: str, body: JoinIn, request: Request):
     j = await _job(c.get("job_id"))
     if c["stage"] == "joined":
         _bad("This person has already joined.", 409)
-    if c["stage"] != "offered" or (c.get("offer") or {}).get("status") not in ("signed_uploaded", "signed"):
-        _bad("The candidate must have returned the signed offer first.", 409)
+    if c["stage"] != "offered" or (c.get("offer") or {}).get("status") not in OFFER_TAKEN:
+        _bad("The candidate must accept the offer first.", 409)
     if body.kind not in EMPLOYEE_KINDS:
         _bad(kind_error())
     jd = _date(body.joining_date, "the joining date")

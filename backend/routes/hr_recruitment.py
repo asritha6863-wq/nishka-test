@@ -17,7 +17,7 @@ from database import db
 from helpers import object_storage
 from helpers.hr_access import clean_text, has_cap, is_admin, is_hr_manager, load_actor, norm_dept, now_iso
 from helpers.hr_bank import CONTENT_TYPES, STAGES, ensure_bank_indexes, guess_identity, public_view, store_cv
-from helpers.hr_candidate_status import ACTIVE_STAGES, REJECT_REASONS, mail_status
+from helpers.hr_candidate_status import ACTIVE_STAGES, OFFER_TAKEN, REJECT_REASONS, mail_status
 from helpers.hr_cv_score import DEFAULT_WEIGHTS, MAX_CV_BYTES, score_cv
 from routes.hr_careers import EMAIL_RX
 
@@ -254,11 +254,11 @@ async def _reject(u: dict, c: dict, reason_code: str, note: str) -> dict:
     frm = c["stage"]
     if frm not in ACTIVE_STAGES + ("on_hold",):
         _bad("This candidate is no longer in the process.", 409)
-    if frm == "offered" and (c.get("offer") or {}).get("status") in ("signed_uploaded", "signed"):
-        _bad("The candidate has already signed the offer. Talk to them before rejecting.", 409)
+    if frm == "offered" and (c.get("offer") or {}).get("status") in OFFER_TAKEN:
+        _bad("The candidate has already accepted the offer. Talk to them before rejecting.", 409)
     rej = {"reason_code": reason_code, "reason": REJECT_REASONS[reason_code], "note": note, "from_stage": (c.get("hold") or {}).get("prev_stage") if frm == "on_hold" else frm,
            "by": u["employee_id"], "by_name": u.get("name") or u["employee_id"], "at": now_iso()}
-    upd = {"$set": {"stage": "rejected", "rejection": rej, "updated_at": now_iso()}, "$unset": {"hold": ""},
+    upd = {"$set": {"stage": "rejected", "rejection": rej, "updated_at": now_iso()}, "$unset": {"hold": "", "offer_draft": ""},
            "$push": {"history": _hist(u, "stage:rejected", f"{REJECT_REASONS[reason_code]}: {note}")}}
     if (c.get("offer") or {}).get("status") == "sent":
         upd["$set"]["offer.status"] = "withdrawn"
@@ -283,8 +283,8 @@ async def hold_candidate(cid: str, body: HoldIn, request: Request):
     c = await _cand(cid)
     if c["stage"] not in ACTIVE_STAGES:
         _bad("Only a candidate who is still in the process can be put on hold.", 409)
-    if c["stage"] == "offered" and (c.get("offer") or {}).get("status") in ("signed_uploaded", "signed"):
-        _bad("The candidate has already signed the offer.", 409)
+    if c["stage"] == "offered" and (c.get("offer") or {}).get("status") in OFFER_TAKEN:
+        _bad("The candidate has already accepted the offer.", 409)
     note = clean_text(body.note, 1000)
     if len(note) < 3:
         _bad("Write a note saying why.")

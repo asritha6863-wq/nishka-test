@@ -24,6 +24,8 @@ REJECT_REASONS = {
 
 # stages from which HR may still put a candidate on hold or reject them
 ACTIVE_STAGES = ("applied", "shortlisted", "invited", "interviewing", "offered")
+# offer statuses that mean the candidate said yes (accepted in the portal, or uploaded / HR checked the signed copy)
+OFFER_TAKEN = ("accepted", "signed_uploaded", "signed")
 
 # --------------------------------------------------------------------------- documents and their review
 DOC_LABEL = {"passport": "Passport", "visa": "Visa", "emirates_id": "Emirates ID", "photo": "Passport-size photo", "certificate": "Certificate",
@@ -74,7 +76,7 @@ def public_status(c: dict) -> dict:
         else:
             code, label, msg = "interview", "Interview", "You are in the interview stage. Your candidate page shows the times."
     elif st == "offered":
-        if off.get("status") in ("signed_uploaded", "signed"):
+        if off.get("status") in OFFER_TAKEN:
             code, label, msg = "offer_accepted", "Offer accepted", "Thank you for accepting. HR will confirm your joining."
         else:
             code, label, msg = "offer", "Offer sent", "We have sent you an offer. Please see your candidate page."

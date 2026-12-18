@@ -6,18 +6,22 @@ import { hiringApi, errText } from '../../services/hrApi';
 import { Card, INK, MUTED, ROSE } from './charts';
 import { tr } from '../../i18n';
 import { EMPLOYEE_KINDS } from './employeeKinds';
+import { useHrAccess } from './HrShell';
 
 const DAY = 86400000;
 const iso = (d: number) => new Date(Date.now() + d * DAY).toISOString().slice(0, 10);
 const when = (s?: string) => (s ? new Date(s).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const REC_COLOR: Record<string, string> = { proceed: '#2E7D32', hold: '#F57C00', reject: '#C62828' };
 const ST: Record<string, string> = { pending: 'Later', active: 'Their turn', done: 'Done', skipped: 'Skipped' };
+const OFFER_LABEL: Record<string, string> = { sent: 'sent, waiting for the candidate', accepted: 'accepted by the candidate', signed_uploaded: 'signed copy uploaded', signed: 'signed copy checked',
+  declined: 'declined', withdrawn: 'withdrawn by HR', superseded: 'replaced' };
 const DOC_STATE: Record<string, { label: string; color: string; bg: string }> = {
   pending: { label: 'To check', color: '#8a6100', bg: '#FFF4DC' }, approved: { label: 'Approved', color: '#2E7D32', bg: '#E8F5E9' }, reupload: { label: 'New upload asked', color: '#C62828', bg: '#FDECEA' },
 };
 
 /** Everything after "shortlisted": invitation, the candidate's form and documents, interviews, offer, joining. */
 export function CandidatePipeline({ c, reload }: { c: any; reload: () => void }) {
+  const access = useHrAccess();
   const [p, setP] = useState<any>(null);
   const [rounds, setRounds] = useState<any[]>([]);
   const [err, setErr] = useState('');
@@ -42,8 +46,11 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
   const st = c.stage, off = c.offer;
   const canInvite = ['applied', 'shortlisted', 'invited'].includes(st);
   const canStart = st === 'invited' && p?.application_submitted_at && rounds.length === 0;
-  const canOffer = c.interview_complete && ['interviewing', 'offered'].includes(st) && !['signed_uploaded', 'signed'].includes(off?.status);
-  const canJoin = st === 'offered' && ['signed_uploaded', 'signed'].includes(off?.status);
+  const taken = ['accepted', 'signed_uploaded', 'signed'].includes(off?.status);
+  const draft = c.offer_draft;
+  const canOffer = c.interview_complete && ['interviewing', 'offered'].includes(st) && !taken && !draft;
+  const canJoin = st === 'offered' && taken;
+  const manager = !!(access?.is_hr_manager || access?.is_admin);
 
   return (
     <View>
@@ -133,12 +140,26 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
         </Card>
       )}
 
-      {(canOffer || off) && (
+      {(canOffer || off || draft) && (
         <Card style={s.card}>
           <Text style={s.cap}>OFFER</Text>
+          {!!draft && (
+            <View style={s.draft} testID="offer-draft">
+              <Text style={s.v}>{tr("Waiting for the HR Manager's approval")}</Text>
+              <Text style={s.note}>{draft.position_title} · AED {Number(draft.salary_monthly).toLocaleString()} / month{draft.allowances ? ` · ${draft.allowances}` : ''} · starts {draft.start_date} · probation {draft.probation_months} month(s) · valid until {draft.valid_until}</Text>
+              <Text style={s.note}>{tr("Prepared by")} {draft.drafted_by_name} · {when(draft.drafted_at)}</Text>
+              {manager ? (<>
+                <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} onPress={() => run(() => hiringApi.approveOffer(c.candidate_id))} testID="offer-approve">
+                  <Text style={s.btnTxt}>{tr("Approve and send to the candidate")}</Text></TouchableOpacity>
+                <TextInput style={[s.in, { marginTop: 8 }]} value={note} onChangeText={setNote} placeholder={tr("To send it back: what should change?")} testID="offer-return-note" />
+                <TouchableOpacity style={[s.ghost, { marginTop: 8, alignItems: 'center' }]} disabled={busy} onPress={() => run(async () => { await hiringApi.returnOffer(c.candidate_id, note.trim()); setNote(''); })} testID="offer-return">
+                  <Text style={s.ghostTxt}>{tr("Send back")}</Text></TouchableOpacity>
+              </>) : <Text style={s.note}>{tr("The HR Manager has been told. The offer goes to the candidate once approved.")}</Text>}
+            </View>)}
           {off && off.status !== 'superseded' && (<View>
             <Text style={s.v}>{off.position_title} · AED {Number(off.salary_monthly).toLocaleString()} / month · starts {off.start_date}</Text>
-            <Text style={s.note}>{tr("Version")} {off.version} · status: <Text style={{ fontWeight: '800', color: INK }}>{String(off.status).replace('_', ' ')}</Text> · valid until {off.valid_until}{off.declined_reason ? ` · declined: ${off.declined_reason}` : ''}</Text>
+            <Text style={s.note}>{tr("Version")} {off.version} · status: <Text style={{ fontWeight: '800', color: INK }}>{OFFER_LABEL[off.status] || String(off.status).replace('_', ' ')}</Text> · valid until {off.valid_until}{off.declined_reason ? ` · declined: ${off.declined_reason}` : ''}</Text>
+            {!!off.approval?.by_name && <Text style={s.note}>{off.approval.own ? tr('Sent by the HR Manager') : `${tr('Approved by')} ${off.approval.by_name}`} · {when(off.approval.at)}{off.accepted_at ? ` · ${tr('accepted')} ${when(off.accepted_at)}` : ''}</Text>}
             <View style={s.chips}>
               <TouchableOpacity style={s.ghost} onPress={() => openAuthedUrl(hiringApi.offerLetterUrl(c.candidate_id))} testID="offer-letter"><Text style={s.ghostTxt}>{tr("Offer letter")}</Text></TouchableOpacity>
               {['signed_uploaded', 'signed'].includes(off.status) && <TouchableOpacity style={s.ghost} onPress={() => openAuthedUrl(hiringApi.signedUrl(c.candidate_id))} testID="offer-signed"><Text style={s.ghostTxt}>{tr("Signed offer")}</Text></TouchableOpacity>}
@@ -154,7 +175,7 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
               <TextInput style={s.in} value={offer.valid_until} onChangeText={t => setOffer({ ...offer, valid_until: t })} placeholder={tr("Offer valid until YYYY-MM-DD")} />
               <TextInput style={s.in} value={offer.probation_months} onChangeText={t => setOffer({ ...offer, probation_months: t.replace(/\D/g, '') })} placeholder={tr("Probation (months)")} keyboardType="number-pad" />
               <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="offer-send"
-                onPress={() => run(() => hiringApi.makeOffer(c.candidate_id, { ...offer, salary_monthly: parseFloat(offer.salary_monthly || '0'), probation_months: parseInt(offer.probation_months || '0', 10), position_title: offer.position_title || null }))}><Text style={s.btnTxt}>{tr("Create the letter and send")}</Text></TouchableOpacity>
+                onPress={() => run(() => hiringApi.makeOffer(c.candidate_id, { ...offer, salary_monthly: parseFloat(offer.salary_monthly || '0'), probation_months: parseInt(offer.probation_months || '0', 10), position_title: offer.position_title || null }))}><Text style={s.btnTxt}>{manager ? tr("Create the letter and send") : tr("Send to the HR Manager for approval")}</Text></TouchableOpacity>
             </View>)}
         </Card>
       )}
@@ -178,6 +199,7 @@ const s = StyleSheet.create({
   doc: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, paddingTop: 8 }, link: { paddingVertical: 8, color: ROSE, fontWeight: '800', marginTop: 6 },
   docBox: { paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#f4ecee' }, state: { fontSize: 11.5, fontWeight: '800', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
   okChip: { backgroundColor: '#2E7D32', borderColor: '#2E7D32' },
+  draft: { backgroundColor: '#FFF4DC', borderRadius: 8, padding: 10, marginTop: 8, borderLeftWidth: 4, borderLeftColor: '#F57C00' },
   round: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f4ecee' }, pill: { fontSize: 11.5, fontWeight: '800', color: MUTED }, ev: { backgroundColor: '#FBF7F8', borderRadius: 8, padding: 8, marginTop: 6 },
   form: { marginTop: 8, gap: 8 }, in: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 10, fontSize: 14, color: INK, backgroundColor: '#fff' },
   chips: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 8 }, chip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: '#e6dcdf' }, chipOn: { backgroundColor: ROSE, borderColor: ROSE }, chipTxt: { color: INK, textTransform: 'capitalize' },

@@ -71,7 +71,7 @@ export const recruitApi = {
   setWeights: (jobId: string, w: any) => api.put(`/hr/jobs/${jobId}/weights`, w).then(r => r.data),
   jobStatus: (jobId: string, status: string) => api.post(`/hr/jobs/${jobId}/status`, { status }).then(r => r.data),
   // HR checks an approved job (title, location, description) and publishes it to the careers site
-  editJob: (jobId: string, body: { title?: string; location?: string; description?: string }) => api.put(`/hr/jobs/${jobId}`, body).then(r => r.data),
+  editJob: (jobId: string, body: { title?: string; location?: string; description?: string; chairman_interview?: boolean }) => api.put(`/hr/jobs/${jobId}`, body).then(r => r.data),
   publishJob: (jobId: string) => api.post(`/hr/jobs/${jobId}/publish`).then(r => r.data),
   matches: (jobId: string) => api.get(`/hr/jobs/${jobId}/matches`).then(r => r.data),
   addMatch: (jobId: string, cid: string) => api.post(`/hr/jobs/${jobId}/matches/${cid}/add`).then(r => r.data),
@@ -96,6 +96,8 @@ export const hiringApi = {
   interviewCvUrl: (iid: string) => `${api.defaults.baseURL}/hr/interviews/${iid}/cv`,
   submitEval: (iid: string, body: any) => api.post(`/hr/interviews/${iid}/submit`, body).then(r => r.data),
   makeOffer: (id: string, body: any) => api.post(`/hr/candidates/${id}/offer`, body).then(r => r.data),
+  approveOffer: (id: string) => api.post(`/hr/candidates/${id}/offer/approve`).then(r => r.data),
+  returnOffer: (id: string, note: string) => api.post(`/hr/candidates/${id}/offer/return`, { note }).then(r => r.data),
   offerLetterUrl: (id: string) => `${api.defaults.baseURL}/hr/candidates/${id}/offer/letter`,
   signedUrl: (id: string) => `${api.defaults.baseURL}/hr/candidates/${id}/offer/signed`,
   verifySigned: (id: string) => api.post(`/hr/candidates/${id}/offer/verify-signed`).then(r => r.data),

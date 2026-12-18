@@ -256,6 +256,26 @@ async def careers_status(body: SyncIn, request: Request):
     return {"items": out}
 
 
+@router.post("/portal-session")
+async def careers_portal_session(body: SyncItem, request: Request):
+    """The careers site opens the candidate's page for a signed-in candidate: returns a private token and session for
+    /api/public/candidate/{token}/... Only after HR has invited the candidate."""
+    from routes.hr_portal import site_session
+    _sync_key(request)
+    c = await _find(body.email, body.slug)
+    if not c:
+        _err(404, "Application not found.")
+    p = c.get("portal") or {}
+    if not p.get("token_hash"):
+        _err(409, "HR has not invited you to this step yet.")
+    try:
+        if datetime.fromisoformat((p.get("expires_at") or "").replace("Z", "+00:00")) < datetime.now(timezone.utc):
+            _err(409, "Your invitation has expired. Please ask HR to send a new one.")
+    except ValueError:
+        _err(409, "Your invitation has expired. Please ask HR to send a new one.")
+    return await site_session(c)
+
+
 @router.post("/withdraw")
 async def careers_withdraw(body: WithdrawIn, request: Request):
     from helpers.hr_candidate_status import mail_status, public_status
@@ -265,7 +285,7 @@ async def careers_withdraw(body: WithdrawIn, request: Request):
         _err(404, "Application not found.")
     if c["stage"] in ("joined", "rejected", "withdrawn"):
         return {"ok": True, **public_status(c)}
-    if (c.get("offer") or {}).get("status") in ("signed_uploaded", "signed"):
+    if (c.get("offer") or {}).get("status") in ("accepted", "signed_uploaded", "signed"):
         _err(409, "You have already accepted the offer. Please contact HR.")
     reason = clean_text(body.reason, 500)
     upd = {"$set": {"stage": "withdrawn", "withdrawal": {"reason": reason, "from_stage": c["stage"], "at": now_iso(), "via": "careers_site"}, "updated_at": now_iso()},

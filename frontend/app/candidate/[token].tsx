@@ -12,7 +12,8 @@ const when = (s?: string) => (s ? new Date(s).toLocaleString('en-GB', { timeZone
 const DOC_LABEL: Record<string, string> = { passport: 'Passport', visa: 'Visa', emirates_id: 'Emirates ID', photo: 'Passport-size photo', certificate: 'Certificate', experience_letter: 'Experience letter', other: 'Other' };
 const FIELDS: [string, string, string?][] = [['phone', 'Phone number'], ['nationality', 'Nationality'], ['date_of_birth', 'Date of birth (YYYY-MM-DD)'], ['current_location', 'Where do you live now?'],
   ['current_employer', 'Current employer'], ['notice_period', 'Notice period (e.g. 30 days)'], ['expected_salary', 'Expected monthly salary (AED)', 'num'], ['passport_number', 'Passport number'],
-  ['passport_expiry', 'Passport expiry (YYYY-MM-DD)'], ['address', 'Address'], ['emergency_contact_name', 'Emergency contact name'], ['emergency_contact_phone', 'Emergency contact phone']];
+  ['passport_expiry', 'Passport expiry (YYYY-MM-DD)'], ['address', 'Address'], ['education', 'Education (degrees, schools, years)'], ['work_experience', 'Work experience (employers, roles, years)'],
+  ['emergency_contact_name', 'Emergency contact name'], ['emergency_contact_phone', 'Emergency contact phone']];
 const VISA = ['none', 'visit', 'employment', 'residence', 'cancelled', 'other'];
 type Tab = 'form' | 'docs' | 'interviews' | 'offer';
 
@@ -203,15 +204,20 @@ export default function CandidatePortal() {
             {([['Position', offer.position_title], ['Monthly salary', `AED ${Number(offer.salary_monthly).toLocaleString()}`], ['Allowances', offer.allowances], ['Start date', offer.start_date],
               ['Probation', `${offer.probation_months} month(s)`], ['Valid until', offer.valid_until]] as [string, any][]).filter(([, v]) => v).map(([k, v]) => <View key={k} style={s.kv}><Text style={s.k}>{k}</Text><Text style={s.v}>{v}</Text></View>)}
             <TouchableOpacity style={s.btnGhost} onPress={() => download('offer/letter', 'Nishka-offer.pdf')} testID="cp-letter"><Text style={s.btnGhostTxt}>Download the offer letter</Text></TouchableOpacity>
-            {offer.status === 'sent' && !closed && (<>
-              <Text style={s.hint}>Sign the letter, then upload it here (PDF, JPG or PNG).</Text>
-              <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} onPress={() => pickDoc('signed')} testID="cp-signed"><Text style={s.btnTxt}>Upload the signed offer</Text></TouchableOpacity>
+            {offer.status === 'sent' && !closed && (
+              <TouchableOpacity style={[s.btn, { backgroundColor: '#2E7D32' }, busy && s.dim]} disabled={busy} testID="cp-accept"
+                onPress={() => act(async () => { await api.post(`${base}/offer/accept`, {}, H()); }, 'Thank you for accepting! HR will confirm your joining.')}>
+                <Text style={s.btnTxt}>Accept the offer</Text></TouchableOpacity>)}
+            {['sent', 'accepted'].includes(offer.status) && !closed && (<>
+              <Text style={s.hint}>{offer.status === 'accepted' ? 'You accepted the offer. If HR asks for it, you can also upload a signed copy here.' : 'You can also sign the letter and upload it here (PDF, JPG or PNG).'}</Text>
+              <TouchableOpacity style={[s.btnGhost, busy && s.dim]} disabled={busy} onPress={() => pickDoc('signed')} testID="cp-signed"><Text style={s.btnGhostTxt}>Upload the signed offer</Text></TouchableOpacity>
               {Platform.OS === 'web' && React.createElement('input', { ref: signRef, type: 'file', accept: '.pdf,.jpg,.jpeg,.png', style: { display: 'none' }, 'data-testid': 'cp-signed-input',
                 onChange: (ev: any) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) upload('signed', f, f.name); } })}
-              {!declining ? <TouchableOpacity onPress={() => setDeclining(true)}><Text style={s.linkRed}>I do not accept this offer</Text></TouchableOpacity> : (
+              {offer.status !== 'sent' ? null : !declining ? <TouchableOpacity onPress={() => setDeclining(true)}><Text style={s.linkRed}>I do not accept this offer</Text></TouchableOpacity> : (
                 <View style={{ marginTop: 10 }}><TextInput style={s.in} value={reason} onChangeText={setReason} placeholder="Please tell us why" testID="cp-reason" />
                   <TouchableOpacity style={[s.btn, { backgroundColor: '#C62828' }]} disabled={busy} onPress={() => act(async () => { await api.post(`${base}/offer/decline`, { reason }, H()); })} testID="cp-decline"><Text style={s.btnTxt}>Decline the offer</Text></TouchableOpacity></View>)}
             </>)}
+            {offer.status === 'accepted' && <Text style={s.ok} testID="cp-accepted">You accepted this offer{offer.accepted_at ? ` on ${when(offer.accepted_at)}` : ''}. HR will confirm your joining.</Text>}
             {['signed_uploaded', 'signed'].includes(offer.status) && <Text style={s.ok}>{offer.status === 'signed' ? 'Your signed offer was checked by HR. Welcome to Nishka!' : 'We have your signed offer. HR will confirm and contact you about joining.'}</Text>}
           </View>)}
       </View>

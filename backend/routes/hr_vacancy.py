@@ -593,6 +593,7 @@ class JobEditIn(BaseModel):
     title: Optional[str] = None
     location: Optional[str] = None
     description: Optional[str] = None
+    chairman_interview: Optional[bool] = None   # HR marks whether the position needs a Chairman / management interview
 
 
 @router.put("/jobs/{job_id}")
@@ -622,6 +623,11 @@ async def edit_job(job_id: str, body: JobEditIn, request: Request):
         if len(d) < 30:
             _bad("The job description needs at least 30 characters.")
         upd["description"] = d
+    if body.chairman_interview is not None:
+        # only candidates whose interviews start after this change get the new rounds; started ones keep theirs
+        levels = [lv for lv in (j.get("interview_levels") or ["hr", "department_head"]) if lv != "chairman"] + (["chairman"] if body.chairman_interview else [])
+        upd["interview_levels"] = levels
+        upd["chairman_interview"] = bool(body.chairman_interview)
     if not upd:
         return _with_link(j)
     upd.update({"updated_at": now_iso(), "updated_by": u["employee_id"]})

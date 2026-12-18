@@ -47,6 +47,24 @@ function PublishPanel({ job, busy, onSave, onPublish }: { job: any; busy: boolea
     </View>
   );
 }
+/** HR marks whether the position needs a Chairman / management interview. Applies to candidates whose interviews have not started yet. */
+function InterviewPanel({ job, busy, onSet }: { job: any; busy: boolean; onSet: (on: boolean) => void }) {
+  if (!['ready', 'open'].includes(job.status)) return null;
+  const on = (job.interview_levels || []).includes('chairman');
+  return (
+    <View style={[s.panel, { marginBottom: 12 }]} testID="job-interview-panel">
+      <Text style={s.name}>{tr('Interview rounds')}</Text>
+      <Text style={s.sub}>{(job.interview_levels || []).map((l: string) => l.replace(/_/g, ' ')).join(' → ')}</Text>
+      <View style={s.actions}>
+        <TouchableOpacity style={[s.btn, !on && s.ghost, busy && { opacity: 0.6 }]} disabled={busy || on} onPress={() => onSet(true)} testID="job-chairman-on">
+          <Text style={on ? s.btnTxt : s.ghostTxt}>{tr('Chairman interview needed')}</Text></TouchableOpacity>
+        <TouchableOpacity style={[s.btn, on && s.ghost, busy && { opacity: 0.6 }]} disabled={busy || !on} onPress={() => onSet(false)} testID="job-chairman-off">
+          <Text style={!on ? s.btnTxt : s.ghostTxt}>{tr('No Chairman interview')}</Text></TouchableOpacity>
+      </View>
+      <Text style={s.sub}>{tr('A change applies to candidates whose interviews have not started yet.')}</Text>
+    </View>
+  );
+}
 const W = ['skills', 'experience', 'projects', 'education'] as const;
 
 export default function JobPage() {
@@ -90,6 +108,7 @@ export default function JobPage() {
         {!!err && <Text style={s.err}>{err}</Text>}
         <PublishPanel job={job} busy={busy} onSave={(b) => act(() => recruitApi.editJob(job.job_id, b), 'Saved.')}
           onPublish={() => act(() => recruitApi.publishJob(job.job_id), 'Published. The job is now on the careers site.')} />
+        <InterviewPanel job={job} busy={busy} onSet={(on) => act(() => recruitApi.editJob(job.job_id, { chairman_interview: on }), on ? 'Chairman interview added.' : 'Chairman interview removed.')} />
         <View style={s.actions}>
           <TouchableOpacity style={s.btn} onPress={() => router.push({ pathname: '/hr/candidates', params: { upload_job: job.job_id } } as any)} testID="job-upload"><Text style={s.btnTxt}>{tr("Upload CVs")}</Text></TouchableOpacity>
           {manager && job.status !== 'ready' && <TouchableOpacity style={[s.btn, s.ghost]} disabled={busy} onPress={() => act(() => recruitApi.jobStatus(job.job_id, job.status === 'open' ? 'closed' : 'open'))}>
