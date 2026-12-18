@@ -33,7 +33,7 @@ CODE_MINUTES, CODE_TRIES, CODES_PER_HOUR, CODE_GAP_SECONDS = 10, 5, 5, 60
 SESSION_HOURS = 2
 MAX_DOCS = 20
 DOC_TYPES = ("passport", "visa", "emirates_id", "photo", "certificate", "experience_letter", "other")
-REQUIRED_DOCS = ("passport", "photo")
+from helpers.hr_candidate_status import DOC_LABEL, REQUIRED_DOCS, doc_state, documents_pending  # noqa: E402  (one list for portal, HR and status)
 SINGLE = ("passport", "visa", "emirates_id", "photo")             # a new upload replaces the old one (kept, marked superseded)
 VISA = ("none", "visit", "employment", "residence", "cancelled", "other")
 REQUIRED_FIELDS = ("phone", "nationality", "date_of_birth", "current_location", "notice_period")
@@ -139,7 +139,10 @@ async def verify(token: str, body: VerifyIn):
 # --------------------------------------------------------------------------- what the candidate sees
 def _view(c: dict, rounds: List[dict]) -> dict:
     app = c.get("application") or {}
-    docs = [{k: d[k] for k in ("doc_id", "type", "filename", "uploaded_at")} for d in c.get("documents", []) if d.get("status") == "current"]
+    # the candidate sees each document's state and, when HR asks for a new upload, HR's message for them (never internal notes)
+    docs = [{**{k: d[k] for k in ("doc_id", "type", "filename", "uploaded_at")}, "label": DOC_LABEL.get(d["type"], d["type"]), "state": doc_state(d),
+             "remark": (d.get("review") or {}).get("remark") if doc_state(d) == "reupload" else None}
+            for d in c.get("documents", []) if d.get("status") == "current"]
     have = {d["type"] for d in docs}
     steps = []
     for r in rounds:
@@ -157,6 +160,7 @@ def _view(c: dict, rounds: List[dict]) -> dict:
             "status": public_status(c),
             "application": app, "application_submitted_at": c.get("application_submitted_at"), "required_fields": list(REQUIRED_FIELDS),
             "documents": docs, "required_documents": [t for t in REQUIRED_DOCS if t not in have], "document_types": list(DOC_TYPES),
+            "documents_pending": documents_pending(c),
             "interviews": steps, "offer": offer}
 
 
@@ -274,10 +278,17 @@ async def read_upload(f: UploadFile):
 
 
 @router.post("/{token}/documents")
-async def upload_document(token: str, request: Request, doc_type: str = Form(...), file: UploadFile = File(...)):
+async def upload_document(token: str, request: Request, doc_type: str = Form(...), file: UploadFile = File(...), replaces: str = Form("")):
+    """replaces = the doc_id HR asked to upload again; that file is kept but marked superseded, and the new one waits for HR's check."""
     c = await _auth(request, token)
     if doc_type not in DOC_TYPES:
         _err(422, "Choose what kind of document this is.")
+    old = None
+    if replaces:
+        old = next((d for d in c.get("documents", []) if d["doc_id"] == replaces and d.get("status") == "current"), None)
+        if not old:
+            _err(404, "That document was already replaced. Refresh the page.")
+        doc_type = old["type"]
     if c["stage"] in ("joined", "rejected", "withdrawn"):
         _err(409, "Documents can no longer be added.")
     if len(c.get("documents", [])) >= MAX_DOCS:
@@ -289,13 +300,20 @@ async def upload_document(token: str, request: Request, doc_type: str = Form(...
     if not await asyncio.to_thread(object_storage.put_object, path, data, MIME[kind]):
         _err(503, "We could not save the file just now. Please try again.")
     docs = c.get("documents", [])
-    if doc_type in SINGLE:
-        for d in docs:
-            if d["type"] == doc_type and d.get("status") == "current":
-                d["status"] = "superseded"
-    docs.append({"doc_id": did, "type": doc_type, "filename": re.sub(r"[^\w.\- ]", "_", file.filename or f"{doc_type}.{kind}")[:120], "kind": kind, "size": len(data), "path": path,
-                 "status": "current", "uploaded_at": now_iso()})
-    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"documents": docs, "updated_at": now_iso()}})
+    redo = bool(old) and doc_state(old) == "reupload"
+    for d in docs:
+        if d.get("status") == "current" and ((doc_type in SINGLE and d["type"] == doc_type) or (old and d["doc_id"] == old["doc_id"])):
+            redo = redo or doc_state(d) == "reupload"
+            d["status"] = "superseded"
+    fname = re.sub(r"[^\w.\- ]", "_", file.filename or f"{doc_type}.{kind}")[:120]
+    docs.append({"doc_id": did, "type": doc_type, "filename": fname, "kind": kind, "size": len(data), "path": path,
+                 "status": "current", "uploaded_at": now_iso(), "review": {"state": "pending"}, **({"replaces": old["doc_id"]} if old else {})})
+    hist = {"action": "document_reuploaded" if redo else "document_uploaded", "by": "candidate", "by_name": c["full_name"], "at": now_iso(), "note": f"{DOC_LABEL.get(doc_type, doc_type)}: {fname}"}
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"documents": docs, "updated_at": now_iso()}, "$push": {"history": hist}})
+    if redo:   # HR asked for this one: tell them it is back
+        staff = await users_with(role="hr") + await users_with(cap="recruiter")
+        await notify([u["employee_id"] for u in staff], "Document uploaded again", f"{c['full_name']} uploaded the {DOC_LABEL.get(doc_type, doc_type).lower()} again for {c.get('job_title')}.",
+                     ref_type="hr_candidate", ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=False)
     return {"doc_id": did, "type": doc_type}
 
 

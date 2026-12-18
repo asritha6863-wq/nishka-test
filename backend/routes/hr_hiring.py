@@ -27,7 +27,7 @@ from helpers.hr_bank import ensure_bank_indexes, public_view
 from helpers.hr_hiring import (CRITERIA, EMPLOYEE_KINDS, LEVEL_LABEL, RECOMMENDATIONS, activate_next, build_rounds, interviewers_for, kind_error, may_conduct, new_token,
                                next_employee_code, offer_letter_pdf, queue_mail)
 from routes.hr_portal import MIME, read_upload
-from helpers.hr_candidate_status import mail_status
+from helpers.hr_candidate_status import DOC_LABEL, current_docs, doc_state, documents_pending, mail_documents, mail_status
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/hr", tags=["HR · Hiring"])
@@ -127,10 +127,48 @@ async def portal_status(cid: str, request: Request):
     await _hr(request)
     c = await _cand(cid)
     p = c.get("portal") or {}
-    docs = [{k: d[k] for k in ("doc_id", "type", "filename", "kind", "size", "uploaded_at")} for d in c.get("documents", []) if d.get("status") == "current"]
+    docs = [{**{k: d[k] for k in ("doc_id", "type", "filename", "kind", "size", "uploaded_at")}, "label": DOC_LABEL.get(d["type"], d["type"]), "state": doc_state(d),
+             "review": {k: v for k, v in (d.get("review") or {}).items() if k != "state"}, "replaces": d.get("replaces")}
+            for d in c.get("documents", []) if d.get("status") == "current"]
     return {"invited": bool(p.get("token_hash")), "invited_at": p.get("invited_at"), "expires_at": p.get("expires_at"), "last_login_at": p.get("last_login_at"),
             "application": c.get("application") or {}, "application_submitted_at": c.get("application_submitted_at"), "documents": docs,
-            "interview_complete": bool(c.get("interview_complete"))}
+            "documents_pending": documents_pending(c), "interview_complete": bool(c.get("interview_complete"))}
+
+
+class DocReviewIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    decision: str                             # approve | reupload
+    remark: Optional[str] = None              # required for reupload; the candidate sees it
+
+
+@router.post("/candidates/{cid}/documents/{doc_id}/review")
+async def review_document(cid: str, doc_id: str, body: DocReviewIn, request: Request):
+    u = await _hr(request)
+    c = await _cand(cid)
+    if c["stage"] in ("joined", "rejected", "withdrawn"):
+        _bad("This application is closed.", 409)
+    d = next((x for x in c.get("documents", []) if x["doc_id"] == doc_id and x.get("status") == "current"), None)
+    if not d:
+        _bad("Document not found. It may have been replaced: refresh the page.", 404)
+    if body.decision not in ("approve", "reupload"):
+        _bad("Choose approve or ask for a new upload.")
+    remark = clean_text(body.remark, 500)
+    if body.decision == "reupload" and len(remark) < 5:
+        _bad("Write a short message for the candidate saying what is wrong (they will see it).")
+    state = "approved" if body.decision == "approve" else "reupload"
+    review = {"state": state, "remark": remark if state == "reupload" else "", "by": u["employee_id"], "by_name": u.get("name") or u["employee_id"], "at": now_iso()}
+    label = DOC_LABEL.get(d["type"], d["type"])
+    res = await db.hr_candidates.update_one({"candidate_id": cid, "documents": {"$elemMatch": {"doc_id": doc_id, "status": "current"}}},
+                                            {"$set": {"documents.$.review": review, "updated_at": now_iso()},
+                                             "$push": {"history": _hist(u, f"document_{state}", f"{label}{': ' + remark if remark else ''}")}})
+    if not res.matched_count:
+        _bad("The document changed in the meantime. Refresh the page.", 409)
+    row = await _cand(cid)
+    if state == "reupload":
+        mail_documents(row, "reupload", d, remark)
+    elif not documents_pending(row) and all(doc_state(x) == "approved" for x in current_docs(row)):
+        mail_documents(row, "all_approved")
+    return {"doc_id": doc_id, "state": state, "documents_pending": documents_pending(row)}
 
 
 @router.get("/candidates/{cid}/documents/{doc_id}")

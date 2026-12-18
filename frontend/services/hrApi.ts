@@ -84,6 +84,8 @@ export const recruitApi = {
 export const hiringApi = {
   invite: (id: string, note?: string) => api.post(`/hr/candidates/${id}/invite`, { note }).then(r => r.data),
   portal: (id: string) => api.get(`/hr/candidates/${id}/portal`).then(r => r.data),
+  reviewDocument: (id: string, docId: string, decision: 'approve' | 'reupload', remark?: string) =>
+    api.post(`/hr/candidates/${id}/documents/${docId}/review`, { decision, remark }).then(r => r.data),
   docUrl: (id: string, docId: string) => `${api.defaults.baseURL}/hr/candidates/${id}/documents/${docId}`,
   startInterviews: (id: string) => api.post(`/hr/candidates/${id}/interviews/start`).then(r => r.data),
   rounds: (id: string) => api.get(`/hr/candidates/${id}/interviews`).then(r => r.data.rounds as any[]),

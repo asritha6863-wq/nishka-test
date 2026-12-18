@@ -27,6 +27,7 @@ export default function CandidatePortal() {
   const [tab, setTab] = useState<Tab>('form');
   const [form, setForm] = useState<any>({});
   const [docType, setDocType] = useState('passport');
+  const replaceRef = useRef('');                       // the document HR asked to upload again (a ref: the file picker calls back later)
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState('');
   const [err, setErr] = useState('');
@@ -67,9 +68,12 @@ export default function CandidatePortal() {
   const upload = (target: 'doc' | 'signed', file: any, name: string) => act(async () => {
     const fd = new FormData();
     if (target === 'doc') fd.append('doc_type', docType);
+    if (target === 'doc' && replaceRef.current) fd.append('replaces', replaceRef.current);
     if (Platform.OS === 'web') fd.append('file', file, name); else fd.append('file', file);
     await api.post(`${base}/${target === 'doc' ? 'documents' : 'offer/signed'}`, fd, { ...H(), headers: { ...H().headers, 'Content-Type': 'multipart/form-data' }, timeout: 120000 });
-  }, target === 'doc' ? 'Document uploaded.' : 'Thank you. HR received your signed offer.');
+    replaceRef.current = '';
+  }, target === 'doc' ? 'Document uploaded. HR will check it.' : 'Thank you. HR received your signed offer.');
+  const uploadAgain = (d: any) => { setDocType(d.type); replaceRef.current = d.doc_id; pickDoc('doc'); };
 
   const download = async (path: string, name: string) => {
     try {
@@ -131,6 +135,8 @@ export default function CandidatePortal() {
       <View style={s.wrap}>
         <Text style={s.h1} testID="cp-title">{me.full_name}</Text>
         <Text style={s.muted}>{me.job_title} · {me.department}</Text>
+        {!!me.status?.label && (
+          <View style={s.statusBox} testID="cp-status"><Text style={s.statusLbl}>Your status: {me.status.label}</Text><Text style={s.muted}>{me.status.message}</Text></View>)}
         {closed && <View style={s.banner}><Text style={s.bannerTxt}>{me.stage === 'withdrawn' ? 'You declined the offer. Thank you for your time.' : 'Thank you for your time. We will not take your application further.'}</Text></View>}
         <View style={s.tabs}>{tabsShown.map(([k, l]) => <TouchableOpacity key={k} style={[s.tab, tab === k && s.tabOn]} onPress={() => { setTab(k); setErr(''); setOkMsg(''); }} testID={`cp-tab-${k}`}><Text style={[s.tabTxt, tab === k && { color: '#fff' }]}>{l}</Text></TouchableOpacity>)}</View>
         {!!err && <Text style={s.err} testID="cp-error">{err}</Text>}
@@ -156,11 +162,29 @@ export default function CandidatePortal() {
             <Text style={s.h2}>Documents</Text>
             <Text style={s.hint}>PDF, JPG or PNG, up to 5 MB each. Passport and photo are required.</Text>
             <View style={s.chips}>{me.document_types.map((d: string) => <TouchableOpacity key={d} style={[s.chip, docType === d && s.chipOn]} onPress={() => setDocType(d)} testID={`dt-${d}`}><Text style={[s.chipTxt, docType === d && { color: '#fff' }]}>{DOC_LABEL[d]}</Text></TouchableOpacity>)}</View>
-            {!closed && <TouchableOpacity style={s.file} onPress={() => pickDoc('doc')} disabled={busy} testID="cp-upload"><Text style={s.fileTxt}>Upload {DOC_LABEL[docType].toLowerCase()}</Text></TouchableOpacity>}
+            {!closed && <TouchableOpacity style={s.file} onPress={() => { replaceRef.current = ''; pickDoc('doc'); }} disabled={busy} testID="cp-upload"><Text style={s.fileTxt}>Upload {DOC_LABEL[docType].toLowerCase()}</Text></TouchableOpacity>}
             {Platform.OS === 'web' && React.createElement('input', { ref: fileRef, type: 'file', accept: '.pdf,.jpg,.jpeg,.png', style: { display: 'none' }, 'data-testid': 'cp-doc-input',
               onChange: (ev: any) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) upload('doc', f, f.name); } })}
+            {(me.documents_pending || []).length > 0 && (
+              <View style={s.pending} testID="cp-pending">
+                <Text style={s.pendingT}>Still needed</Text>
+                {me.documents_pending.map((p: any, i: number) => (
+                  <Text key={i} style={s.p}>• {p.label}: {p.reason === 'missing' ? 'not uploaded yet' : `please upload again. ${p.remark || ''}`}</Text>))}
+              </View>)}
             {me.documents.length === 0 && <Text style={s.muted}>Nothing uploaded yet.</Text>}
-            {me.documents.map((d: any) => <View key={d.doc_id} style={s.docRow}><Text style={s.p}>{DOC_LABEL[d.type] || d.type} · {d.filename}</Text></View>)}
+            {me.documents.map((d: any) => (
+              <View key={d.doc_id} style={s.docRow}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                  <Text style={[s.p, { flex: 1 }]}>{d.label || DOC_LABEL[d.type] || d.type} · {d.filename}</Text>
+                  <Text style={[s.docState, d.state === 'approved' ? s.stOk : d.state === 'reupload' ? s.stBad : s.stWait]} testID={`cp-doc-state-${d.doc_id}`}>
+                    {d.state === 'approved' ? 'Approved' : d.state === 'reupload' ? 'Upload again' : 'Being checked'}</Text>
+                </View>
+                {d.state === 'reupload' && (<>
+                  {!!d.remark && <Text style={s.remark}>HR: {d.remark}</Text>}
+                  {!closed && <TouchableOpacity style={[s.btnGhost, busy && s.dim]} disabled={busy} onPress={() => uploadAgain(d)} testID={`cp-redo-${d.doc_id}`}>
+                    <Text style={s.btnGhostTxt}>Upload again</Text></TouchableOpacity>}
+                </>)}
+              </View>))}
           </View>)}
 
         {tab === 'interviews' && (
@@ -211,7 +235,12 @@ const s = StyleSheet.create({
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }, tab: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 18, borderWidth: 1, borderColor: LINE, backgroundColor: '#fff' }, tabOn: { backgroundColor: ROSE, borderColor: ROSE }, tabTxt: { color: INK, fontWeight: '600' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }, chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: LINE }, chipOn: { backgroundColor: ROSE, borderColor: ROSE }, chipTxt: { color: INK, fontSize: 13, textTransform: 'capitalize' },
   file: { borderWidth: 1, borderStyle: 'dashed', borderColor: ROSE, borderRadius: 10, padding: 16, alignItems: 'center', backgroundColor: '#FFF7F9', marginTop: 14 }, fileTxt: { color: ROSE, fontWeight: '700' },
-  docRow: { paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#f4ecee' }, step: { flexDirection: 'row', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f4ecee' },
+  docRow: { paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#f4ecee' },
+  docState: { fontSize: 12, fontWeight: '800', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, overflow: 'hidden', marginTop: 6 },
+  stOk: { color: '#2E7D32', backgroundColor: '#E8F5E9' }, stBad: { color: '#C62828', backgroundColor: '#FDECEA' }, stWait: { color: '#8a6100', backgroundColor: '#FFF4DC' },
+  remark: { color: INK, backgroundColor: '#FFF7F9', borderLeftWidth: 3, borderLeftColor: ROSE, padding: 8, marginTop: 6, borderRadius: 4 },
+  pending: { backgroundColor: '#FFF4DC', borderRadius: 10, padding: 12, marginTop: 12 }, pendingT: { color: '#8a6100', fontWeight: '800' },
+  statusBox: { backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: LINE, padding: 12, marginTop: 12 }, statusLbl: { color: ROSE, fontWeight: '800', fontSize: 15 }, step: { flexDirection: 'row', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f4ecee' },
   dot: { width: 14, height: 14, borderRadius: 7, backgroundColor: '#D9C9CE', marginTop: 4 }, stepT: { color: INK, fontWeight: '700', fontSize: 15 },
   kv: { flexDirection: 'row', gap: 10, paddingVertical: 5 }, k: { width: 120, color: MUTED, fontSize: 13 }, v: { flex: 1, color: INK, fontSize: 14 },
 });

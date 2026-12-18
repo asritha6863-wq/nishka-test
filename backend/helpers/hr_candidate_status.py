@@ -25,6 +25,32 @@ REJECT_REASONS = {
 # stages from which HR may still put a candidate on hold or reject them
 ACTIVE_STAGES = ("applied", "shortlisted", "invited", "interviewing", "offered")
 
+# --------------------------------------------------------------------------- documents and their review
+DOC_LABEL = {"passport": "Passport", "visa": "Visa", "emirates_id": "Emirates ID", "photo": "Passport-size photo", "certificate": "Certificate",
+             "experience_letter": "Experience letter", "other": "Other document"}
+REQUIRED_DOCS = ("passport", "photo")
+REVIEW_STATES = ("pending", "approved", "reupload")
+
+
+def doc_state(d: dict) -> str:
+    return ((d.get("review") or {}).get("state")) or "pending"
+
+
+def current_docs(c: dict) -> list:
+    return [d for d in c.get("documents", []) if d.get("status") == "current"]
+
+
+def documents_pending(c: dict) -> list:
+    """What the candidate still has to do: required documents not uploaded, and documents HR asked to upload again."""
+    docs = current_docs(c)
+    have = {d["type"] for d in docs}
+    out = [{"type": t, "label": DOC_LABEL[t], "reason": "missing", "doc_id": None, "remark": ""} for t in REQUIRED_DOCS if t not in have]
+    for d in docs:
+        if doc_state(d) == "reupload":
+            out.append({"type": d["type"], "label": DOC_LABEL.get(d["type"], d["type"]), "reason": "reupload", "doc_id": d["doc_id"],
+                        "remark": (d.get("review") or {}).get("remark") or ""})
+    return out
+
 
 def public_status(c: dict) -> dict:
     """The candidate's own status in plain words. Never internal remarks."""
@@ -35,7 +61,10 @@ def public_status(c: dict) -> dict:
     elif st == "shortlisted":
         code, label, msg = "shortlisted", "Shortlisted", "You are shortlisted. We will invite you to the next step soon."
     elif st == "invited":
-        if c.get("application_submitted_at"):
+        redo = [p["label"] for p in documents_pending(c) if p["reason"] == "reupload"]
+        if redo:
+            code, label, msg = "documents_pending", "Documents needed", "Please upload again on your candidate page: " + ", ".join(redo) + "."
+        elif c.get("application_submitted_at"):
             code, label, msg = "details_submitted", "Details submitted", "Thank you. HR is checking your details and documents."
         else:
             code, label, msg = "invited", "Invited", "Please open the private link we e-mailed you and complete your details and documents."
@@ -76,6 +105,23 @@ EVENTS = {
     "joined": ("Welcome to Nishka Jewellery", "Welcome to Nishka Jewellery! Your joining for <b>{title}</b> is confirmed. HR will contact you about your first day and onboarding."),
     "withdrawn": ("Your application was withdrawn: {title}", "Your application for <b>{title}</b> has been withdrawn as you asked. You are welcome to apply again in future."),
 }
+
+
+def mail_documents(c: dict, kind: str, doc: Optional[dict] = None, remark: str = ""):
+    """kind = 'reupload' (one document, with HR's message to the candidate) or 'all_approved'."""
+    if not c.get("email"):
+        return
+    first = html.escape((c.get("full_name") or "").split()[0] if (c.get("full_name") or "").split() else "there")
+    title = html.escape(c.get("job_title") or "the position")
+    if kind == "reupload" and doc:
+        label = DOC_LABEL.get(doc.get("type"), "document")
+        queue_mail(c["email"], f"Please upload your {label.lower()} again",
+                   f"<p>Hi {first},</p><p>We checked the documents for your application for <b>{title}</b>. Please upload your <b>{html.escape(label.lower())}</b> again.</p>"
+                   f"<p style='background:#FFF7F9;border-left:4px solid #C04365;padding:10px'>{html.escape(remark)}</p>"
+                   f"<p>Open your candidate page with the private link from your invitation e-mail, go to <b>Documents</b> and choose <b>Upload again</b>.</p>")
+    elif kind == "all_approved":
+        queue_mail(c["email"], "Your documents are approved",
+                   f"<p>Hi {first},</p><p>Thank you. We have checked and approved all your documents for <b>{title}</b>. HR will contact you about the next step.</p>")
 
 
 def mail_status(c: dict, event: str, title: Optional[str] = None):

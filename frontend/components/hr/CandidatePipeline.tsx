@@ -12,6 +12,9 @@ const iso = (d: number) => new Date(Date.now() + d * DAY).toISOString().slice(0,
 const when = (s?: string) => (s ? new Date(s).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const REC_COLOR: Record<string, string> = { proceed: '#2E7D32', hold: '#F57C00', reject: '#C62828' };
 const ST: Record<string, string> = { pending: 'Later', active: 'Their turn', done: 'Done', skipped: 'Skipped' };
+const DOC_STATE: Record<string, { label: string; color: string; bg: string }> = {
+  pending: { label: 'To check', color: '#8a6100', bg: '#FFF4DC' }, approved: { label: 'Approved', color: '#2E7D32', bg: '#E8F5E9' }, reupload: { label: 'New upload asked', color: '#C62828', bg: '#FDECEA' },
+};
 
 /** Everything after "shortlisted": invitation, the candidate's form and documents, interviews, offer, joining. */
 export function CandidatePipeline({ c, reload }: { c: any; reload: () => void }) {
@@ -23,6 +26,8 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
   const [sch, setSch] = useState<any>(null);       // round being scheduled
   const [dec, setDec] = useState<any>(null);       // round awaiting a decision
   const [note, setNote] = useState('');
+  const [redo, setRedo] = useState('');            // document HR is asking to upload again
+  const [remark, setRemark] = useState('');
   const [offer, setOffer] = useState({ position_title: '', salary_monthly: '', allowances: '', start_date: iso(21), probation_months: '6', valid_until: iso(7) });
   const [join, setJoin] = useState({ joining_date: iso(0), kind: 'employee' });
 
@@ -60,9 +65,35 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
           {Object.entries(p.application || {}).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{k.replace(/_/g, ' ')}</Text><Text style={s.v}>{Array.isArray(v) ? v.join(', ') : String(v)}</Text></View>)}
           <Text style={[s.cap, { marginTop: 12 }]}>{tr("DOCUMENTS (")}{p.documents.length})</Text>
           {p.documents.length === 0 && <Text style={s.note}>{tr("None yet.")}</Text>}
+          {(p.documents_pending || []).filter((x: any) => x.reason === 'missing').length > 0 && (
+            <Text style={s.note}>{tr("Not uploaded yet:")} {p.documents_pending.filter((x: any) => x.reason === 'missing').map((x: any) => x.label).join(', ')}</Text>)}
           {p.documents.map((d: any) => (
-            <TouchableOpacity key={d.doc_id} style={s.doc} onPress={() => openAuthedUrl(hiringApi.docUrl(c.candidate_id, d.doc_id))} testID={`doc-${d.type}`}>
-              <Text style={s.v}>{d.type.replace(/_/g, ' ')} · {d.filename}</Text><Text style={s.link}>{tr("Open")}</Text></TouchableOpacity>
+            <View key={d.doc_id} style={s.docBox}>
+              <View style={s.doc}>
+                <TouchableOpacity style={{ flex: 1 }} onPress={() => openAuthedUrl(hiringApi.docUrl(c.candidate_id, d.doc_id))} testID={`doc-${d.type}`}>
+                  <Text style={s.v}>{d.label || d.type.replace(/_/g, ' ')} · {d.filename}{d.replaces ? '  (new upload)' : ''}</Text>
+                  <Text style={s.link}>{tr("Open")}</Text></TouchableOpacity>
+                <Text style={[s.state, { color: DOC_STATE[d.state]?.color, backgroundColor: DOC_STATE[d.state]?.bg }]} testID={`doc-state-${d.doc_id}`}>{tr(DOC_STATE[d.state]?.label || d.state)}</Text>
+              </View>
+              {d.state === 'reupload' && !!d.review?.remark && <Text style={s.note}>{tr("Asked:")} {d.review.remark} · {d.review.by_name}</Text>}
+              {d.state === 'approved' && !!d.review?.by_name && <Text style={s.note}>{tr("Approved by")} {d.review.by_name} · {when(d.review.at)}</Text>}
+              {!['joined', 'rejected', 'withdrawn'].includes(st) && (redo === d.doc_id ? (
+                <View style={s.form}>
+                  <TextInput style={s.in} value={remark} onChangeText={setRemark} placeholder={tr("Message for the candidate, e.g. The scan is blurred, please upload a clear copy")} testID={`doc-remark-${d.doc_id}`} />
+                  <View style={s.chips}>
+                    <TouchableOpacity style={[s.btn, s.flex, busy && s.dim]} disabled={busy} testID={`doc-send-${d.doc_id}`}
+                      onPress={() => run(async () => { await hiringApi.reviewDocument(c.candidate_id, d.doc_id, 'reupload', remark.trim()); setRedo(''); setRemark(''); })}><Text style={s.btnTxt}>{tr("Ask for a new upload")}</Text></TouchableOpacity>
+                    <TouchableOpacity style={[s.ghost, { marginTop: 10 }]} onPress={() => { setRedo(''); setRemark(''); }}><Text style={s.ghostTxt}>{tr("Cancel")}</Text></TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <View style={s.chips}>
+                  {d.state !== 'approved' && <TouchableOpacity style={[s.chip, s.okChip, busy && s.dim]} disabled={busy} testID={`doc-approve-${d.doc_id}`}
+                    onPress={() => run(() => hiringApi.reviewDocument(c.candidate_id, d.doc_id, 'approve'))}><Text style={[s.chipTxt, { color: '#fff' }]}>{tr("Approve")}</Text></TouchableOpacity>}
+                  {d.state !== 'reupload' && <TouchableOpacity style={s.chip} disabled={busy} testID={`doc-redo-${d.doc_id}`}
+                    onPress={() => { setRedo(d.doc_id); setRemark(''); }}><Text style={s.chipTxt}>{tr("Ask again")}</Text></TouchableOpacity>}
+                </View>))}
+            </View>
           ))}
         </Card>
       )}
@@ -144,7 +175,9 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
 const s = StyleSheet.create({
   card: { marginTop: 14 }, cap: { fontSize: 11.5, fontWeight: '800', color: INK, letterSpacing: 0.8 }, note: { fontSize: 12, color: MUTED, marginTop: 4, lineHeight: 17 },
   kv: { flexDirection: 'row', gap: 8, paddingVertical: 3 }, k: { width: 130, color: MUTED, fontSize: 12, textTransform: 'capitalize' }, v: { flex: 1, color: INK, fontSize: 13 },
-  doc: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f4ecee' }, link: { paddingVertical: 8, color: ROSE, fontWeight: '800', marginTop: 6 },
+  doc: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, paddingTop: 8 }, link: { paddingVertical: 8, color: ROSE, fontWeight: '800', marginTop: 6 },
+  docBox: { paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#f4ecee' }, state: { fontSize: 11.5, fontWeight: '800', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
+  okChip: { backgroundColor: '#2E7D32', borderColor: '#2E7D32' },
   round: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#f4ecee' }, pill: { fontSize: 11.5, fontWeight: '800', color: MUTED }, ev: { backgroundColor: '#FBF7F8', borderRadius: 8, padding: 8, marginTop: 6 },
   form: { marginTop: 8, gap: 8 }, in: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 10, fontSize: 14, color: INK, backgroundColor: '#fff' },
   chips: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 8 }, chip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: '#e6dcdf' }, chipOn: { backgroundColor: ROSE, borderColor: ROSE }, chipTxt: { color: INK, textTransform: 'capitalize' },
