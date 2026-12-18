@@ -5,12 +5,13 @@ import { HrShell } from '../../../components/hr/HrShell';
 import { Card, INK, MUTED, ROSE } from '../../../components/hr/charts';
 import { peopleApi, errText } from '../../../services/hrApi';
 import { tr } from '../../../i18n';
+import { EMPLOYEE_KINDS, isEmployeeKind, kindLabel } from '../../../components/hr/employeeKinds';
 
 export default function Employees() {
   const router = useRouter();
   const params = useLocalSearchParams<{ kind?: string }>();   // /hr/employees?kind=intern — the Onboarding tile "Interns"
   const [q, setQ] = useState('');
-  const [kind, setKind] = useState(params.kind === 'intern' || params.kind === 'employee' ? String(params.kind) : '');
+  const [kind, setKind] = useState(isEmployeeKind(params.kind) ? String(params.kind) : '');
   const [status, setStatus] = useState('active');
   const [d, setD] = useState<any>({ items: [], total: 0, counts: {} });
   const [page, setPage] = useState(1);
@@ -30,20 +31,23 @@ export default function Employees() {
   const pages = Math.max(1, Math.ceil((d.total || 0) / 20));
   const c = d.counts || {};
   const n = (s: string, k: string) => c[`${s}:${k}`] || 0;
+  const activeByKind = EMPLOYEE_KINDS.filter(x => n('active', x.key) > 0).map(x => `${n('active', x.key)} ${x.plural.toLowerCase()}`);
+  const leftTotal = EMPLOYEE_KINDS.reduce((sum, x) => sum + n('left', x.key), 0);
   const Chip = ({ label, on, onPress, id }: any) => <TouchableOpacity style={[s.chip, on && s.chipOn]} onPress={onPress} testID={id}><Text style={[s.chipTxt, on && { color: '#fff' }]}>{tr(label)}</Text></TouchableOpacity>;
 
   return (
     <HrShell>
       <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
-        <View style={s.head}><View style={{ flex: 1 }}><Text style={s.h1}>{tr("Employees")}</Text><Text style={s.sub}>{n('active', 'employee')} employees · {n('active', 'intern')} interns · {n('left', 'employee') + n('left', 'intern')} left</Text></View>
+        <View style={s.head}><View style={{ flex: 1 }}><Text style={s.h1}>{tr("Employees")}</Text><Text style={s.sub}>{[...(activeByKind.length ? activeByKind : ['0 active']), `${leftTotal} left`].join(' · ')}</Text></View>
           <TouchableOpacity style={s.btn} onPress={() => router.push('/hr/employees/new' as any)} testID="emp-new"><Text style={s.btnTxt}>{tr("+ Add")}</Text></TouchableOpacity></View>
         <TextInput style={s.search} placeholder={tr("Search name, code, email, passport or login ID")} placeholderTextColor="#9b8b90" value={q} onChangeText={setQ} onSubmitEditing={() => load(1)} returnKeyType="search" testID="emp-search" />
         <View style={s.row}>
           <Chip label={tr("Active")} on={status === 'active'} onPress={() => { setStatus('active'); load(1, kind, 'active'); }} id="emp-st-active" />
           <Chip label={tr("Left")} on={status === 'left'} onPress={() => { setStatus('left'); load(1, kind, 'left'); }} id="emp-st-left" />
           <Chip label={tr("All")} on={status === ''} onPress={() => { setStatus(''); load(1, kind, ''); }} />
-          <Chip label={tr("Employees")} on={kind === 'employee'} onPress={() => { const k = kind === 'employee' ? '' : 'employee'; setKind(k); load(1, k); }} />
-          <Chip label={tr("Interns")} on={kind === 'intern'} onPress={() => { const k = kind === 'intern' ? '' : 'intern'; setKind(k); load(1, k); }} />
+          {EMPLOYEE_KINDS.map(x => (
+            <Chip key={x.key} label={x.plural} on={kind === x.key} id={`emp-kind-${x.key}`} onPress={() => { const k = kind === x.key ? '' : x.key; setKind(k); load(1, k); }} />
+          ))}
         </View>
         {loading && <ActivityIndicator color={ROSE} style={{ marginTop: 20 }} />}
         {!!err && <Text style={s.err}>{err}</Text>}
@@ -53,7 +57,7 @@ export default function Employees() {
             <Card style={s.card}>
               <View style={{ flex: 1 }}><Text style={s.name}>{e.full_name}</Text><Text style={s.note}>{e.employee_code} · {e.designation || '-'} · {e.department}</Text>
                 <Text style={s.note}>{e.user_id ? `Login ${e.user_id}` : 'No login yet'}{e.post_id ? ' · in a post' : ''}</Text></View>
-              <Text style={[s.pill, e.status === 'left' && { color: '#C62828', backgroundColor: '#FDECEA' }]}>{e.status === 'left' ? 'Left' : e.kind === 'intern' ? 'Intern' : 'Active'}</Text>
+              <Text style={[s.pill, e.status === 'left' && { color: '#C62828', backgroundColor: '#FDECEA' }]}>{e.status === 'left' ? 'Left' : (e.kind || 'employee') === 'employee' ? 'Active' : kindLabel(e.kind)}</Text>
             </Card>
           </TouchableOpacity>
         ))}

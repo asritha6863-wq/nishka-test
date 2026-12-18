@@ -6,7 +6,8 @@ Flow of a candidate
   an interviewer sees the candidate ONLY while it is the turn of their round; "proceed" opens the next round,
   "hold" or "reject" stops the line until HR decides (continue / reject)
   last round proceeds --> interview_complete --> HR sends the offer (PDF) --> offered --> candidate uploads the signed offer --> HR marks Joined
-  Joined creates the employee record (EMP-0001 / INT-0001) and uses up one opening of the job."""
+  Joined creates the employee record (code by category: NJ-001 permanent, NJ-I001 intern, NJ-C001 consultant, NJ-P001 part-time,
+NJ-D001 daily wage, NJ-A001 advisor) and uses up one opening of the job."""
 import logging
 import re
 import uuid
@@ -23,8 +24,8 @@ from database import db
 from helpers import object_storage
 from helpers.hr_access import clean_text, has_cap, is_admin, is_hr_manager, link_to, load_actor, notify, now_iso, today_uae, users_with
 from helpers.hr_bank import ensure_bank_indexes, public_view
-from helpers.hr_hiring import (CRITERIA, LEVEL_LABEL, RECOMMENDATIONS, activate_next, build_rounds, interviewers_for, may_conduct, new_token, next_employee_code,
-                               offer_letter_pdf, queue_mail)
+from helpers.hr_hiring import (CRITERIA, EMPLOYEE_KINDS, LEVEL_LABEL, RECOMMENDATIONS, activate_next, build_rounds, interviewers_for, kind_error, may_conduct, new_token,
+                               next_employee_code, offer_letter_pdf, queue_mail)
 from routes.hr_portal import MIME, read_upload
 
 logger = logging.getLogger(__name__)
@@ -470,7 +471,7 @@ async def verify_signed(cid: str, request: Request):
 class JoinIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     joining_date: str
-    kind: str = "employee"                  # employee | intern
+    kind: str = "employee"                  # a key of EMPLOYEE_KINDS (employee = permanent, intern, consultant, part_time, daily_wage, advisor)
     designation: Optional[str] = None
 
 
@@ -483,8 +484,8 @@ async def join(cid: str, body: JoinIn, request: Request):
         _bad("This person has already joined.", 409)
     if c["stage"] != "offered" or (c.get("offer") or {}).get("status") not in ("signed_uploaded", "signed"):
         _bad("The candidate must have returned the signed offer first.", 409)
-    if body.kind not in ("employee", "intern"):
-        _bad("Choose employee or intern.")
+    if body.kind not in EMPLOYEE_KINDS:
+        _bad(kind_error())
     jd = _date(body.joining_date, "the joining date")
     if jd > today_uae() + timedelta(days=90):
         _bad("The joining date is too far in the future.")

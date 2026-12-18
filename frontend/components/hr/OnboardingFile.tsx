@@ -80,7 +80,7 @@ export function OnboardingFile({ rec, reload }: { rec: any; reload: (r?: any) =>
 
       <Card style={s.card}>
         <Text style={s.h2}>{tr("Probation")}</Text>
-        {!p ? <Text style={s.note}>{tr("Interns have no probation.")}</Text> : (<>
+        {!p ? <Text style={s.note}>{tr("No probation for this category (only permanent and part-time staff serve one).")}</Text> : (<>
           <Text style={s.txt}>{PROB[p.status]} · {p.months} months · ends {p.end}</Text>
           {p.decisions.map((d: any, i: number) => <Text key={i} style={s.note}>{d.outcome} · {d.note}</Text>)}
           {hr && ['running', 'extended'].includes(p.status) && (<View style={{ marginTop: 8 }}>

@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 from database import db
 from helpers.hr_access import clean_text, departments_headed, is_admin, is_hr_manager, load_actor, norm_dept, notify, now_iso, role_of, today_uae
+from helpers.hr_hiring import PROBATION_KINDS
 from helpers.org import build_department_head_map
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/hr", tags=["HR · Onboarding"])
@@ -119,7 +120,7 @@ async def start(code: str, request: Request):
     r = {"onboarding_id": uuid.uuid4().hex, "employee_code": e["employee_code"], "name": e.get("full_name"), "kind": e.get("kind"), "department": norm_dept(e.get("department")),
          "user_id": e.get("user_id"), "joining_date": start_day, "status": "in_progress", "created_at": now_iso(),
          "checklist": [_item(t, o) for t, o in DEFAULT_CHECKLIST],
-         "probation": None if e.get("kind") == "intern" else {"months": MAX_PROBATION_MONTHS, "start": start_day, "end": _probation_end(start_day, MAX_PROBATION_MONTHS), "status": "running", "decisions": []},
+         "probation": None if (e.get("kind") or "employee") not in PROBATION_KINDS else {"months": MAX_PROBATION_MONTHS, "start": start_day, "end": _probation_end(start_day, MAX_PROBATION_MONTHS), "status": "running", "decisions": []},
          "induction": {"status": "pending", "items": [{"id": uuid.uuid4().hex[:8], "title": t, "verified": False, "verified_by": None, "verified_at": None, "note": ""} for t in topics],
                        "submitted_at": None, "decided_by": None, "decided_at": None, "note": ""},
          "lnd": [], "history": [_hist(u, "started")]}
@@ -339,7 +340,7 @@ async def decide_probation(code: str, body: ProbationIn, request: Request):
     r = await _rec(code)
     p = r.get("probation")
     if not p:
-        _bad("Interns have no probation.", 409)
+        _bad("This category has no probation (only permanent and part-time staff serve one).", 409)
     if p["status"] not in ("running", "extended"):
         _bad("The probation is already closed.", 409)
     note = clean_text(body.note, 1000)

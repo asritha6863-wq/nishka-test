@@ -34,7 +34,7 @@ export default function Exits() {
         <Card style={{ marginBottom: 14 }}>
           <Text style={s.h2}>{isHr ? 'Raise an exit' : 'Resign'}</Text>
           {isHr && <View style={s.wrap}>{TYPES.map(k => (<TouchableOpacity key={k} style={[s.chip, f.type === k && s.chipOn]} onPress={() => setF({ ...f, type: k })}><Text style={[s.chipTxt, f.type === k && { color: '#fff' }]}>{k.replace('_', ' ')}</Text></TouchableOpacity>))}</View>}
-          {isHr && <TextInput style={[s.in, { marginBottom: 8 }]} placeholder={tr("Employee code, e.g. EMP-0001 (empty = yourself)")} autoCapitalize="characters" value={f.employee_code} onChangeText={t => setF({ ...f, employee_code: t })} testID="ex-code" />}
+          {isHr && <TextInput style={[s.in, { marginBottom: 8 }]} placeholder={tr("Employee code, e.g. NJ-001 (empty = yourself)")} autoCapitalize="characters" value={f.employee_code} onChangeText={t => setF({ ...f, employee_code: t })} testID="ex-code" />}
           <TextInput style={s.in} placeholder={tr("Last working day (YYYY-MM-DD)")} value={f.last_day} onChangeText={t => setF({ ...f, last_day: t })} testID="ex-day" />
           <TextInput style={[s.in, { marginTop: 8, height: 80, textAlignVertical: 'top' }]} multiline placeholder={tr("Reason")} value={f.reason} onChangeText={t => setF({ ...f, reason: t })} testID="ex-reason" />
           <TouchableOpacity style={[s.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={send} testID="ex-send"><Text style={s.btnTxt}>{isHr ? 'Raise' : 'Submit resignation'}</Text></TouchableOpacity>

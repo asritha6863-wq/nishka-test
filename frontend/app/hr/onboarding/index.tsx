@@ -34,7 +34,7 @@ export default function OnboardingHome() {
         {!rows && !err && <ActivityIndicator color={ROSE} />}
         {mine && (<><Text style={s.h2}>{tr("My onboarding")}</Text><OnboardingFile rec={mine} reload={load} /></>)}
         {isHr && (<Card style={{ marginBottom: 12 }}><Text style={s.h2}>{tr("Start onboarding")}</Text>
-          <View style={s.row}><TextInput style={[s.in, { flex: 1 }]} placeholder={tr("Employee code, e.g. EMP-0001")} autoCapitalize="characters" value={code} onChangeText={setCode} testID="ob-start-code" />
+          <View style={s.row}><TextInput style={[s.in, { flex: 1 }]} placeholder={tr("Employee code, e.g. NJ-001")} autoCapitalize="characters" value={code} onChangeText={setCode} testID="ob-start-code" />
             <TouchableOpacity style={s.btn} onPress={start} testID="ob-start"><Text style={s.btnTxt}>{tr("Start")}</Text></TouchableOpacity></View></Card>)}
         {rows && rows.length > 0 && <Text style={s.h2}>{isHr ? 'All files' : 'My department'}</Text>}
         {(rows || []).map(r => (

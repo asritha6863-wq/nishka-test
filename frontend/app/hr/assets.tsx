@@ -66,7 +66,7 @@ export default function Assets() {
               <View style={s.row}><View style={{ flex: 1 }}><Text style={s.name}>{a.name} <Text style={s.note}>({a.tag}) · {a.type}{a.serial ? ` · ${a.serial}` : ''}</Text></Text>
                 {a.status === 'issued' && <Text style={s.note}>{tr("With")} {a.holder_name} ({a.holder_code}){a.acknowledged_at ? ' · received' : ' · not confirmed yet'}</Text>}</View>
                 <Text style={[s.pill, { color: COL[a.status], backgroundColor: COL[a.status] + '22' }]}>{LBL[a.status]}</Text></View>
-              {a.status === 'in_stock' && (<View style={s.row}><TextInput style={[s.in, { flex: 1 }]} placeholder={tr("Employee code, e.g. EMP-0001")} autoCapitalize="characters" value={who[a.tag] || ''} onChangeText={t => setWho({ ...who, [a.tag]: t })} testID={`as-who-${a.tag}`} />
+              {a.status === 'in_stock' && (<View style={s.row}><TextInput style={[s.in, { flex: 1 }]} placeholder={tr("Employee code, e.g. NJ-001")} autoCapitalize="characters" value={who[a.tag] || ''} onChangeText={t => setWho({ ...who, [a.tag]: t })} testID={`as-who-${a.tag}`} />
                 <Btn t={tr("Issue")} id={`as-issue-${a.tag}`} onPress={() => run(() => assetsApi.issue(a.tag, who[a.tag] || ''), () => setWho({ ...who, [a.tag]: '' }))} /></View>)}
               {a.status === 'issued' && (<View style={s.row}><Btn t={tr("Returned in good condition")} id={`as-return-${a.tag}`} onPress={() => run(() => assetsApi.giveBack(a.tag, 'good'))} />
                 <Btn t={tr("Returned damaged")} id={`as-damaged-${a.tag}`} onPress={() => run(() => assetsApi.giveBack(a.tag, 'damaged'))} /></View>)}

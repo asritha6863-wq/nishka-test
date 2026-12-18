@@ -178,7 +178,27 @@ def offer_letter_pdf(cand: dict, job: dict, offer: dict, issuer: str) -> bytes:
 
 
 # --------------------------------------------------------------------------- employee numbers
+# Employee categories: stored value -> (label, code prefix). "employee" is the permanent employee (the stored value is kept so older
+# records stay valid). Each category has its own counter: NJ-001, NJ-I001, NJ-C001 ... Codes given before this change (EMP-0001 /
+# INT-0001) are kept as they are.
+EMPLOYEE_KINDS = {
+    "employee": ("Permanent employee", "NJ-"),
+    "intern": ("Intern", "NJ-I"),
+    "consultant": ("Consultant", "NJ-C"),
+    "part_time": ("Part-time", "NJ-P"),
+    "daily_wage": ("Daily wage", "NJ-D"),
+    "advisor": ("Advisor", "NJ-A"),
+}
+PROBATION_KINDS = ("employee", "part_time")          # the categories that serve a probation period
+
+
+def kind_error() -> str:
+    return "Choose a category: " + ", ".join(label.lower() for label, _ in EMPLOYEE_KINDS.values()) + "."
+
+
 async def next_employee_code(kind: str) -> str:
-    prefix = "INT" if kind == "intern" else "EMP"
+    if kind not in EMPLOYEE_KINDS:
+        raise ValueError(f"unknown employee category: {kind}")
+    prefix = EMPLOYEE_KINDS[kind][1]
     row = await db.hr_counters.find_one_and_update({"_id": f"employee:{prefix}"}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
-    return f"{prefix}-{int(row['seq']):04d}"
+    return f"{prefix}{int(row['seq']):03d}"

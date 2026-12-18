@@ -89,7 +89,7 @@ export default function EmployeePage() {
           <Card style={{ marginTop: 14 }}>
             <Text style={s.cap}>{tr("EXIT AND INTERNSHIP")}</Text>
             <TouchableOpacity onPress={() => router.push('/hr/exits' as any)} testID="emp-exits"><Text style={s.link}>{tr("Open exits (resignation, clearance)…")}</Text></TouchableOpacity>
-            {e.kind === 'intern' && <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="emp-convert" onPress={async () => { if (await confirmDialog('Make this intern an employee?', 'A new EMP code is created. The INT record is kept.')) run(async () => { const n = await exitsApi.convert(e.employee_code, iso0()); router.replace('/hr/employees/' + n.employee_code as any); }, 'Converted to employee'); }}><Text style={s.btnTxt}>{tr("Convert to employee")}</Text></TouchableOpacity>}
+            {e.kind === 'intern' && <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="emp-convert" onPress={async () => { if (await confirmDialog('Make this intern a permanent employee?', 'A new NJ- code is created. The intern record is kept.')) run(async () => { const n = await exitsApi.convert(e.employee_code, iso0()); router.replace('/hr/employees/' + n.employee_code as any); }, 'Converted to employee'); }}><Text style={s.btnTxt}>{tr("Convert to employee")}</Text></TouchableOpacity>}
           </Card>)}
 
         {!left && (

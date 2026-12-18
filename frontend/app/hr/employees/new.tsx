@@ -6,6 +6,7 @@ import { HrShell } from '../../../components/hr/HrShell';
 import { Card, INK, MUTED, ROSE } from '../../../components/hr/charts';
 import { peopleApi, errText } from '../../../services/hrApi';
 import { tr } from '../../../i18n';
+import { EMPLOYEE_KINDS } from '../../../components/hr/employeeKinds';
 
 const FIELDS: [string, string, string?][] = [['full_name', 'Full name'], ['email', 'Email'], ['designation', 'Designation'], ['joining_date', 'Joining date (YYYY-MM-DD)'], ['phone', 'Phone'],
   ['nationality', 'Nationality'], ['date_of_birth', 'Date of birth (YYYY-MM-DD)'], ['passport_number', 'Passport number'], ['passport_expiry', 'Passport expiry (YYYY-MM-DD)']];
@@ -30,11 +31,11 @@ export default function NewEmployee() {
   return (
     <HrShell>
       <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
-        <View style={s.head}><BackButton /><Text style={s.h1}>{tr("Add an employee or intern")}</Text></View>
+        <View style={s.head}><BackButton /><Text style={s.h1}>{tr("Add a person to the register")}</Text></View>
         <Card>
           {!!err && <Text style={s.err} testID="emp-error">{err}</Text>}
-          <Text style={tr(s.label)}>{tr("Type")}</Text>
-          <View style={s.row}>{['employee', 'intern'].map(k => <TouchableOpacity key={k} style={[s.chip, f.kind === k && s.chipOn]} onPress={() => set('kind', k)}><Text style={[s.chipTxt, f.kind === k && { color: '#fff' }]}>{k}</Text></TouchableOpacity>)}</View>
+          <Text style={tr(s.label)}>{tr("Category")}</Text>
+          <View style={s.row}>{EMPLOYEE_KINDS.map(k => <TouchableOpacity key={k.key} style={[s.chip, f.kind === k.key && s.chipOn]} onPress={() => set('kind', k.key)} testID={`ne-kind-${k.key}`}><Text style={[s.chipTxt, f.kind === k.key && { color: '#fff' }]}>{tr(k.label)}</Text></TouchableOpacity>)}</View>
           <Text style={tr(s.label)}>{tr("Department")}</Text>
           <View style={s.row}>{meta.departments.map((d: string) => <TouchableOpacity key={d} style={[s.chip, f.department === d && s.chipOn]} onPress={() => set('department', d)} testID={`dep-${d}`}><Text style={[s.chipTxt, f.department === d && { color: '#fff' }]}>{d}</Text></TouchableOpacity>)}</View>
           {FIELDS.map(([k, l]) => (<View key={k}><Text style={tr(s.label)}>{tr(l)}</Text><TextInput style={s.in} value={f[k] || ''} onChangeText={v => set(k, v)} autoCapitalize={k === 'email' ? 'none' : 'sentences'} testID={`ne-${k}`} /></View>))}
@@ -43,7 +44,7 @@ export default function NewEmployee() {
           <Text style={tr(s.label)}>{tr("Notes")}</Text>
           <TextInput style={[s.in, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={f.notes || ''} onChangeText={v => set('notes', v)} />
           <TouchableOpacity style={[s.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={save} testID="emp-save"><Text style={s.btnTxt}>{busy ? 'Saving…' : 'Add to the register'}</Text></TouchableOpacity>
-          <Text style={s.note}>{tr("The code (EMP-0001 or INT-0001) is given automatically.")}</Text>
+          <Text style={s.note}>{tr("The code is given automatically by category, for example")} {EMPLOYEE_KINDS.find(k => k.key === f.kind)?.prefix || 'NJ-'}001.</Text>
         </Card>
       </ScrollView>
     </HrShell>

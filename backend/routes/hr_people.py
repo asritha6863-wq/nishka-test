@@ -1,6 +1,8 @@
 r"""HR step 4: employee register, ERP logins with a 24-hour activation link, company structure (posts) and the post approvals.
 
-Register (hr_employees)  employees and interns, code EMP-0001 / INT-0001, status active / left. Nothing is ever deleted.
+Register (hr_employees)  people by category (helpers.hr_hiring.EMPLOYEE_KINDS): permanent NJ-001, intern NJ-I001, consultant NJ-C001,
+                         part-time NJ-P001, daily wage NJ-D001, advisor NJ-A001 (older EMP-0001 / INT-0001 codes are kept).
+                         Status active / left. Nothing is ever deleted.
 Login                    HR creates the ERP login (or links an existing one). The person gets an e-mail with a link that lets them set
                          their own password within 24 hours. HR can resend it, or send a new set-password link later. Not for the
                          Admin, Chairman and MD accounts.
@@ -23,7 +25,7 @@ from database import db
 from helpers.audit import log_audit
 from helpers.auth import hash_password, validate_password_strength
 from helpers.hr_access import clean_text, is_admin, is_hr_manager, link_to, load_actor, norm_dept, notify, now_iso, role_of, today_uae, users_with
-from helpers.hr_hiring import new_token, queue_mail, sha
+from helpers.hr_hiring import EMPLOYEE_KINDS, kind_error, new_token, queue_mail, sha
 from helpers.org import ACTIVE_FILTER, get_department_head
 
 logger = logging.getLogger(__name__)
@@ -31,7 +33,7 @@ router = APIRouter(prefix="/api/hr", tags=["HR · People"])
 public = APIRouter(prefix="/api/public/activate", tags=["HR · Account activation (public)"])
 
 VISA = ("none", "visit", "employment", "residence", "cancelled", "other")
-KINDS = ("employee", "intern")
+KINDS = tuple(EMPLOYEE_KINDS)          # employee (permanent), intern, consultant, part_time, daily_wage, advisor
 LOCKED_ROLES = ("superadmin", "chairman", "md")          # their passwords are never reset or re-sent from here
 ACTIVATION_HOURS = 24
 MAX_DEPTH = 12
@@ -157,7 +159,7 @@ async def _clean(body, partial: bool, current: Optional[dict] = None) -> dict:
                 _bad("Enter a valid email address.")
         elif k == "kind":
             if v not in KINDS:
-                _bad("Choose employee or intern.")
+                _bad(kind_error())
         elif k == "department":
             v = await _dept(v, required=not partial)
         elif k in ("joining_date",):
@@ -201,7 +203,9 @@ async def employees_meta(request: Request):
     await _mgr(request)
     deps = sorted(r["value"] for r in await db.masters.find({"master_type": "department"}, {"_id": 0, "value": 1}).to_list(500))
     ids = [int(u["employee_id"]) async for u in db.users.find({"employee_id": {"$regex": r"^\d{3,4}$"}}, {"_id": 0, "employee_id": 1})]
-    return {"departments": deps, "visa_statuses": list(VISA), "kinds": list(KINDS), "next_login_id": str(min(9999, (max(ids) + 1) if ids else 1000))}
+    return {"departments": deps, "visa_statuses": list(VISA), "kinds": list(KINDS),
+            "kind_labels": {k: {"label": label, "prefix": prefix} for k, (label, prefix) in EMPLOYEE_KINDS.items()},
+            "next_login_id": str(min(9999, (max(ids) + 1) if ids else 1000))}
 
 
 @router.get("/employees")
@@ -224,7 +228,7 @@ async def list_employees(request: Request, q: Optional[str] = None, kind: Option
     page, page_size = max(1, page), max(1, min(page_size, 100))
     total = await db.hr_employees.count_documents(flt)
     rows = await db.hr_employees.find(flt, {"_id": 0, "history": 0}).sort([("status", 1), ("employee_code", 1)]).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
-    counts = {f"{r['_id']['status']}:{r['_id']['kind']}": r["n"] for r in await db.hr_employees.aggregate([{"$group": {"_id": {"status": "$status", "kind": "$kind"}, "n": {"$sum": 1}}}]).to_list(20)}
+    counts = {f"{r['_id']['status']}:{r['_id']['kind']}": r["n"] for r in await db.hr_employees.aggregate([{"$group": {"_id": {"status": "$status", "kind": "$kind"}, "n": {"$sum": 1}}}]).to_list(200)}
     return {"items": rows, "total": total, "page": page, "page_size": page_size, "counts": counts}
 
 

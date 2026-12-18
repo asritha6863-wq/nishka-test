@@ -5,6 +5,7 @@ import { openAuthedUrl } from '../../services/api';
 import { hiringApi, errText } from '../../services/hrApi';
 import { Card, INK, MUTED, ROSE } from './charts';
 import { tr } from '../../i18n';
+import { EMPLOYEE_KINDS } from './employeeKinds';
 
 const DAY = 86400000;
 const iso = (d: number) => new Date(Date.now() + d * DAY).toISOString().slice(0, 10);
@@ -131,7 +132,7 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
         <Card style={s.card}>
           <Text style={s.cap}>{tr("JOINING")}</Text>
           <TextInput style={s.in} value={join.joining_date} onChangeText={t => setJoin({ ...join, joining_date: t })} placeholder={tr("Joining date YYYY-MM-DD")} testID="join-date" />
-          <View style={s.chips}>{['employee', 'intern'].map(k => <TouchableOpacity key={k} style={[s.chip, join.kind === k && s.chipOn]} onPress={() => setJoin({ ...join, kind: k })}><Text style={[s.chipTxt, join.kind === k && { color: '#fff' }]}>{k}</Text></TouchableOpacity>)}</View>
+          <View style={s.chips}>{EMPLOYEE_KINDS.map(k => <TouchableOpacity key={k.key} style={[s.chip, join.kind === k.key && s.chipOn]} onPress={() => setJoin({ ...join, kind: k.key })} testID={`join-kind-${k.key}`}><Text style={[s.chipTxt, join.kind === k.key && { color: '#fff' }]}>{tr(k.label)}</Text></TouchableOpacity>)}</View>
           <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="join-confirm" onPress={() => run(() => hiringApi.join(c.candidate_id, join))}><Text style={s.btnTxt}>{tr("Mark as joined (creates the employee record)")}</Text></TouchableOpacity>
         </Card>
       )}
