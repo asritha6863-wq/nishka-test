@@ -1,0 +1,10 @@
+﻿// Cloudflare Workers static site for the Expo web build (npm run build -> dist/).
+// "single-page-application" serves index.html for any path, so refreshing /careers or /hr/jobs works.
+{
+  "name": "nishka-test",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}
