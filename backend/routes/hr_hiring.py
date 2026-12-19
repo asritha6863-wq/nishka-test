@@ -374,6 +374,58 @@ async def decide(iid: str, body: DecideIn, request: Request):
     return {"candidate_stage": "interviewing", "next": nxt["interview_id"] if nxt else None}
 
 
+async def _set_chairman_round(c: dict, want: bool, u: dict, why: str) -> str:
+    """Add (want=True) or skip (want=False) the Chairman interview of one candidate. Returns what changed, '' when nothing did.
+    Adding puts the round last; a skipped one comes back. It does not open the round: the caller runs activate_next."""
+    rnd = await db.hr_interviews.find_one({"candidate_id": c["candidate_id"], "level": "chairman"}, {"_id": 0})
+    if want:
+        if rnd and rnd["status"] in ("pending", "active", "done"):
+            return ""
+        if rnd:   # skipped before: bring it back
+            await db.hr_interviews.update_one({"interview_id": rnd["interview_id"]}, {"$set": {"status": "pending", "decision_needed": False}, "$unset": {"skipped_note": ""}})
+        else:
+            last = await db.hr_interviews.find_one({"candidate_id": c["candidate_id"]}, {"_id": 0, "seq": 1, "job_id": 1}, sort=[("seq", -1)])
+            seq = (last or {}).get("seq", 0) + 1
+            await db.hr_interviews.insert_one({"interview_id": f"{c['candidate_id']}-{seq}", "candidate_id": c["candidate_id"], "job_id": c["job_id"], "level": "chairman",
+                                               "label": LEVEL_LABEL["chairman"], "seq": seq, "status": "pending", "decision_needed": False, "schedule": None, "evaluation": None,
+                                               "created_at": now_iso(), "added_by": u["employee_id"]})
+        await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$set": {"interview_complete": False, "updated_at": now_iso()},
+                                                                                "$push": {"history": _hist(u, "chairman_round_added", why)}})
+        return "added"
+    if not rnd or rnd["status"] not in ("pending", "active"):
+        return ""
+    await db.hr_interviews.update_one({"interview_id": rnd["interview_id"]}, {"$set": {"status": "skipped", "decision_needed": False, "skipped_note": why}})
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, "chairman_round_skipped", why)}})
+    return "skipped"
+
+
+class ChairmanIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    action: str                 # add | skip
+    note: Optional[str] = None
+
+
+@router.post("/candidates/{cid}/chairman-round")
+async def chairman_round(cid: str, body: ChairmanIn, request: Request):
+    """HR adds or skips the Chairman interview (for example after the Department Head's suggestion)."""
+    u = await _hr(request)
+    c = await _cand(cid)
+    j = await _job(c.get("job_id"))
+    if body.action not in ("add", "skip"):
+        _bad("Choose add or skip.")
+    if c["stage"] != "interviewing":
+        _bad("The Chairman interview can be changed only while the candidate is in the interviews.", 409)
+    done = await _set_chairman_round(c, body.action == "add", u, clean_text(body.note, 300) or "by HR")
+    if not done:
+        _bad("The Chairman interview is already " + ("there." if body.action == "add" else "done or not there."), 409)
+    nxt = await activate_next(cid)
+    if nxt:
+        await _tell_interviewers(nxt, c, j)
+    else:
+        await _finish_if_done(c, j)
+    return {"changed": done, "rounds": await _rounds(cid)}
+
+
 async def _finish_if_done(c: dict, j: dict):
     left = await db.hr_interviews.count_documents({"candidate_id": c["candidate_id"], "status": {"$in": ["pending", "active"]}})
     if left == 0:
@@ -541,7 +593,7 @@ async def interview_detail(iid: str, request: Request):
     earlier = await db.hr_interviews.find({"candidate_id": c["candidate_id"], "seq": {"$lt": r["seq"]}, "status": "done", "evaluation": {"$ne": None}},
                                           {"_id": 0, "seq": 1, "label": 1, "level": 1, "schedule": 1, "evaluation": 1}).sort("seq", 1).to_list(10)
     view["earlier_reviews"] = [{"seq": x["seq"], "label": x["label"], "level": x["level"], "at": (x.get("schedule") or {}).get("at"),
-                                **{k: x["evaluation"].get(k) for k in ("ratings", "marks", "rating", "total_percent", "recommendation", "comments", "by_name")},
+                                **{k: x["evaluation"].get(k) for k in ("ratings", "marks", "rating", "total_percent", "recommendation", "comments", "by_name", "chairman")},
                                 "submitted_at": x["evaluation"].get("at")} for x in earlier]
     return view
 
@@ -567,6 +619,7 @@ class EvalIn(BaseModel):
     ratings: Optional[dict] = None
     next_interviewer: Optional[str] = None   # HR round + proceed: the department head who takes the next (Department Head) round
     next_schedule: Optional[dict] = None     # HR round + proceed: date, time and place of that next round (same fields as Set the time)
+    chairman: Optional[str] = None           # Department Head round: "needed" | "not_needed" (their suggestion for a Chairman interview)
     communication: Optional[float] = Field(default=None, ge=0, le=10)
     knowledge: Optional[float] = Field(default=None, ge=0, le=10)
     experience: Optional[float] = Field(default=None, ge=0, le=10)
@@ -585,6 +638,12 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
     comments = clean_text(body.comments, 3000)
     if len(comments) < 5:
         _bad("Write your comments (at least 5 characters).")
+    chairman = (body.chairman or "").strip() or None
+    if chairman:
+        if r["level"] != "department_head":
+            _bad("Only the Department Head suggests the Chairman interview.")
+        if chairman not in ("needed", "not_needed"):
+            _bad("Choose whether a Chairman interview is needed.")
     # HR round passed on: the HR interviewer may choose the department head for the next round in the same step (checked before anything is saved)
     pick, nxt_round, nxt_sch = None, None, None
     if (body.next_interviewer or "").strip() or body.next_schedule:
@@ -624,7 +683,8 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
         marks = {k: getattr(body, k) for k in CRITERIA}
         total = round(sum(marks.values()) / (10 * len(CRITERIA)) * 100, 1)
         extra = {"rating": rating_label(total / 20)}
-    ev = {"marks": marks, "total_percent": total, **extra, "recommendation": body.recommendation, "comments": comments, "by": u["employee_id"], "by_name": u.get("name"), "at": now_iso()}
+    ev = {"marks": marks, "total_percent": total, **extra, "recommendation": body.recommendation, "comments": comments, "by": u["employee_id"], "by_name": u.get("name"), "at": now_iso(),
+          **({"chairman": chairman} if chairman else {})}
     stop = body.recommendation != "proceed"
     row = await db.hr_interviews.find_one_and_update({"interview_id": iid, "status": "active"}, {"$set": {"status": "done", "evaluation": ev, "decision_needed": stop}},
                                                      return_document=ReturnDocument.AFTER, projection={"_id": 0})
@@ -641,6 +701,10 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
                                           {"$set": {"assigned_to": pick["employee_id"], "assigned_name": pick["name"], "assigned_department": pick["department"],
                                                     "assigned_by": u["employee_id"], "assigned_at": now_iso()}})
         await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, "interviewer_assigned", f"{nxt_round['label']}: {pick['name']}")}})
+    chair_txt = ""
+    if chairman:   # the Department Head's suggestion is applied at once; HR can still add / skip it on the candidate's page
+        changed = await _set_chairman_round(c, chairman == "needed", u, f"Department Head: Chairman interview {'needed' if chairman == 'needed' else 'not needed'}")
+        chair_txt = f" Chairman interview: {'needed' if chairman == 'needed' else 'not needed'}" + (f" (round {changed})." if changed else ".")
     when_next = None
     if nxt_sch and nxt_round:   # HR set the next round's date and time in the same step
         await db.hr_interviews.update_one({"interview_id": nxt_round["interview_id"]}, {"$set": {"schedule": nxt_sch[0]}})
@@ -654,7 +718,7 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
     # the round's result goes back to HR (and to the HR person who assigned it), so HR can plan the next step / the next candidate
     nxt_txt = (f" Next: {nxt['label']}" + (f" on {when_next}" if when_next else "") + ".") if nxt else " Every interview round is done."
     await notify(list(dict.fromkeys(await _staff_ids() + [x for x in [r.get("assigned_by")] if x and x != u["employee_id"]])),
-                 "Interview finished", f"{c['full_name']} · {r['label']} by {u.get('name') or u['employee_id']}: PROCEED, rated {ev['rating']}.{nxt_txt}",
+                 "Interview finished", f"{c['full_name']} · {r['label']} by {u.get('name') or u['employee_id']}: PROCEED, rated {ev['rating']}.{chair_txt}{nxt_txt}",
                  ref_type="hr_interview", ref_id=iid, path=f"/hr/candidates/{c['candidate_id']}", email=False)
     return {"interview": row, "next": nxt["interview_id"] if nxt else None, "needs_hr_decision": False}
 

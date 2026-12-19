@@ -25,6 +25,7 @@ export default function InterviewPage() {
   const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   const [setTime, setSetTime] = useState(true);          // HR sets the next round's date and time in the same step
   const [nx, setNx] = useState({ at: `${tomorrow} 10:00`, mode: 'in_person', place: '' });
+  const [chair, setChair] = useState<'' | 'needed' | 'not_needed'>('');
   const [rec, setRec] = useState('');
   const [comments, setComments] = useState('');
   const [err, setErr] = useState('');
@@ -38,6 +39,7 @@ export default function InterviewPage() {
   const nextRound = d?.interview?.level === 'hr' ? (d.all_rounds || []).find((x: any) => x.seq > d.interview.seq && x.status === 'pending') : null;
   const askHead = !!nextRound && nextRound.level === 'department_head' && rec === 'proceed' && !d?.interview?.evaluation;
   const askTime = !!nextRound && rec === 'proceed' && !d?.interview?.evaluation;     // HR only (all_rounds is sent to HR staff)
+  const askChair = d?.interview?.level === 'department_head' && !d?.interview?.evaluation;   // the Department Head suggests a Chairman interview
   React.useEffect(() => { if (askHead && heads === null) hiringApi.departmentHeads().then(setHeads).catch(() => setHeads([])); }, [askHead, heads]);
   React.useEffect(() => { if (nextRound?.assigned_to && !nextHead) setNextHead(nextRound.assigned_to); }, [nextRound?.assigned_to]);
 
@@ -50,6 +52,10 @@ export default function InterviewPage() {
     if (missing) return setErr(`Choose a rating for ${CRIT[missing]}.`);
     const body: any = { recommendation: rec, comments, ratings: Object.fromEntries(d.criteria.map((k: string) => [k, ratings[k]])) };
     if (askHead && nextHead) body.next_interviewer = nextHead;
+    if (askChair) {
+      if (rec === 'proceed' && !chair) return setErr('Say whether a Chairman interview is needed.');
+      if (chair) body.chairman = chair;
+    }
     if (askTime && setTime) {
       if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(nx.at.trim())) return setErr('Enter the next interview time as YYYY-MM-DD HH:MM, or untick "Set the time now".');
       body.next_schedule = { at: nx.at.trim().replace(' ', 'T'), mode: nx.mode, place: nx.place.trim() };
@@ -105,6 +111,7 @@ export default function InterviewPage() {
             {x.ratings
               ? Object.entries(x.ratings).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{RATE[v] || v}</Text></View>)
               : Object.entries(x.marks || {}).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{v} / 10</Text></View>)}
+            {!!x.chairman && <View style={s.kv}><Text style={s.k}>{tr('Chairman interview')}</Text><Text style={[s.v, { fontWeight: '800' }]}>{tr(x.chairman === 'needed' ? 'Needed' : 'Not needed')}</Text></View>}
             {!!x.comments && <><Text style={[s.cap, { marginTop: 10 }]}>{tr('COMMENTS')}</Text><Text style={s.mono}>{x.comments}</Text></>}
           </Card>
         ))}
@@ -116,6 +123,7 @@ export default function InterviewPage() {
               ? Object.entries(ev.ratings).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{RATE[v] || v}</Text></View>)
               : Object.entries(ev.marks).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{v} / 10</Text></View>)}
             <View style={s.kv}><Text style={s.k}>{tr("Recommendation")}</Text><Text style={[s.v, { fontWeight: '800' }]}>{ev.recommendation.toUpperCase()}</Text></View>
+            {!!ev.chairman && <View style={s.kv}><Text style={s.k}>{tr('Chairman interview')}</Text><Text style={[s.v, { fontWeight: '800' }]}>{tr(ev.chairman === 'needed' ? 'Needed' : 'Not needed')}</Text></View>}
             <Text style={s.mono}>{ev.comments}</Text>
             {(sent?.needs_hr_decision || iv.decision_needed) && <Text style={tr(s.hint)}>{tr("HR will decide whether to continue.")}</Text>}
             {sent && !sent.needs_hr_decision && <Text style={s.ok}>{tr("Sent. The next person has been told it is their turn.")}</Text>}
@@ -170,6 +178,16 @@ export default function InterviewPage() {
                   <TextInput style={s.inp} value={nx.place} onChangeText={t => setNx({ ...nx, place: t })} placeholder={tr(nx.mode === 'in_person' ? 'Place, e.g. Head Office, Al Karama' : 'Video link or phone number')} testID="next-place" />
                   <Text style={s.note}>{tr("The candidate sees it on their candidate page; the interviewer is told with the time.")}</Text>
                 </>)}
+              </View>)}
+            {askChair && (
+              <View testID="chair-ask">
+                <Text style={[s.cap, { marginTop: 14 }]}>{tr("CHAIRMAN INTERVIEW")}</Text>
+                <Text style={s.note}>{tr("Your suggestion: should the Chairman also interview this candidate? HR is told and can change it.")}</Text>
+                <View style={s.rateBtns}>
+                  {([['needed', 'Needed'], ['not_needed', 'Not needed']] as const).map(([k, l]) => (
+                    <TouchableOpacity key={k} style={[s.rateBtn, chair === k && s.headOn]} onPress={() => setChair(k)} testID={`chair-${k}`}>
+                      <Text style={[s.rateTxt, chair === k && { color: '#fff' }]}>{tr(l)}</Text></TouchableOpacity>))}
+                </View>
               </View>)}
             <Text style={[s.cap, { marginTop: 14 }]}>{tr("COMMENTS")}</Text>
             <TextInput style={s.area} multiline value={comments} onChangeText={setComments} placeholder={tr("What did you see and hear?")} testID="int-comments" />
