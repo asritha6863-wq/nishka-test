@@ -12,6 +12,7 @@ import { Modal } from 'react-native';
 const CRIT: Record<string, string> = { communication: 'Communication', knowledge: 'Role knowledge', experience: 'Experience', attitude: 'Attitude and fit' };
 const REC = [['proceed', 'Proceed to the next step', '#2E7D32'], ['hold', 'Hold: HR to decide', '#F57C00'], ['reject', 'Reject', '#C62828']] as const;
 const RATE: Record<number, string> = { 1: 'Poor', 2: 'Fair', 3: 'Good', 4: 'Very good', 5: 'Excellent' };
+const STEP_LABEL: Record<string, string> = { chairman: 'Chairman interview', md: 'MD interview', department_head: 'Another department head interview', offer: 'No more interviews: offer' };
 const RATE_COLOR: Record<number, string> = { 1: '#C62828', 2: '#EF6C00', 3: '#9E9D24', 4: '#43A047', 5: '#1B5E20' };
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 
@@ -25,7 +26,9 @@ export default function InterviewPage() {
   const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   const [setTime, setSetTime] = useState(true);          // HR sets the next round's date and time in the same step
   const [nx, setNx] = useState({ at: `${tomorrow} 10:00`, mode: 'in_person', place: '' });
-  const [chair, setChair] = useState<'' | 'needed' | 'not_needed'>('');
+  const [opts, setOpts] = useState<{ steps: { key: string; label: string }[]; department_head: any[]; chairman: any[]; md: any[] } | null>(null);
+  const [step, setStep] = useState('');                  // suggested next step
+  const [stepPerson, setStepPerson] = useState('');      // who they suggest for it
   const [rec, setRec] = useState('');
   const [comments, setComments] = useState('');
   const [err, setErr] = useState('');
@@ -39,7 +42,10 @@ export default function InterviewPage() {
   const nextRound = d?.interview?.level === 'hr' ? (d.all_rounds || []).find((x: any) => x.seq > d.interview.seq && x.status === 'pending') : null;
   const askHead = !!nextRound && nextRound.level === 'department_head' && rec === 'proceed' && !d?.interview?.evaluation;
   const askTime = !!nextRound && rec === 'proceed' && !d?.interview?.evaluation;     // HR only (all_rounds is sent to HR staff)
-  const askChair = d?.interview?.level === 'department_head' && !d?.interview?.evaluation;   // the Department Head suggests a Chairman interview
+  // the Department Head (or a later interviewer) suggests the next step and who takes it; HR confirms it
+  const askStep = !!d?.interview && d.interview.level !== 'hr' && !d.interview.evaluation && rec === 'proceed';
+  React.useEffect(() => { if (askStep && opts === null) hiringApi.nextStepOptions(d.interview.interview_id).then(setOpts).catch(() => setOpts({ steps: [], department_head: [], chairman: [], md: [] })); }, [askStep, opts]);
+  const stepPeople: any[] = !opts || !step || step === 'offer' ? [] : (opts as any)[step] || [];
   React.useEffect(() => { if (askHead && heads === null) hiringApi.departmentHeads().then(setHeads).catch(() => setHeads([])); }, [askHead, heads]);
   React.useEffect(() => { if (nextRound?.assigned_to && !nextHead) setNextHead(nextRound.assigned_to); }, [nextRound?.assigned_to]);
 
@@ -52,9 +58,11 @@ export default function InterviewPage() {
     if (missing) return setErr(`Choose a rating for ${CRIT[missing]}.`);
     const body: any = { recommendation: rec, comments, ratings: Object.fromEntries(d.criteria.map((k: string) => [k, ratings[k]])) };
     if (askHead && nextHead) body.next_interviewer = nextHead;
-    if (askChair) {
-      if (rec === 'proceed' && !chair) return setErr('Say whether a Chairman interview is needed.');
-      if (chair) body.chairman = chair;
+    if (askStep) {
+      if (!step) return setErr('Choose the next step (sent to HR to confirm).');
+      if (step === 'department_head' && !stepPerson) return setErr('Choose which department head takes the next interview.');
+      body.next_step = step;
+      if (stepPerson && step !== 'offer') body.next_person = stepPerson;
     }
     if (askTime && setTime) {
       if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(nx.at.trim())) return setErr('Enter the next interview time as YYYY-MM-DD HH:MM, or untick "Set the time now".');
@@ -67,7 +75,8 @@ export default function InterviewPage() {
       const r = await hiringApi.submitEval(iv.interview_id, body);
       setSent(r); await load();
       const who = askHead ? ((heads || []).find(h => h.employee_id === nextHead)?.name || `the head of ${d.job.department}`) : '';
-      setDone(r.needs_hr_decision ? 'Thank you. HR has been told and will decide the next step.'
+      setDone(r.suggestion ? `Thank you. Your suggestion (${STEP_LABEL[r.suggestion.step] || r.suggestion.step}${r.suggestion.person ? `, ${r.suggestion.person.name}` : ''}) has been sent to HR. HR will confirm it and arrange the next step.`
+        : r.needs_hr_decision ? 'Thank you. HR has been told and will decide the next step.'
         : r.next ? `Thank you. ${who ? `${who} has` : 'The next interviewer has'} been told it is their turn${body.next_schedule ? `, on ${nx.at}` : ''}. HR has the result.`
         : 'Thank you. Every interview round is done; HR has the result.');
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
@@ -111,7 +120,8 @@ export default function InterviewPage() {
             {x.ratings
               ? Object.entries(x.ratings).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{RATE[v] || v}</Text></View>)
               : Object.entries(x.marks || {}).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{v} / 10</Text></View>)}
-            {!!x.chairman && <View style={s.kv}><Text style={s.k}>{tr('Chairman interview')}</Text><Text style={[s.v, { fontWeight: '800' }]}>{tr(x.chairman === 'needed' ? 'Needed' : 'Not needed')}</Text></View>}
+            {!!x.next_step && <View style={s.kv}><Text style={s.k}>{tr('Suggested next step')}</Text><Text style={[s.v, { fontWeight: '800' }]}>{tr(STEP_LABEL[x.next_step] || x.next_step)}{x.next_person_name ? ` · ${x.next_person_name}` : ''}</Text></View>}
+            {!x.next_step && !!x.chairman && <View style={s.kv}><Text style={s.k}>{tr('Chairman interview')}</Text><Text style={[s.v, { fontWeight: '800' }]}>{tr(x.chairman === 'needed' ? 'Needed' : 'Not needed')}</Text></View>}
             {!!x.comments && <><Text style={[s.cap, { marginTop: 10 }]}>{tr('COMMENTS')}</Text><Text style={s.mono}>{x.comments}</Text></>}
           </Card>
         ))}
@@ -123,7 +133,7 @@ export default function InterviewPage() {
               ? Object.entries(ev.ratings).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{RATE[v] || v}</Text></View>)
               : Object.entries(ev.marks).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{v} / 10</Text></View>)}
             <View style={s.kv}><Text style={s.k}>{tr("Recommendation")}</Text><Text style={[s.v, { fontWeight: '800' }]}>{ev.recommendation.toUpperCase()}</Text></View>
-            {!!ev.chairman && <View style={s.kv}><Text style={s.k}>{tr('Chairman interview')}</Text><Text style={[s.v, { fontWeight: '800' }]}>{tr(ev.chairman === 'needed' ? 'Needed' : 'Not needed')}</Text></View>}
+            {!!ev.next_step && <View style={s.kv}><Text style={s.k}>{tr('Suggested next step')}</Text><Text style={[s.v, { fontWeight: '800' }]}>{tr(STEP_LABEL[ev.next_step] || ev.next_step)}{ev.next_person_name ? ` · ${ev.next_person_name}` : ''}</Text></View>}
             <Text style={s.mono}>{ev.comments}</Text>
             {(sent?.needs_hr_decision || iv.decision_needed) && <Text style={tr(s.hint)}>{tr("HR will decide whether to continue.")}</Text>}
             {sent && !sent.needs_hr_decision && <Text style={s.ok}>{tr("Sent. The next person has been told it is their turn.")}</Text>}
@@ -179,15 +189,24 @@ export default function InterviewPage() {
                   <Text style={s.note}>{tr("The candidate sees it on their candidate page; the interviewer is told with the time.")}</Text>
                 </>)}
               </View>)}
-            {askChair && (
-              <View testID="chair-ask">
-                <Text style={[s.cap, { marginTop: 14 }]}>{tr("CHAIRMAN INTERVIEW")}</Text>
-                <Text style={s.note}>{tr("Your suggestion: should the Chairman also interview this candidate? HR is told and can change it.")}</Text>
+            {askStep && (
+              <View testID="step-ask">
+                <Text style={[s.cap, { marginTop: 14 }]}>{tr("NEXT STEP")}</Text>
+                <Text style={s.note}>{tr("Your suggestion goes to HR. HR confirms it, assigns the interviewer and sets the time.")}</Text>
                 <View style={s.rateBtns}>
-                  {([['needed', 'Needed'], ['not_needed', 'Not needed']] as const).map(([k, l]) => (
-                    <TouchableOpacity key={k} style={[s.rateBtn, chair === k && s.headOn]} onPress={() => setChair(k)} testID={`chair-${k}`}>
-                      <Text style={[s.rateTxt, chair === k && { color: '#fff' }]}>{tr(l)}</Text></TouchableOpacity>))}
+                  {([['chairman', 'Chairman interview'], ['md', 'MD interview'], ['department_head', 'Another department head'], ['offer', 'No more interviews: offer']] as const).map(([k, l]) => (
+                    <TouchableOpacity key={k} style={[s.rateBtn, step === k && s.headOn]} onPress={() => { setStep(k); setStepPerson(''); }} testID={`step-${k}`}>
+                      <Text style={[s.rateTxt, step === k && { color: '#fff' }]}>{tr(l)}</Text></TouchableOpacity>))}
                 </View>
+                {!!step && step !== 'offer' && (<>
+                  <Text style={[s.note, { marginTop: 10 }]}>{tr(step === 'department_head' ? 'Who should take it?' : 'Who should take it? (optional)')}</Text>
+                  {opts === null ? <ActivityIndicator color={ROSE} style={{ marginTop: 6 }} /> : !stepPeople.length ? <Text style={s.note}>{tr('Nobody has this role yet. HR will arrange it.')}</Text> : (
+                    <View style={s.rateBtns}>
+                      {stepPeople.map((p: any) => (
+                        <TouchableOpacity key={p.employee_id} style={[s.rateBtn, stepPerson === p.employee_id && s.headOn]} onPress={() => setStepPerson(stepPerson === p.employee_id ? '' : p.employee_id)} testID={`step-person-${p.employee_id}`}>
+                          <Text style={[s.rateTxt, stepPerson === p.employee_id && { color: '#fff' }]}>{p.name}{p.department ? ` · ${p.department}` : ''}</Text></TouchableOpacity>))}
+                    </View>)}
+                </>)}
               </View>)}
             <Text style={[s.cap, { marginTop: 14 }]}>{tr("COMMENTS")}</Text>
             <TextInput style={s.area} multiline value={comments} onChangeText={setComments} placeholder={tr("What did you see and hear?")} testID="int-comments" />
