@@ -56,13 +56,24 @@ async def get_email_config():
 
 # ---------------------------------------------------------------- HTTPS mail API (hosts that block SMTP ports)
 # Render's free web services cannot open outbound connections on ports 25 / 465 / 587, so SMTP mail never leaves.
-# With BREVO_API_KEY set, every e-mail goes through Brevo's HTTPS API instead (port 443). The sender address must be
-# verified in Brevo: MAIL_FROM (e.g. "Nishka HR <hr@nishkajewellery.com>") or, if empty, the sender saved in Email Settings.
+# With RESEND_API_KEY (or BREVO_API_KEY) set, every e-mail goes through that service's HTTPS API instead (port 443).
+# The sender must be on a domain verified with the service: MAIL_FROM (e.g. "Nishka HR <hr@nishkajewellery.com>")
+# or, if empty, the sender saved in Email Settings. Resend wins when both keys are set.
+RESEND_URL = "https://api.resend.com/emails"
 BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 
 
+def _mail_provider() -> str:
+    if (os.environ.get("RESEND_API_KEY") or "").strip():
+        return "resend"
+    if (os.environ.get("BREVO_API_KEY") or "").strip():
+        return "brevo"
+    return ""
+
+
 def _mail_api_key() -> str:
-    return (os.environ.get("BREVO_API_KEY") or "").strip()
+    p = _mail_provider()
+    return (os.environ.get("RESEND_API_KEY" if p == "resend" else "BREVO_API_KEY") or "").strip() if p else ""
 
 
 def _sender(config: dict) -> dict:
@@ -82,18 +93,36 @@ def _mail_ready(config: dict) -> bool:
     return bool(config.get("is_configured") and config.get("sender_email") and config.get("sender_password"))
 
 
-async def _api_send(config: dict, to_emails: list, cc, subject: str, html_body: str, files=None) -> dict:
-    """Send one message through Brevo. files = [(filename, bytes, mime)]; inline cid images go as plain attachments."""
+async def _api_send(config: dict, to_emails: list, cc, subject: str, html_body: str, files=None, inline=None) -> dict:
+    """Send one message through Resend or Brevo. files = [(filename, bytes, mime)]; inline = [(content_id, bytes, subtype)]
+    (Resend shows them in the body through cid:; Brevo has no cid images, so they go as plain attachments)."""
     import base64
     import httpx
-    body = {"sender": _sender(config), "to": [{"email": e} for e in to_emails], "subject": subject, "htmlContent": html_body}
-    if cc:
-        body["cc"] = [{"email": e} for e in cc]
-    if files:
-        body["attachment"] = [{"name": (n.encode("ascii", "ignore").decode("ascii") or "file.bin"), "content": base64.b64encode(b).decode()} for n, b, _m in files]
+    provider = _mail_provider()
+    clean = lambda n: n.encode("ascii", "ignore").decode("ascii") or "file.bin"   # noqa: E731
+    b64 = lambda b: base64.b64encode(b).decode()                                 # noqa: E731
+    files, inline = list(files or []), list(inline or [])
+    if provider == "resend":
+        snd = _sender(config)
+        body = {"from": f"{snd['name']} <{snd['email']}>", "to": to_emails, "subject": subject, "html": html_body}
+        if cc:
+            body["cc"] = cc
+        att = [{"filename": clean(n), "content": b64(b)} for n, b, _m in files]
+        att += [{"filename": f"{cid}.{st or 'png'}", "content": b64(d), "content_id": cid} for cid, d, st in inline]
+        if att:
+            body["attachments"] = att
+        url, headers = RESEND_URL, {"Authorization": f"Bearer {_mail_api_key()}"}
+    else:
+        files += [(f"{cid}.{st or 'png'}", d, f"image/{st or 'png'}") for cid, d, st in inline]
+        body = {"sender": _sender(config), "to": [{"email": e} for e in to_emails], "subject": subject, "htmlContent": html_body}
+        if cc:
+            body["cc"] = [{"email": e} for e in cc]
+        if files:
+            body["attachment"] = [{"name": clean(n), "content": b64(b)} for n, b, _m in files]
+        url, headers = BREVO_URL, {"api-key": _mail_api_key()}
     try:
         async with httpx.AsyncClient(timeout=60) as c:
-            r = await c.post(BREVO_URL, json=body, headers={"api-key": _mail_api_key(), "accept": "application/json"})
+            r = await c.post(url, json=body, headers={**headers, "accept": "application/json"})
         if r.status_code >= 300:
             try:
                 why = r.json().get("message") or r.text
@@ -105,7 +134,7 @@ async def _api_send(config: dict, to_emails: list, cc, subject: str, html_body: 
     except Exception as e:  # noqa: BLE001
         res = {"success": False, "error": f"Mail API not reachable: {str(e)[:200]}"}
     try:  # the Message Log shows every e-mail and, when one fails, why
-        await db[EMAIL_LOG_COL].insert_one({"to": to_emails, "cc": cc or [], "subject": subject, "status": "sent" if res["success"] else "failed", "via": "brevo",
+        await db[EMAIL_LOG_COL].insert_one({"to": to_emails, "cc": cc or [], "subject": subject, "status": "sent" if res["success"] else "failed", "via": provider,
                                             **({"attachment_filename": ", ".join(n for n, _b, _m in files)} if files else {}),
                                             **({} if res["success"] else {"error": res["error"][:300]}), "sent_at": datetime.now(timezone.utc).isoformat()})
     except Exception:  # noqa: BLE001
@@ -146,14 +175,14 @@ async def send_email(to_emails: List[str], subject: str, html_body: str, cc: Lis
     config = await get_email_config()
 
     if not _mail_ready(config):
-        return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal (or BREVO_API_KEY + MAIL_FROM on the server)."}
+        return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal (or RESEND_API_KEY + MAIL_FROM on the server)."}
 
     if _is_preview_pod():
         logger.warning("[email] SAFETY_MODE active — email to %s SUPPRESSED (preview/non-prod pod)", to_emails)
         return {"success": False, "suppressed": True, "reason": "safety_mode_preview"}
 
     if _mail_api_key():
-        return await _api_send(config, to_emails, cc, subject, html_body, [(f"{cid}.{st or 'png'}", d, f"image/{st or 'png'}") for cid, d, st in (inline_images or [])])
+        return await _api_send(config, to_emails, cc, subject, html_body, inline=inline_images)
 
     try:
         msg = MIMEMultipart("related" if inline_images else "alternative")
@@ -244,7 +273,7 @@ async def send_email_with_attachment(
         return {"success": True, "held": True, "message": "Store head on a Monday — held for Tuesday 10:00 UAE"}
     config = await get_email_config()
     if not _mail_ready(config):
-        return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal (or BREVO_API_KEY + MAIL_FROM on the server)."}
+        return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal (or RESEND_API_KEY + MAIL_FROM on the server)."}
 
     if _is_preview_pod():
         logger.warning("[email] SAFETY_MODE active — email-with-attachment to %s SUPPRESSED (preview/non-prod pod)", to_emails)
@@ -329,7 +358,7 @@ async def send_email_with_attachments(
         return {"success": True, "held": True, "message": "Store head on a Monday — held for Tuesday 10:00 UAE"}
     config = await get_email_config()
     if not _mail_ready(config):
-        return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal (or BREVO_API_KEY + MAIL_FROM on the server)."}
+        return {"success": False, "error": "Email not configured. Set up SMTP credentials in Admin Portal (or RESEND_API_KEY + MAIL_FROM on the server)."}
 
     if _is_preview_pod():
         logger.warning("[email] SAFETY_MODE active — multi-attachment email to %s SUPPRESSED (preview/non-prod pod)", to_emails)
