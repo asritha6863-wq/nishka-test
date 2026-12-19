@@ -1,4 +1,4 @@
-import { Stack, router } from 'expo-router';
+import { Stack, router, usePathname } from 'expo-router';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { View, ActivityIndicator, Image, StyleSheet, Platform, Text, Pressable, ScrollView, FlatList, SectionList, useWindowDimensions } from 'react-native';
@@ -11,6 +11,7 @@ import Colors from '../constants/Colors';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { SessionGuard } from '../components/SessionGuard';
 import { usePageFrame } from '../components/ui/pageFrame';
+import { AppSidebar, SIDEBAR_WIDTH } from '../components/ui/AppSidebar';
 import UI from '../constants/ui';
 import { ViewAsBanner } from '../components/ViewAsBanner';
 import { syncPush, listenPushTaps } from '../services/push';
@@ -94,7 +95,11 @@ function RootLayoutInner() {
   const [safetyMode, setSafetyMode] = useState(false);
   const { width: winW } = useWindowDimensions();   // a narrow screen gets the short preview banner (one line, never over the page header)
   const frame = usePageFrame();
-  const framed = Platform.OS === 'web' && winW >= 1200 && !frame.full;   // wide web: inner screens in a centred column
+  const pathNow = usePathname();
+  // the left menu: wide web only, someone signed in, never on the public pages (sign-in, careers, apply, candidate page, e-sign, activation)
+  const publicPage = /^\/(login|careers|apply|candidate|activate|sign|change-password)(\/|$)/.test(pathNow || '');
+  const sidebar = Platform.OS === 'web' && winW >= 1100 && !!user && !publicPage;
+  const framed = Platform.OS === 'web' && winW - (sidebar ? SIDEBAR_WIDTH : 0) >= 1200 && !frame.full;   // wide web: inner screens in a centred column
   // pt.150 — screenshot protection state
   const [ssEnabled, setSsEnabled] = useState(false);          // off unless the server turns it on (SCREENSHOT_PROTECTION=1)
   const [wmOn, setWmOn] = useState(false);
@@ -291,6 +296,10 @@ function RootLayoutInner() {
   return (
     <View style={{ flex: 1, backgroundColor: framed ? UI.page : undefined }}>
       <ViewAsBanner />
+      <View style={{ flex: 1, flexDirection: 'row' }}>
+      {/* wide web, signed in, not a public page: the left menu (components/ui/AppSidebar.tsx) */}
+      {sidebar && <AppSidebar />}
+      <View style={{ flex: 1, minWidth: 0 }}>
       {/* wide screens: inner screens sit in a centred column; their dark header colour runs across the full width behind it */}
       {framed && frame.band > 0 && <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: frame.band, backgroundColor: UI.header }} pointerEvents="none" />}
       <View style={{ flex: 1, width: '100%', maxWidth: framed ? UI.pageWidth : undefined, alignSelf: 'center' }}>
@@ -341,6 +350,8 @@ function RootLayoutInner() {
         <Stack.Screen name="view-as" />
         <Stack.Screen name="faq" />
       </Stack>
+      </View>
+      </View>
       </View>
 
       {/* Enforces global forced re-login (session epoch) + 60-min idle logout */}
