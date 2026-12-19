@@ -94,6 +94,20 @@ export default function InterviewPage() {
           <Text style={[s.cap, { marginTop: 14 }]}>{tr("FROM THE CV")}</Text><Text style={s.mono}>{c.cv_excerpt || '(no readable text)'}</Text>
         </Card>
 
+        {(d.earlier_reviews || []).map((x: any) => (
+          <Card key={x.seq} style={{ marginTop: 12 }}>
+            <Text style={s.cap} testID={`earlier-review-${x.seq}`}>{String(x.label || '').toUpperCase()} · {tr('REVIEW')}</Text>
+            <Text style={s.note}>{tr('By')} {x.by_name || '-'}{x.submitted_at ? ` · ${when(x.submitted_at)}` : ''}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 }}>
+              <Text style={s.bigSm}>{x.rating || `${x.total_percent}%`}</Text>
+              <Text style={[s.recPill, { backgroundColor: (REC.find(([k]) => k === x.recommendation)?.[2] || MUTED) }]}>{String(x.recommendation || '').toUpperCase()}</Text>
+            </View>
+            {x.ratings
+              ? Object.entries(x.ratings).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{RATE[v] || v}</Text></View>)
+              : Object.entries(x.marks || {}).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{v} / 10</Text></View>)}
+            {!!x.comments && <><Text style={[s.cap, { marginTop: 10 }]}>{tr('COMMENTS')}</Text><Text style={s.mono}>{x.comments}</Text></>}
+          </Card>
+        ))}
         {ev ? (
           <Card style={{ marginTop: 12 }} >
             <Text style={s.cap}>{tr("YOUR EVALUATION")}</Text>
@@ -178,6 +192,8 @@ const s = StyleSheet.create({
   rateBtn: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7, minWidth: 64, alignItems: 'center' }, rateTxt: { color: INK, fontSize: 13, fontWeight: '700' },
   headOn: { backgroundColor: ROSE, borderColor: ROSE },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16 },
+  bigSm: { fontSize: 22, fontWeight: '800', color: INK },
+  recPill: { color: '#fff', fontWeight: '800', fontSize: 12, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
   overlay: { flex: 1, backgroundColor: 'rgba(40,16,24,0.45)', alignItems: 'center', justifyContent: 'center', padding: 20 },
   doneBox: { backgroundColor: '#fff', borderRadius: 18, padding: 26, width: '100%', maxWidth: 420, alignItems: 'center' },
   tick: { width: 58, height: 58, borderRadius: 29, backgroundColor: '#2E7D32', alignItems: 'center', justifyContent: 'center' },
