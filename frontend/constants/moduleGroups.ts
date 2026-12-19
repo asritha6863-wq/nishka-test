@@ -68,7 +68,9 @@ export const MODULE_GROUPS: ModuleGroup[] = [
   { key: 'ai', title: 'Nishka AI', icon: 'sparkles-outline', modules: ['ai-search'] },
   { key: 'crm', title: 'CRM', icon: 'briefcase-outline', modules: ['crm'] },
   { key: 'admin', title: 'Admin', icon: 'settings-outline', modules: ['whatsapp-delivery', 'message-log', 'security-log'],
-    links: [{ key: 'admin-settings', title: 'Admin settings', icon: 'construct-outline', route: '/(tabs)/hr', needs: 'admin-tab' }],
+    links: [{ key: 'admin-control', title: 'Users, access & masters', icon: 'shield-checkmark-outline', route: '/admin/control', needs: 'admin-tab' },
+            { key: 'admin-import-users', title: 'Import users', icon: 'cloud-upload-outline', route: '/admin/import-users', needs: 'admin-tab' },
+            { key: 'admin-settings', title: 'Admin settings', icon: 'construct-outline', route: '/(tabs)/hr', needs: 'admin-tab' }],
     cards: ['licences'], portal: true },
 ];
 

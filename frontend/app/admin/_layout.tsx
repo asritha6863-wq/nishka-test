@@ -18,6 +18,8 @@ export default function AdminLayout() {
       <Stack.Screen name="excel-upload" />
       <Stack.Screen name="roles-permissions" />
       <Stack.Screen name="data-hygiene" />
+      <Stack.Screen name="control" />
+      <Stack.Screen name="import-users" />
     </Stack>
   );
 }

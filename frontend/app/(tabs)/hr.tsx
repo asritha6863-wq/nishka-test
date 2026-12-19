@@ -20,6 +20,8 @@ import { TopBar } from '../../components/ui/TopBar';
 // Each action has an optional RBAC gate: [module, action]
 // If no permission is specified, the tile is visible to all who reach this tab
 const actions: { route: string; emoji: string; color: string; title: string; sub: string; perm?: [string, string]; fullAccess?: boolean; staffAdmin?: boolean }[] = [
+  { route: '/admin/control', emoji: '🛠️', color: '#C04365', title: 'Admin: users, access & masters', sub: 'Create users · module access · masters, in one place' },
+  { route: '/admin/import-users', emoji: '📥', color: '#7C3AED', title: 'Import Users', sub: 'Bring in existing staff from an Excel file', perm: ['employees', 'add'] },
   { route: '/hr/create-form', emoji: '📝', color: Colors.primary, title: 'Create New Form', sub: 'Build performance review with 9 categories', perm: ['forms', 'add'] },
   { route: '/hr/forms', emoji: '📋', color: Colors.info, title: 'View All Forms', sub: 'Manage & publish forms', perm: ['forms', 'view'] },
   { route: '/hr/profile-requests', emoji: '🔔', color: '#DC2626', title: 'Profile Requests', sub: 'Approve/reject employee profile edits', perm: ['employees', 'update'] },

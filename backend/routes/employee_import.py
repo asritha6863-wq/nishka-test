@@ -465,6 +465,55 @@ def parse_excel_row(headers, row_values, is_resigned=False):
     return employee
 
 
+TEMPLATE_COLUMNS = [
+    # (header the importer reads, example value, note for the person filling it in)
+    ("Employee ID", "1201", "Required. Unique staff number; it is also the login ID."),
+    ("Employee Name", "AISHA KHAN", "Required. Full name."),
+    ("Designation", "Sales Associate", ""),
+    ("Department", "SALES", "As in the Departments master."),
+    ("Branch", "KARAMA", "Store / branch, as in the Branches master."),
+    ("Date of Birth", "15/04/1995", "DD/MM/YYYY. The first password is built from it."),
+    ("DOJ", "01/01/2027", "Date of joining, DD/MM/YYYY."),
+    ("Gender", "Female", ""),
+    ("Nationality", "Indian", ""),
+    ("Mobile No", "+971500000000", ""),
+    ("Personal Email", "aisha@example.com", ""),
+    ("Official Email", "", ""),
+    ("Employment Category", "Permanent", ""),
+    ("Status", "Active", "Active / Resigned."),
+]
+
+
+@router.get("/employees/import-template")
+async def import_template(request: Request):
+    """An empty Excel file with the columns the importer reads, one example row and a 'How to fill' sheet."""
+    await require_importer(request)
+    from fastapi.responses import Response
+    from openpyxl.styles import Font, PatternFill
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Employees"
+    ws.append([c[0] for c in TEMPLATE_COLUMNS])        # header only: an example row here would be imported as a real person
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="C04365")
+    for i, (h, ex, _n) in enumerate(TEMPLATE_COLUMNS, 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = max(14, len(h) + 4, len(ex) + 2)
+    notes = wb.create_sheet("How to fill")
+    notes.append(["Column", "Example", "What to enter"])
+    for h, ex, n in TEMPLATE_COLUMNS:
+        notes.append([h, ex, n])
+    notes.append([])
+    notes.append(["", "", "Fill one row per person on the Employees sheet, under the header. Keep the header row exactly as it is. Other columns from the HR staff file are read too."])
+    for cell in notes[1]:
+        cell.font = Font(bold=True)
+    notes.column_dimensions["A"].width, notes.column_dimensions["B"].width, notes.column_dimensions["C"].width = 24, 22, 80
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(content=buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="nishka-users-import-template.xlsx"', "Cache-Control": "private, no-store"})
+
+
 @router.post("/employees/import-excel")
 async def import_employees_from_excel(
     request: Request,

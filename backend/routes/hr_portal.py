@@ -165,8 +165,12 @@ def _view(c: dict, rounds: List[dict]) -> dict:
     for r in rounds:
         sch = r.get("schedule") or {}
         st = "done" if r["status"] == "done" else "skipped" if r["status"] == "skipped" else ("scheduled" if sch.get("at") else "to_schedule") if r["status"] == "active" else "later"
-        steps.append({"seq": r["seq"], "label": r["label"], "status": st, "at": sch.get("at") if st == "scheduled" else None, "mode": sch.get("mode") if st == "scheduled" else None,
-                      "place": sch.get("place") if st == "scheduled" else None})
+        on = st == "scheduled"
+        steps.append({"seq": r["seq"], "label": r["label"], "status": st, "at": sch.get("at") if on else None, "mode": sch.get("mode") if on else None,
+                      "place": sch.get("place") if on else None,
+                      # what the candidate sees when they open the interview: where, the map, whom to ask for, what to bring (never HR's internal note)
+                      "map_url": (sch.get("map_url") or None) if on else None, "contact_name": (sch.get("contact_name") or None) if on else None,
+                      "contact_phone": (sch.get("contact_phone") or None) if on else None, "directions": (sch.get("directions") or None) if on else None})
     off = c.get("offer") or {}
     offer = None
     if off and off.get("status") != "superseded":
@@ -181,12 +185,20 @@ def _view(c: dict, rounds: List[dict]) -> dict:
             "interviews": steps, "offer": offer}
 
 
+def company_details() -> dict:
+    """Shown to the candidate with every interview. Server settings (optional): COMPANY_NAME, COMPANY_ADDRESS, COMPANY_PHONE,
+    COMPANY_WEBSITE, COMPANY_MAP_URL (the map used when HR leaves the interview's map link empty)."""
+    env = lambda k, d="": (os.environ.get(k) or d).strip()   # noqa: E731
+    return {"name": env("COMPANY_NAME", "Nishka Jewellery"), "address": env("COMPANY_ADDRESS"), "phone": env("COMPANY_PHONE"),
+            "website": env("COMPANY_WEBSITE", "https://www.nishkajewellery.com"), "map_url": env("COMPANY_MAP_URL")}
+
+
 @router.get("/{token}/me")
 async def me(token: str, request: Request):
     c = await _auth(request, token)
     rounds = await db.hr_interviews.find({"candidate_id": c["candidate_id"]}, {"_id": 0}).sort("seq", 1).to_list(10)
     from helpers import hr_messages
-    return {**_view(c, rounds), "messages": await hr_messages.thread(c["candidate_id"], for_candidate=True),
+    return {**_view(c, rounds), "company": company_details(), "messages": await hr_messages.thread(c["candidate_id"], for_candidate=True),
             "messages_unread": await hr_messages.unread(c["candidate_id"], for_candidate=True), "can_message": c.get("stage") not in hr_messages.CLOSED}
 
 
