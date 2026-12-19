@@ -7,6 +7,7 @@ import { Card, INK, MUTED, ROSE } from './charts';
 import { tr } from '../../i18n';
 import { EMPLOYEE_KINDS } from './employeeKinds';
 import { useHrAccess } from './HrShell';
+import { CandidateMessages } from './CandidateMessages';
 
 const DAY = 86400000;
 const iso = (d: number) => new Date(Date.now() + d * DAY).toISOString().slice(0, 10);
@@ -66,6 +67,7 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
         </Card>
       )}
 
+      {p?.invited && <CandidateMessages candidateId={c.candidate_id} closed={st === 'withdrawn'} />}
       {p?.invited && (
         <Card style={s.card}>
           <Text style={s.cap}>{tr("APPLICATION FORM")} {p.application_submitted_at ? '· SENT' : '· NOT SENT YET'}</Text>
