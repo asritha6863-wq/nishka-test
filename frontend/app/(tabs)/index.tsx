@@ -16,6 +16,8 @@ import { TopBar, Pill, NavLink } from '../../components/ui/TopBar';
 import { TileGrid } from '../../components/ui/Tiles';
 import { useHomeAccess } from '../../hooks/useHomeAccess';
 import { useFullPage } from '../../components/ui/pageFrame';
+import { sidebarShown } from '../../components/ui/AppSidebar';
+import { LinearGradient } from 'expo-linear-gradient';
 import { GroupCards } from '../../components/home/GroupCards';
 import { MODULE_GROUPS, WORK_BADGE } from '../../constants/moduleGroups';
 import UI from '../../constants/ui';
@@ -137,7 +139,41 @@ export default function Home() {
     ...(adminGroup ? [{ label: t('Admin'), onPress: () => openGroup(adminGroup), testID: 'home-admin' }] : []),
   ];
 
-  const header = (
+  // the left menu is on screen (wide web): it already lists every module, so Home gets a light top row and a banner card
+  // instead of the full-width header with links
+  const withSide = sidebarShown(winW, !!user, '/');
+  const roleLabel = String(user?.role || '').replace(/_/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+  const alertsBtn = (
+    <TouchableOpacity style={styles.bell} onPress={() => router.push('/notifications')} testID="home-alerts" accessibilityLabel={t('Alerts')}>
+      <Ionicons name="notifications-outline" size={21} color={UI.ink} />
+      {globalUnreadCount > 0 && <View style={styles.bellBadge}><Text style={styles.bellBadgeTxt}>{globalUnreadCount > 99 ? '99+' : globalUnreadCount}</Text></View>}
+    </TouchableOpacity>
+  );
+  const sideHeader = (
+    <View style={styles.sideTop}>
+      <View style={styles.topRow}>
+        <Text style={styles.topTitle}>{t('Home')}</Text>
+        <Ionicons name="home-outline" size={16} color={UI.accent} />
+        <View style={{ flex: 1 }} />
+        {!!adminGroup && <TouchableOpacity style={styles.topBtn} onPress={() => openGroup(adminGroup)} testID="home-admin"><Text style={styles.topBtnTxt}>{t('Admin')}</Text></TouchableOpacity>}
+        <TextInput style={[styles.topSearch, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null]} value={q} onChangeText={setQ} placeholder={t('Search a module')}
+          placeholderTextColor={UI.muted} testID="home-search" />
+        {alertsBtn}
+        <TouchableOpacity style={styles.miniAvatar} onPress={() => router.push('/(tabs)/profile' as any)} testID="home-profile" accessibilityLabel={t('Profile')}>
+          <Text style={styles.miniAvatarTxt}>{initials}</Text>
+        </TouchableOpacity>
+      </View>
+      <LinearGradient colors={[UI.header, UI.headerEnd]} start={{ x: 0, y: 0.3 }} end={{ x: 1, y: 0.7 }} style={styles.hero}>
+        <View style={styles.heroAvatar}><Text style={styles.heroAvatarTxt}>{initials}</Text></View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.heroHello}>{greeting.toUpperCase()}</Text>
+          <Text style={styles.heroName} numberOfLines={1} testID="topbar-name">{user?.display_name || user?.name}</Text>
+          {!!roleLabel && <Text style={styles.heroRole}>{roleLabel}</Text>}
+        </View>
+      </LinearGradient>
+    </View>
+  );
+  const header = withSide ? sideHeader : (
     <TopBar full={wide} nav={wide ? nav : undefined} greeting={greeting} name={user?.display_name || user?.name} right={<>
       {!wide && !!adminGroup && <Pill label={t('Admin')} onPress={() => openGroup(adminGroup)} testID="home-admin" />}
       <Pill label={globalUnreadCount > 0 ? `${t('Alerts')} ${globalUnreadCount > 99 ? '99+' : globalUnreadCount}` : t('Alerts')} onPress={() => router.push('/notifications')} testID="home-alerts" />
@@ -217,10 +253,10 @@ export default function Home() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={UI.accent} />}>
         {header}
         {wide ? (
-          <View style={[styles.body, styles.bodyWide]}>
+          <View style={[styles.body, styles.bodyWide, withSide && { marginTop: 0 }]}>
             <View style={styles.wideRow}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                {nudges}{search}{tiles}{cards}{celeb}
+                {nudges}{!withSide && search}{tiles}{cards}{celeb}
               </View>
               <View style={styles.sideCol} testID="home-side">
                 {punch}{workSide}{alerts}{lang}
@@ -260,6 +296,23 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: 16, marginTop: -30 },
   col: { width: '100%', maxWidth: UI.maxWidth, alignSelf: 'center' },
   punch: { marginBottom: 12 },
+  sideTop: { paddingHorizontal: 28, paddingTop: 14, paddingBottom: 18, width: '100%', maxWidth: UI.wideWidth + 56, alignSelf: 'center' },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 },
+  topTitle: { color: UI.ink, fontSize: 18, fontWeight: '700' },
+  topSearch: { width: 260, backgroundColor: '#F4EEF0', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9, fontSize: 14, color: UI.ink },
+  topBtn: { borderWidth: 1, borderColor: UI.accent, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8 },
+  topBtnTxt: { color: UI.accent, fontWeight: '700' },
+  bell: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+  bellBadge: { position: 'absolute', top: 2, right: 2, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: UI.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
+  bellBadgeTxt: { color: '#fff', fontSize: 10, fontWeight: '800' },
+  miniAvatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#FBD3E1', alignItems: 'center', justifyContent: 'center' },
+  miniAvatarTxt: { color: UI.accent, fontWeight: '800', fontSize: 12 },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: 22, borderRadius: 24, paddingVertical: 28, paddingHorizontal: 28, overflow: 'hidden' },
+  heroAvatar: { width: 88, height: 88, borderRadius: 44, backgroundColor: '#FBD3E1', borderWidth: 4, borderColor: 'rgba(255,255,255,0.85)', alignItems: 'center', justifyContent: 'center' },
+  heroAvatarTxt: { color: UI.accent, fontSize: 30, fontWeight: '800' },
+  heroHello: { color: 'rgba(255,255,255,0.88)', fontSize: 12, fontWeight: '700', letterSpacing: 1.4 },
+  heroName: { color: '#fff', fontSize: 28, fontWeight: '800', marginTop: 4 },
+  heroRole: { color: 'rgba(255,255,255,0.88)', fontSize: 13.5, marginTop: 2 },
   avatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#FBD3E1', borderWidth: 3, borderColor: 'rgba(255,255,255,0.8)', alignItems: 'center', justifyContent: 'center' },
   avatarTxt: { color: UI.accent, fontWeight: '800', fontSize: 14 },
   lang: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 22 },

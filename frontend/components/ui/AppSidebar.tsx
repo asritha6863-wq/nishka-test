@@ -11,6 +11,13 @@ import UI from '../../constants/ui';
 import { useT } from '../../i18n';
 
 export const SIDEBAR_WIDTH = 248;
+export const SIDEBAR_MIN_WIDTH = 1100;
+
+/** One rule for "the left menu is on screen", used by the root layout (to draw it) and by Home (to drop the header links it repeats). */
+export function sidebarShown(width: number, signedIn: boolean, path: string): boolean {
+  const publicPage = /^\/(login|careers|apply|candidate|activate|sign|change-password)(\/|$)/.test(path || '');
+  return Platform.OS === 'web' && width >= SIDEBAR_MIN_WIDTH && signedIn && !publicPage;
+}
 
 export function AppSidebar() {
   const router = useRouter();
