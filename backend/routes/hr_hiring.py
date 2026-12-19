@@ -252,11 +252,12 @@ async def start_interviews(cid: str, request: Request):
     return {"rounds": await _rounds(cid), "candidate": public_view(row)}
 
 
-async def _tell_interviewers(rnd: Optional[dict], c: dict, j: dict):
+async def _tell_interviewers(rnd: Optional[dict], c: dict, j: dict, when: Optional[str] = None):
     if not rnd:
         return
     people = await interviewers_for(rnd["level"], j, rnd)
-    await notify([p["employee_id"] for p in people], "Interview: it is your turn", f"{c['full_name']} · {j['job_code']} {j['title']}: {rnd['label']}.", ref_type="hr_interview",
+    await notify([p["employee_id"] for p in people], "Interview: it is your turn",
+                 f"{c['full_name']} · {j['job_code']} {j['title']}: {rnd['label']}" + (f" on {when}." if when else "."), ref_type="hr_interview",
                  ref_id=rnd["interview_id"], path=f"/hr/interviews/{rnd['interview_id']}", email=True)
 
 
@@ -292,10 +293,20 @@ async def schedule(iid: str, body: ScheduleIn, request: Request):
     if r["status"] not in ("pending", "active"):
         _bad("This interview is already finished.", 409)
     _not_on_hold(await _cand(r["candidate_id"]))
+    sch, at = _check_schedule(body, u)
+    await db.hr_interviews.update_one({"interview_id": iid}, {"$set": {"schedule": sch}})
+    c = await _cand(r["candidate_id"])
+    j = await _job(r["job_id"])
+    await _tell_schedule(r, c, j, sch, at)
+    return {"interview_id": iid, "schedule": sch}
+
+
+def _check_schedule(body: "ScheduleIn", u: dict) -> tuple:
+    """(schedule document, time) from HR's answer; raises a readable error. Used by Set the time and by the HR round's Proceed step."""
     if body.mode not in ("in_person", "video", "phone"):
         _bad("Choose in person, video or phone.")
     try:
-        at = datetime.fromisoformat(body.at)
+        at = datetime.fromisoformat((body.at or "").strip())
     except ValueError:
         _bad("Enter the date and time as YYYY-MM-DD HH:MM.")
     if at.tzinfo is None:
@@ -309,15 +320,18 @@ async def schedule(iid: str, body: ScheduleIn, request: Request):
            # shown to the candidate when they open the interview on their candidate page
            "map_url": map_url, "contact_name": clean_text(body.contact_name, 80), "contact_phone": re.sub(r"[^\d+ ]", "", body.contact_phone or "")[:20],
            "directions": clean_text(body.directions, 500)}
-    await db.hr_interviews.update_one({"interview_id": iid}, {"$set": {"schedule": sch}})
-    c = await _cand(r["candidate_id"])
-    j = await _job(r["job_id"])
+    return sch, at
+
+
+async def _tell_schedule(r: dict, c: dict, j: dict, sch: dict, at: datetime, *, interviewers: bool = True):
     when = at.astimezone(timezone(timedelta(hours=4))).strftime("%A %d %B %Y at %H:%M (Dubai time)")
     queue_mail(c["email"], f"Interview: {j['title']}", f"<p>Hi {c['full_name'].split()[0]},</p><p>Your <b>{r['label']}</b> for <b>{j['title']}</b> is on <b>{when}</b>.</p>"
-                                                      f"<p>{'Place' if body.mode == 'in_person' else 'Link / number'}: {sch['place'] or 'we will confirm'}</p><p>You can also see this on your candidate page.</p>")
-    people = await interviewers_for(r["level"], j, r)
-    await notify([p["employee_id"] for p in people], "Interview time set", f"{c['full_name']} · {r['label']} · {when}", ref_type="hr_interview", ref_id=iid, path=f"/hr/interviews/{iid}", email=False)
-    return {"interview_id": iid, "schedule": sch}
+                                                      f"<p>{'Place' if sch['mode'] == 'in_person' else 'Link / number'}: {sch['place'] or 'we will confirm'}</p><p>You can also see this on your candidate page.</p>")
+    if interviewers:
+        people = await interviewers_for(r["level"], j, r)
+        await notify([p["employee_id"] for p in people], "Interview time set", f"{c['full_name']} · {r['label']} · {when}", ref_type="hr_interview", ref_id=r["interview_id"],
+                     path=f"/hr/interviews/{r['interview_id']}", email=False)
+    return when
 
 
 class DecideIn(BaseModel):
@@ -545,6 +559,7 @@ class EvalIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ratings: Optional[dict] = None
     next_interviewer: Optional[str] = None   # HR round + proceed: the department head who takes the next (Department Head) round
+    next_schedule: Optional[dict] = None     # HR round + proceed: date, time and place of that next round (same fields as Set the time)
     communication: Optional[float] = Field(default=None, ge=0, le=10)
     knowledge: Optional[float] = Field(default=None, ge=0, le=10)
     experience: Optional[float] = Field(default=None, ge=0, le=10)
@@ -564,17 +579,27 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
     if len(comments) < 5:
         _bad("Write your comments (at least 5 characters).")
     # HR round passed on: the HR interviewer may choose the department head for the next round in the same step (checked before anything is saved)
-    pick, nxt_round = None, None
-    if (body.next_interviewer or "").strip():
+    pick, nxt_round, nxt_sch = None, None, None
+    if (body.next_interviewer or "").strip() or body.next_schedule:
         if body.recommendation != "proceed":
-            _bad("Choose the next interviewer only when the candidate proceeds.")
+            _bad("Choose the next interviewer and time only when the candidate proceeds.")
         nxt_round = await db.hr_interviews.find_one({"candidate_id": r["candidate_id"], "seq": {"$gt": r["seq"]}, "status": "pending"}, {"_id": 0}, sort=[("seq", 1)])
-        if not nxt_round or nxt_round["level"] != "department_head":
+        if not nxt_round:
+            _bad("There is no next interview round.", 409)
+    if (body.next_interviewer or "").strip():
+        if nxt_round["level"] != "department_head":
             _bad("The next round is not a Department Head interview.", 409)
         heads = {x["employee_id"]: x for x in (await department_heads(request))["items"]}
         pick = heads.get(body.next_interviewer.strip())
         if not pick:
             _bad("Choose a department head from the list.")
+    if body.next_schedule:
+        if not (is_admin(u) or is_hr_manager(u) or has_cap(u, "recruiter")):
+            _bad("Only HR sets the time of the next interview.", 403)
+        try:
+            nxt_sch = _check_schedule(ScheduleIn(**body.next_schedule), u)
+        except ValueError:
+            _bad("Enter the date and time of the next interview.")
     if body.ratings is not None:
         ratings = {}
         for k in CRITERIA:
@@ -609,13 +634,18 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
                                           {"$set": {"assigned_to": pick["employee_id"], "assigned_name": pick["name"], "assigned_department": pick["department"],
                                                     "assigned_by": u["employee_id"], "assigned_at": now_iso()}})
         await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, "interviewer_assigned", f"{nxt_round['label']}: {pick['name']}")}})
+    when_next = None
+    if nxt_sch and nxt_round:   # HR set the next round's date and time in the same step
+        await db.hr_interviews.update_one({"interview_id": nxt_round["interview_id"]}, {"$set": {"schedule": nxt_sch[0]}})
+        fresh = await db.hr_interviews.find_one({"interview_id": nxt_round["interview_id"]}, {"_id": 0})
+        when_next = await _tell_schedule(fresh, c, j, nxt_sch[0], nxt_sch[1], interviewers=False)   # the interviewer hears it in "your turn" below
     nxt = await activate_next(c["candidate_id"])
     if nxt:
-        await _tell_interviewers(nxt, c, j)
+        await _tell_interviewers(nxt, c, j, when_next)
     else:
         await _finish_if_done(c, j)
     # the round's result goes back to HR (and to the HR person who assigned it), so HR can plan the next step / the next candidate
-    nxt_txt = f" Next: {nxt['label']}." if nxt else " Every interview round is done."
+    nxt_txt = (f" Next: {nxt['label']}" + (f" on {when_next}" if when_next else "") + ".") if nxt else " Every interview round is done."
     await notify(list(dict.fromkeys(await _staff_ids() + [x for x in [r.get("assigned_by")] if x and x != u["employee_id"]])),
                  "Interview finished", f"{c['full_name']} · {r['label']} by {u.get('name') or u['employee_id']}: PROCEED, rated {ev['rating']}.{nxt_txt}",
                  ref_type="hr_interview", ref_id=iid, path=f"/hr/candidates/{c['candidate_id']}", email=False)

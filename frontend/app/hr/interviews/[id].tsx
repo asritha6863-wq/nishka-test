@@ -7,6 +7,7 @@ import { HrShell } from '../../../components/hr/HrShell';
 import { Card, INK, MUTED, ROSE } from '../../../components/hr/charts';
 import { hiringApi, errText } from '../../../services/hrApi';
 import { tr } from '../../../i18n';
+import { showAlert } from '../../../utils/dialog';
 
 const CRIT: Record<string, string> = { communication: 'Communication', knowledge: 'Role knowledge', experience: 'Experience', attitude: 'Attitude and fit' };
 const REC = [['proceed', 'Proceed to the next step', '#2E7D32'], ['hold', 'Hold: HR to decide', '#F57C00'], ['reject', 'Reject', '#C62828']] as const;
@@ -21,6 +22,9 @@ export default function InterviewPage() {
   const [ratings, setRatings] = useState<Record<string, number>>({});
   const [heads, setHeads] = useState<{ employee_id: string; name: string; department: string }[] | null>(null);
   const [nextHead, setNextHead] = useState('');          // '' = the head of the job's own department
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const [setTime, setSetTime] = useState(true);          // HR sets the next round's date and time in the same step
+  const [nx, setNx] = useState({ at: `${tomorrow} 10:00`, mode: 'in_person', place: '' });
   const [rec, setRec] = useState('');
   const [comments, setComments] = useState('');
   const [err, setErr] = useState('');
@@ -32,6 +36,7 @@ export default function InterviewPage() {
   // HR round, candidate proceeds, next round is the Department Head one: HR chooses who takes it before sending
   const nextRound = d?.interview?.level === 'hr' ? (d.all_rounds || []).find((x: any) => x.seq > d.interview.seq && x.status === 'pending') : null;
   const askHead = !!nextRound && nextRound.level === 'department_head' && rec === 'proceed' && !d?.interview?.evaluation;
+  const askTime = !!nextRound && rec === 'proceed' && !d?.interview?.evaluation;     // HR only (all_rounds is sent to HR staff)
   React.useEffect(() => { if (askHead && heads === null) hiringApi.departmentHeads().then(setHeads).catch(() => setHeads([])); }, [askHead, heads]);
   React.useEffect(() => { if (nextRound?.assigned_to && !nextHead) setNextHead(nextRound.assigned_to); }, [nextRound?.assigned_to]);
 
@@ -44,10 +49,22 @@ export default function InterviewPage() {
     if (missing) return setErr(`Choose a rating for ${CRIT[missing]}.`);
     const body: any = { recommendation: rec, comments, ratings: Object.fromEntries(d.criteria.map((k: string) => [k, ratings[k]])) };
     if (askHead && nextHead) body.next_interviewer = nextHead;
+    if (askTime && setTime) {
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(nx.at.trim())) return setErr('Enter the next interview time as YYYY-MM-DD HH:MM, or untick "Set the time now".');
+      body.next_schedule = { at: nx.at.trim().replace(' ', 'T'), mode: nx.mode, place: nx.place.trim() };
+    }
     if (!rec) return setErr('Choose your recommendation.');
     if (comments.trim().length < 5) return setErr('Write your comments (at least 5 characters).');
     setBusy(true);
-    try { const r = await hiringApi.submitEval(iv.interview_id, body); setSent(r); await load(); } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+    try {
+      const r = await hiringApi.submitEval(iv.interview_id, body);
+      setSent(r); await load();
+      const who = askHead ? ((heads || []).find(h => h.employee_id === nextHead)?.name || `the head of ${d.job.department}`) : '';
+      showAlert('Evaluation submitted',
+        r.needs_hr_decision ? 'Thank you. HR has been told and will decide the next step.'
+          : r.next ? `Thank you. ${who ? `${who} has` : 'The next interviewer has'} been told it is their turn${body.next_schedule ? `, on ${nx.at}` : ''}. HR has the result.`
+          : 'Thank you. Every interview round is done; HR has the result.');
+    } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
 
   return (
@@ -115,6 +132,21 @@ export default function InterviewPage() {
                 </View>
                 {heads === null && <ActivityIndicator color={ROSE} style={{ marginTop: 6 }} />}
               </View>)}
+            {askTime && (
+              <View testID="next-time">
+                <TouchableOpacity style={s.checkRow} onPress={() => setSetTime(!setTime)} testID="next-time-toggle" accessibilityRole="checkbox" accessibilityState={{ checked: setTime }}>
+                  <View style={[s.check, setTime && s.headOn]}>{setTime && <Text style={{ color: '#fff', fontWeight: '800' }}>✓</Text>}</View>
+                  <Text style={s.cap}>{tr("SET THE TIME OF THE")} {String(nextRound.label || '').toUpperCase()} {tr("NOW")}</Text>
+                </TouchableOpacity>
+                {setTime && (<>
+                  <TextInput style={s.inp} value={nx.at} onChangeText={t => setNx({ ...nx, at: t })} placeholder="YYYY-MM-DD HH:MM (Dubai time)" testID="next-at" />
+                  <View style={s.rateBtns}>{([['in_person', 'In person'], ['video', 'Video'], ['phone', 'Phone']] as const).map(([k, l]) => (
+                    <TouchableOpacity key={k} style={[s.rateBtn, nx.mode === k && s.headOn]} onPress={() => setNx({ ...nx, mode: k })} testID={`next-mode-${k}`}>
+                      <Text style={[s.rateTxt, nx.mode === k && { color: '#fff' }]}>{tr(l)}</Text></TouchableOpacity>))}</View>
+                  <TextInput style={s.inp} value={nx.place} onChangeText={t => setNx({ ...nx, place: t })} placeholder={tr(nx.mode === 'in_person' ? 'Place, e.g. Head Office, Al Karama' : 'Video link or phone number')} testID="next-place" />
+                  <Text style={s.note}>{tr("The candidate sees it on their candidate page; the interviewer is told with the time.")}</Text>
+                </>)}
+              </View>)}
             <Text style={[s.cap, { marginTop: 14 }]}>{tr("COMMENTS")}</Text>
             <TextInput style={s.area} multiline value={comments} onChangeText={setComments} placeholder={tr("What did you see and hear?")} testID="int-comments" />
             <TouchableOpacity style={[s.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={send} testID="int-submit"><Text style={s.btnTxt}>{busy ? 'Sending…' : 'Submit evaluation'}</Text></TouchableOpacity>
@@ -134,6 +166,9 @@ const s = StyleSheet.create({
   rateRow: { marginTop: 12, gap: 6 }, rateBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   rateBtn: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7, minWidth: 64, alignItems: 'center' }, rateTxt: { color: INK, fontSize: 13, fontWeight: '700' },
   headOn: { backgroundColor: ROSE, borderColor: ROSE },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16 },
+  check: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: ROSE, alignItems: 'center', justifyContent: 'center' },
+  inp: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 10, fontSize: 15, color: INK, marginTop: 8 },
   markIn: { width: 80, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 9, textAlign: 'center', fontSize: 16, color: INK },
   rec: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 10, padding: 12 }, recTxt: { color: INK, fontWeight: '700' },
   area: { minHeight: 100, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 10, textAlignVertical: 'top', fontSize: 15, color: INK, marginTop: 6 },
