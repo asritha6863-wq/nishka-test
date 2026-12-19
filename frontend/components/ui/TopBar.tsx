@@ -1,4 +1,4 @@
-/** Dark plum header: page title in the middle with "Back" and "Home" pills (module pages), or a greeting with buttons on the right (Home).
+/** Pink gradient header: page title in the middle with "Back" and "Home" pills (module pages), or a greeting with buttons on the right (Home).
  *  compact — the header of a screen inside a module (no card overlapping its lower edge). Screen buttons go in `right` (shown before Home;
  *  on small phones on their own row under the title). */
 import React, { useState } from 'react';
@@ -6,6 +6,7 @@ import { View, Text, TouchableOpacity, StyleSheet, useWindowDimensions } from 'r
 import { useHeaderBand } from './pageFrame';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
 import UI from '../../constants/ui';
 import { useT } from '../../i18n';
 
@@ -42,7 +43,8 @@ export function TopBar({ title, greeting, name, right, back = true, home = true,
   const [h, setH] = useState(0);
   useHeaderBand(h, !!compact);
   return (
-    <View style={[s.bar, { paddingTop: insets.top + 30 }, full && s.barFull, compact && s.barCompact]} onLayout={compact ? (e) => setH(Math.round(e.nativeEvent.layout.height)) : undefined}>
+    <LinearGradient colors={[UI.header, UI.headerEnd]} start={{ x: 0, y: 0.3 }} end={{ x: 1, y: 0.7 }}
+      style={[s.bar, { paddingTop: insets.top + 30 }, full && s.barFull, compact && s.barCompact]} onLayout={compact ? (e) => setH(Math.round(e.nativeEvent.layout.height)) : undefined}>
       <View style={[s.inner, full && s.innerFull, compact && s.innerPage]}>
         {greeting !== undefined ? (
           <View style={s.row}>
@@ -76,7 +78,7 @@ export function TopBar({ title, greeting, name, right, back = true, home = true,
         )}
         {children}
       </View>
-    </View>
+    </LinearGradient>
   );
 }
 
@@ -100,9 +102,9 @@ const s = StyleSheet.create({
   actions: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 999, paddingHorizontal: 4, paddingVertical: 3 },
   title: { textAlign: 'center', color: UI.headerText, fontSize: 21, fontWeight: '800' },
   titleSub: { textAlign: 'center', color: UI.headerSub, fontSize: 13, marginTop: 2 },
-  greet: { color: UI.headerSub, fontSize: 14 },
-  name: { color: UI.headerText, fontSize: 20, fontWeight: '800', marginTop: 2 },
-  pill: { borderWidth: 1, borderColor: UI.pillBorder, borderRadius: 999, paddingHorizontal: 16, minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start' },
+  greet: { color: UI.headerSub, fontSize: 12, fontWeight: '700', letterSpacing: 1.2, textTransform: 'uppercase' },
+  name: { color: UI.headerText, fontSize: 26, fontWeight: '800', marginTop: 2 },
+  pill: { borderWidth: 1, borderColor: UI.pillBorder, backgroundColor: 'rgba(255,255,255,0.12)', borderRadius: 999, paddingHorizontal: 16, minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start' },
   pillTxt: { color: UI.headerText, fontSize: 14.5, fontWeight: '600' },
   pillSm: { paddingHorizontal: 11, minHeight: 36 },
   pillTxtSm: { fontSize: 13 },

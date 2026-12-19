@@ -154,7 +154,7 @@ const s = StyleSheet.create({
   me: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 12, marginTop: 6, borderTopWidth: 1, borderTopColor: '#4a2430', paddingHorizontal: 6 },
   avatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#D98CA0', alignItems: 'center', justifyContent: 'center' }, avatarTxt: { color: PLUM, fontWeight: '800', fontSize: 13 },
   meName: { color: '#fff', fontSize: 13, fontWeight: '600' }, meRole: { color: '#BFA0AA', fontSize: 11.5 },
-  top: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#4A1226', paddingHorizontal: 16, paddingTop: 26, paddingBottom: 14 },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#EF3E7E', paddingHorizontal: 16, paddingTop: 26, paddingBottom: 14 },
   searchWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 0, borderRadius: 999, paddingHorizontal: 14, backgroundColor: '#fff', maxWidth: 760, minHeight: 40 },
   search: { flex: 1, paddingVertical: 9, fontSize: 14, color: PLUM },
   iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },

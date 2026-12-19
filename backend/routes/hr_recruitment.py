@@ -3,6 +3,7 @@
 Everything here is for HR: the HR Manager, recruiters and the Admin. (Interviewers see a candidate only when it is their turn: step 3B.)
 Collections: hr_candidates, hr_job_matches, hr_position_templates (and hr_jobs from step 1)."""
 import logging
+import json
 import re
 import uuid
 from typing import List, Optional
@@ -16,7 +17,7 @@ from pymongo.errors import DuplicateKeyError
 from database import db
 from helpers import object_storage
 from helpers.hr_access import clean_text, has_cap, is_admin, is_hr_manager, load_actor, norm_dept, now_iso
-from helpers.hr_bank import CONTENT_TYPES, STAGES, ensure_bank_indexes, guess_identity, public_view, store_cv
+from helpers.hr_bank import CONTENT_TYPES, STAGES, ensure_bank_indexes, find_emails, guess_identity, public_view, read_cv, store_cv
 from helpers.hr_candidate_status import ACTIVE_STAGES, OFFER_TAKEN, REJECT_REASONS, mail_status
 from helpers.hr_cv_score import DEFAULT_WEIGHTS, MAX_CV_BYTES, score_cv
 from routes.hr_careers import EMAIL_RX
@@ -146,8 +147,10 @@ async def edit_candidate(cid: str, body: CandidateEdit, request: Request):
 
 @router.post("/candidates/upload")
 async def upload_cvs(request: Request, files: List[UploadFile] = File(...), job_id: Optional[str] = Form(None), full_name: Optional[str] = Form(None),
-                     email: Optional[str] = Form(None), talent_pool: Optional[str] = Form(None)):
-    """Bulk upload (up to 30 files). The name and email are read from each CV. With exactly one file HR may type them."""
+                     email: Optional[str] = Form(None), talent_pool: Optional[str] = Form(None), entries: Optional[str] = Form(None)):
+    """Bulk upload (up to 30 files). The name and email are read from each CV.
+    HR may type them: `full_name` / `email` for a single file, or `entries` (JSON {"file name": {"full_name": "", "email": ""}}) for any file.
+    A CV with no readable name or email is NOT saved; the answer says what is missing (`needs`) and what was found, so HR can type it and send that file again."""
     u = await _hr(request)
     await ensure_bank_indexes()
     if not files:
@@ -156,6 +159,14 @@ async def upload_cvs(request: Request, files: List[UploadFile] = File(...), job_
         _bad(f"Upload at most {MAX_FILES} CVs at a time.")
     job = await _job(job_id) if job_id else None
     pool = str(talent_pool or "").lower() in ("1", "true", "on", "yes")
+    typed: dict = {}
+    if entries:
+        try:
+            typed = json.loads(entries)
+            if not isinstance(typed, dict):
+                raise ValueError
+        except ValueError:
+            _bad("The typed names and emails could not be read. Please try again.")
     results, total = [], 0
     for f in files:
         name = f.filename or "cv"
@@ -171,18 +182,28 @@ async def upload_cvs(request: Request, files: List[UploadFile] = File(...), job_
             results.append({"file": name, "status": "failed", "reason": "More than 5 MB."})
             continue
         try:
-            st = await store_cv(data, name)
+            pre = await read_cv(data)                      # read first: a CV that cannot be used is never saved
         except ValueError as e:
             results.append({"file": name, "status": "failed", "reason": str(e)})
             continue
-        g_name, g_mail = guess_identity(st["text"], name)
-        n = clean_text(full_name, 120) if (full_name and len(files) == 1) else g_name
-        m = (email or "").strip().lower() if (email and len(files) == 1) else g_mail
-        if len(n) < 2:
-            results.append({"file": name, "status": "failed", "reason": "No name found in the CV. Upload it alone and type the name."})
+        g_name, g_mail = guess_identity(pre[1], name)
+        mine = typed.get(name) if isinstance(typed.get(name), dict) else {}
+        t_name = clean_text(mine.get("full_name") or (full_name if len(files) == 1 else "") or "", 120)
+        t_mail = str(mine.get("email") or (email if len(files) == 1 else "") or "").strip().lower()
+        n = t_name or g_name
+        m = t_mail or g_mail
+        if t_mail and not EMAIL_RX.match(t_mail):
+            results.append({"file": name, "status": "failed", "needs": ["email"], "reason": "The email you typed is not valid.", "full_name": n, "emails_found": find_emails(pre[1])})
             continue
-        if not EMAIL_RX.match(m or ""):
-            results.append({"file": name, "status": "failed", "reason": "No email address found in the CV. Upload it alone and type the email."})
+        missing = [k for k, ok in (("name", len(n) >= 2), ("email", bool(EMAIL_RX.match(m or "")))) if not ok]
+        if missing:
+            results.append({"file": name, "status": "failed", "needs": missing, "full_name": n, "emails_found": find_emails(pre[1]),
+                            "reason": "No " + " or ".join(missing) + " found in the CV. Type it below."})
+            continue
+        try:
+            st = await store_cv(data, name, pre)
+        except ValueError as e:
+            results.append({"file": name, "status": "failed", "reason": str(e)})
             continue
         doc = {"candidate_id": st["candidate_id"], "job_id": job["job_id"] if job else None, "job_code": job["job_code"] if job else None,
                "job_title": job["title"] if job else None, "department": job["department"] if job else None, "full_name": n, "email": m,
