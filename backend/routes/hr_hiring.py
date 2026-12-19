@@ -137,7 +137,43 @@ async def portal_status(cid: str, request: Request):
             for d in c.get("documents", []) if d.get("status") == "current"]
     return {"invited": bool(p.get("token_hash")), "invited_at": p.get("invited_at"), "expires_at": p.get("expires_at"), "last_login_at": p.get("last_login_at"),
             "application": c.get("application") or {}, "application_submitted_at": c.get("application_submitted_at"), "documents": docs,
-            "documents_pending": documents_pending(c), "interview_complete": bool(c.get("interview_complete"))}
+            "documents_pending": documents_pending(c), "interview_complete": bool(c.get("interview_complete")),
+            "messages_unread": await _msgs().unread(cid, for_candidate=False)}
+
+
+# --------------------------------------------------------------------------- messages with the candidate
+def _msgs():
+    from helpers import hr_messages
+    return hr_messages
+
+
+class MessageIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    text: str
+
+
+@router.get("/candidates/{cid}/messages")
+async def candidate_messages(cid: str, request: Request):
+    """HR reads the thread; the candidate's messages count as read from now on."""
+    await _hr(request)
+    await _cand(cid)
+    await _msgs().mark_read(cid, by_candidate=False)
+    return {"messages": await _msgs().thread(cid, for_candidate=False)}
+
+
+@router.post("/candidates/{cid}/messages")
+async def send_candidate_message(cid: str, body: MessageIn, request: Request):
+    """HR writes to the candidate. It shows on the candidate page (careers site or private link); nothing is e-mailed."""
+    u = await _hr(request)
+    c = await _cand(cid)
+    if c.get("stage") in _msgs().CLOSED:
+        _bad("This application is closed.", 409)
+    text = _msgs().clean(body.text)
+    if len(text) < 2:
+        _bad("Write your message first.")
+    await _msgs().add(cid, "hr", u["employee_id"], u.get("name") or u["employee_id"], text)
+    await db.hr_candidates.update_one({"candidate_id": cid}, {"$push": {"history": _hist(u, "message_sent", text[:200])}, "$set": {"updated_at": now_iso()}})
+    return {"messages": await _msgs().thread(cid, for_candidate=False)}
 
 
 class DocReviewIn(BaseModel):

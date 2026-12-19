@@ -185,7 +185,42 @@ def _view(c: dict, rounds: List[dict]) -> dict:
 async def me(token: str, request: Request):
     c = await _auth(request, token)
     rounds = await db.hr_interviews.find({"candidate_id": c["candidate_id"]}, {"_id": 0}).sort("seq", 1).to_list(10)
-    return _view(c, rounds)
+    from helpers import hr_messages
+    return {**_view(c, rounds), "messages": await hr_messages.thread(c["candidate_id"], for_candidate=True),
+            "messages_unread": await hr_messages.unread(c["candidate_id"], for_candidate=True), "can_message": c.get("stage") not in hr_messages.CLOSED}
+
+
+# --------------------------------------------------------------------------- messages with HR
+class MessageIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    text: str
+
+
+@router.post("/{token}/messages")
+async def send_message(token: str, body: MessageIn, request: Request):
+    """The candidate writes to HR. HR staff get a bell notification (no e-mail)."""
+    from helpers import hr_messages
+    c = await _auth(request, token)
+    if c.get("stage") in hr_messages.CLOSED:
+        _err(409, "This application is closed.")
+    text = hr_messages.clean(body.text)
+    if len(text) < 2:
+        _err(422, "Write your message first.")
+    m = await hr_messages.add(c["candidate_id"], "candidate", c["candidate_id"], c["full_name"], text)
+    staff = await users_with(role="hr") + await users_with(cap="recruiter")
+    ids = list(dict.fromkeys([u["employee_id"] for u in staff] + [x for x in [(c.get("portal") or {}).get("invited_by")] if x]))
+    await notify(ids, "Message from a candidate", f"{c['full_name']} ({c.get('job_title') or 'application'}): {text[:140]}",
+                 ref_type="hr_candidate", ref_id=c["candidate_id"], path=f"/hr/candidates/{c['candidate_id']}", email=False)
+    return {"message": {"message_id": m["message_id"], "from": "candidate", "name": "You", "text": m["text"], "at": m["at"]},
+            "messages": await hr_messages.thread(c["candidate_id"], for_candidate=True)}
+
+
+@router.post("/{token}/messages/read")
+async def read_messages(token: str, request: Request):
+    from helpers import hr_messages
+    c = await _auth(request, token)
+    await hr_messages.mark_read(c["candidate_id"], by_candidate=True)
+    return {"ok": True}
 
 
 class ApplicationIn(BaseModel):
