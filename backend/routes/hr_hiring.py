@@ -389,17 +389,28 @@ async def _my_round(u: dict, iid: str, *, need_turn: bool):
 # --------------------------------------------------------------------------- HR chooses the Department Head of a round
 @router.get("/interviewers/department-heads")
 async def department_heads(request: Request):
-    """Every department that has an active head (Departments master), for HR to pick who interviews."""
+    """The head of every department, for HR to pick who interviews. Same rule as the rest of the app (helpers/org.py):
+    the HOD set on the Departments master, else the senior-most active member of the department (marked "worked out")."""
     await _hr(request)
-    out = []
-    async for m in db.masters.find({"master_type": "department"}, {"_id": 0, "value": 1, "label": 1, "metadata": 1}):
-        hid = ((m.get("metadata") or {}).get("hod_id") or "").strip()
+    from helpers.org import build_department_head_map
+    explicit = {}
+    async for m in db.masters.find({"master_type": "department"}, {"_id": 0, "value": 1, "metadata": 1}):
+        if m.get("value") and (m.get("metadata") or {}).get("hod_id"):
+            explicit[m["value"]] = m["metadata"]["hod_id"]
+    by_person: dict = {}
+    for dept, hid in (await build_department_head_map(auto_infer=True)).items():
         if not hid:
             continue
+        x = by_person.setdefault(hid, {"employee_id": hid, "departments": [], "set": False})
+        x["departments"].append(dept)
+        x["set"] = x["set"] or explicit.get(dept) == hid
+    out = []
+    for hid, x in by_person.items():
         p = await db.users.find_one({"employee_id": hid, **ACTIVE_FILTER}, {"_id": 0, "employee_id": 1, "name": 1})
         if p:
-            out.append({"employee_id": p["employee_id"], "name": p.get("name") or p["employee_id"], "department": m.get("label") or m.get("value")})
-    out.sort(key=lambda x: (x["department"] or "", x["name"]))
+            out.append({"employee_id": hid, "name": p.get("name") or hid, "department": ", ".join(sorted(x["departments"])),
+                        "set_in_master": x["set"]})
+    out.sort(key=lambda x: (not x["set_in_master"], x["department"], x["name"]))
     return {"items": out}
 
 
