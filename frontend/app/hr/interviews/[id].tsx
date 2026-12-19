@@ -7,7 +7,7 @@ import { HrShell } from '../../../components/hr/HrShell';
 import { Card, INK, MUTED, ROSE } from '../../../components/hr/charts';
 import { hiringApi, errText } from '../../../services/hrApi';
 import { tr } from '../../../i18n';
-import { showAlert } from '../../../utils/dialog';
+import { Modal } from 'react-native';
 
 const CRIT: Record<string, string> = { communication: 'Communication', knowledge: 'Role knowledge', experience: 'Experience', attitude: 'Attitude and fit' };
 const REC = [['proceed', 'Proceed to the next step', '#2E7D32'], ['hold', 'Hold: HR to decide', '#F57C00'], ['reject', 'Reject', '#C62828']] as const;
@@ -30,6 +30,7 @@ export default function InterviewPage() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<any>(null);
+  const [done, setDone] = useState('');                  // the "Evaluation submitted" window
   const load = useCallback(async () => { try { setErr(''); setD(await hiringApi.interview(String(id))); } catch (e) { setErr(errText(e)); } }, [id]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -60,15 +61,24 @@ export default function InterviewPage() {
       const r = await hiringApi.submitEval(iv.interview_id, body);
       setSent(r); await load();
       const who = askHead ? ((heads || []).find(h => h.employee_id === nextHead)?.name || `the head of ${d.job.department}`) : '';
-      showAlert('Evaluation submitted',
-        r.needs_hr_decision ? 'Thank you. HR has been told and will decide the next step.'
-          : r.next ? `Thank you. ${who ? `${who} has` : 'The next interviewer has'} been told it is their turn${body.next_schedule ? `, on ${nx.at}` : ''}. HR has the result.`
-          : 'Thank you. Every interview round is done; HR has the result.');
+      setDone(r.needs_hr_decision ? 'Thank you. HR has been told and will decide the next step.'
+        : r.next ? `Thank you. ${who ? `${who} has` : 'The next interviewer has'} been told it is their turn${body.next_schedule ? `, on ${nx.at}` : ''}. HR has the result.`
+        : 'Thank you. Every interview round is done; HR has the result.');
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
 
   return (
     <HrShell>
+      <Modal visible={!!done} transparent animationType="fade" onRequestClose={() => setDone('')}>
+        <View style={s.overlay}>
+          <View style={s.doneBox} testID="eval-done">
+            <View style={s.tick}><Text style={s.tickTxt}>✓</Text></View>
+            <Text style={s.doneTitle}>{tr('Evaluation submitted')}</Text>
+            <Text style={s.doneMsg}>{done}</Text>
+            <TouchableOpacity style={[s.btn, { alignSelf: 'stretch' }]} onPress={() => setDone('')} testID="eval-done-ok"><Text style={s.btnTxt}>OK</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
       <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
         <View style={s.head}><BackButton /><View style={{ flex: 1 }}><Text style={s.cap}>{d.job.job_code} · {iv.label.toUpperCase()}</Text><Text style={s.h1}>{c.full_name}</Text><Text style={s.note}>{d.job.title} · {d.job.department}</Text></View></View>
         {!!err && <Text style={s.err} testID="int-error">{err}</Text>}
@@ -149,6 +159,7 @@ export default function InterviewPage() {
               </View>)}
             <Text style={[s.cap, { marginTop: 14 }]}>{tr("COMMENTS")}</Text>
             <TextInput style={s.area} multiline value={comments} onChangeText={setComments} placeholder={tr("What did you see and hear?")} testID="int-comments" />
+            {!!err && <Text style={[s.err, { marginTop: 14, marginBottom: 0 }]} testID="int-error-bottom">{err}</Text>}
             <TouchableOpacity style={[s.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={send} testID="int-submit"><Text style={s.btnTxt}>{busy ? 'Sending…' : 'Submit evaluation'}</Text></TouchableOpacity>
             <Text style={tr(s.hint)}>{tr("Once sent, it cannot be changed.")}</Text>
           </Card>
@@ -167,6 +178,12 @@ const s = StyleSheet.create({
   rateBtn: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7, minWidth: 64, alignItems: 'center' }, rateTxt: { color: INK, fontSize: 13, fontWeight: '700' },
   headOn: { backgroundColor: ROSE, borderColor: ROSE },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16 },
+  overlay: { flex: 1, backgroundColor: 'rgba(40,16,24,0.45)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  doneBox: { backgroundColor: '#fff', borderRadius: 18, padding: 26, width: '100%', maxWidth: 420, alignItems: 'center' },
+  tick: { width: 58, height: 58, borderRadius: 29, backgroundColor: '#2E7D32', alignItems: 'center', justifyContent: 'center' },
+  tickTxt: { color: '#fff', fontSize: 30, fontWeight: '800' },
+  doneTitle: { fontSize: 22, fontWeight: '800', color: INK, marginTop: 12 },
+  doneMsg: { color: MUTED, fontSize: 14.5, lineHeight: 21, textAlign: 'center', marginTop: 8 },
   check: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: ROSE, alignItems: 'center', justifyContent: 'center' },
   inp: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 10, fontSize: 15, color: INK, marginTop: 8 },
   markIn: { width: 80, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 9, textAlign: 'center', fontSize: 16, color: INK },
