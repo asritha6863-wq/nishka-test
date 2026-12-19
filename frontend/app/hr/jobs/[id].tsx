@@ -4,11 +4,11 @@ import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { HrShell } from '../../../components/hr/HrShell';
 import { Colors } from '../../../constants/Colors';
 import { BackButton } from '../../../components/BackButton';
-import { hrApi, recruitApi, errText, STAGE_COLOR, STAGE_LABEL, HrAccess } from '../../../services/hrApi';
+import { hrApi, recruitApi, hiringApi, errText, STAGE_COLOR, STAGE_LABEL, HrAccess } from '../../../services/hrApi';
 import { showAlert } from '../../../utils/dialog';
 import { tr } from '../../../i18n';
 
-type Tab = 'ranking' | 'matches' | 'weights';
+type Tab = 'ranking' | 'interviews' | 'matches' | 'weights';
 
 /** HR checks the approved job before it goes on the careers site: title, location, description, then Publish. Published jobs can still be edited. */
 function PublishPanel({ job, busy, onSave, onPublish }: { job: any; busy: boolean; onSave: (b: { title: string; location: string; description: string }) => void; onPublish: () => void }) {
@@ -74,6 +74,7 @@ export default function JobPage() {
   const [job, setJob] = useState<any>(null);
   const [rank, setRank] = useState<any[]>([]);
   const [matches, setMatches] = useState<any[]>([]);
+  const [ivRank, setIvRank] = useState<any[]>([]);          // candidates in order of their interview ratings
   const [w, setW] = useState<Record<string, string>>({});
   const [tab, setTab] = useState<Tab>('ranking');
   const [rejected, setRejected] = useState(false);
@@ -85,6 +86,7 @@ export default function JobPage() {
       setErr('');
       const [j, r, m] = await Promise.all([recruitApi.job(String(id)), recruitApi.ranking(String(id), inc), recruitApi.matches(String(id))]);
       setJob(j); setRank(r.items); setMatches(m.items);
+      hiringApi.interviewRanking(String(id)).then(x => setIvRank(x.items)).catch(() => setIvRank([]));
       setW(Object.fromEntries(W.map(k => [k, String(j.scoring_weights?.[k] ?? 0)])));
     } catch (e) { setErr(errText(e)); }
   }, [id, rejected]);
@@ -115,7 +117,7 @@ export default function JobPage() {
             <Text style={s.ghostTxt}>{job.status === 'open' ? 'Close job' : 'Reopen job'}</Text></TouchableOpacity>}
         </View>
         <View style={s.tabs}>
-          {([['ranking', `Ranking (${rank.length})`], ['matches', `Talent matches (${fresh})`], ['weights', 'Score weights']] as [Tab, string][]).map(([k, l]) => (
+          {([['ranking', `CV ranking (${rank.length})`], ['interviews', `Interview ranking (${ivRank.length})`], ['matches', `Talent matches (${fresh})`], ['weights', 'Score weights']] as [Tab, string][]).map(([k, l]) => (
             <TouchableOpacity key={k} style={[s.tab, tab === k && s.tabOn]} onPress={() => setTab(k)} testID={`jt-${k}`}><Text style={[s.tabTxt, tab === k && { color: '#fff' }]}>{tr(l)}</Text></TouchableOpacity>
           ))}
         </View>
@@ -129,6 +131,20 @@ export default function JobPage() {
               <View style={{ flex: 1 }}><Text style={s.name}>{c.full_name}</Text><Text style={s.sub}>{c.email}</Text>
                 <Text style={s.sub}>{tr("Skills")} {c.score?.skills} · Exp {c.score?.experience} · Projects {c.score?.projects} · Edu {c.score?.education}</Text></View>
               <View style={{ alignItems: 'flex-end' }}><Text style={s.score}>{c.score?.total ?? '-'}</Text>
+                <Text style={[s.stage, { color: STAGE_COLOR[c.stage] }]}>{STAGE_LABEL[c.stage] || c.stage}</Text></View>
+            </TouchableOpacity>
+          ))}
+        </>)}
+
+        {tab === 'interviews' && (<>
+          <Text style={tr(s.hint)}>{tr("Candidates in order of their interview ratings so far (average of the finished rounds). Open one to set the next interview.")}</Text>
+          {ivRank.length === 0 && <Text style={tr(s.empty)}>{tr("No interview has been rated yet.")}</Text>}
+          {ivRank.map(c => (
+            <TouchableOpacity key={c.candidate_id} style={s.card} onPress={() => router.push(`/hr/candidates/${c.candidate_id}` as any)} testID={`ivrank-${c.rank}`}>
+              <Text style={s.rank}>#{c.rank}</Text>
+              <View style={{ flex: 1 }}><Text style={s.name}>{c.full_name}</Text>
+                {c.rounds.map((x: any, i: number) => <Text key={i} style={s.sub}>{x.label}: {x.rating} · {String(x.recommendation).toUpperCase()}</Text>)}</View>
+              <View style={{ alignItems: 'flex-end' }}><Text style={s.score}>{c.rating}</Text>
                 <Text style={[s.stage, { color: STAGE_COLOR[c.stage] }]}>{STAGE_LABEL[c.stage] || c.stage}</Text></View>
             </TouchableOpacity>
           ))}

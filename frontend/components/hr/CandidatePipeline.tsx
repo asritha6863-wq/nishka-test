@@ -14,6 +14,8 @@ const iso = (d: number) => new Date(Date.now() + d * DAY).toISOString().slice(0,
 const when = (s?: string) => (s ? new Date(s).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const REC_COLOR: Record<string, string> = { proceed: '#2E7D32', hold: '#F57C00', reject: '#C62828' };
 const ST: Record<string, string> = { pending: 'Later', active: 'Their turn', done: 'Done', skipped: 'Skipped' };
+const RATE_WORD: Record<number, string> = { 1: 'Poor', 2: 'Fair', 3: 'Good', 4: 'Very good', 5: 'Excellent' };
+const CRIT_SHORT: Record<string, string> = { communication: 'Communication', knowledge: 'Knowledge', experience: 'Experience', attitude: 'Attitude' };
 const OFFER_LABEL: Record<string, string> = { sent: 'sent, waiting for the candidate', accepted: 'accepted by the candidate', signed_uploaded: 'signed copy uploaded', signed: 'signed copy checked',
   declined: 'declined', withdrawn: 'withdrawn by HR', superseded: 'replaced' };
 const DOC_STATE: Record<string, { label: string; color: string; bg: string }> = {
@@ -30,8 +32,20 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
   const [link, setLink] = useState('');
   const [sch, setSch] = useState<any>(null);       // round being scheduled
   const [pick, setPick] = useState('');            // Department Head round whose interviewer HR is choosing
-  const [heads, setHeads] = useState<{ employee_id: string; name: string; department: string }[] | null>(null);
-  useEffect(() => { if (pick && heads === null) hiringApi.departmentHeads().then(setHeads).catch((e) => { setHeads([]); setErr(errText(e)); }); }, [pick, heads]);
+  type Person = { employee_id: string; name: string; department: string };
+  const [heads, setHeads] = useState<Person[] | null>(null);      // department heads (Department Head round)
+  const [hrPeople, setHrPeople] = useState<Person[] | null>(null); // HR Managers and recruiters (HR round)
+  const pickLevel = rounds.find(x => x.interview_id === pick)?.level;
+  useEffect(() => {
+    if (pickLevel === 'department_head' && heads === null) hiringApi.departmentHeads().then(setHeads).catch((e) => { setHeads([]); setErr(errText(e)); });
+    if (pickLevel === 'hr' && hrPeople === null) hiringApi.hrStaff().then(setHrPeople).catch((e) => { setHrPeople([]); setErr(errText(e)); });
+  }, [pickLevel, heads, hrPeople]);
+  const [rank, setRank] = useState<{ rank: number; total: number } | null>(null);
+  const doneRounds = rounds.filter(x => x.status === 'done').length;
+  useEffect(() => {
+    if (!c.job_id || !doneRounds) { setRank(null); return; }
+    hiringApi.interviewRanking(c.job_id).then(r => { const me = r.items.find((x: any) => x.candidate_id === c.candidate_id); setRank(me ? { rank: me.rank, total: r.total } : null); }).catch(() => setRank(null));
+  }, [c.job_id, c.candidate_id, doneRounds]);
   const [dec, setDec] = useState<any>(null);       // round awaiting a decision
   const [note, setNote] = useState('');
   const [redo, setRedo] = useState('');            // document HR is asking to upload again
@@ -113,6 +127,7 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
       {(canStart || rounds.length > 0) && (
         <Card style={s.card}>
           <Text style={s.cap}>{tr("INTERVIEWS")}</Text>
+          {!!rank && <Text style={[s.note, { fontWeight: '800', color: ROSE }]} testID="pipe-rank">{tr('Rank')} {rank.rank} {tr('of')} {rank.total} {tr('interviewed for this job')}</Text>}
           {canStart && <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} onPress={() => run(() => hiringApi.startInterviews(c.candidate_id))} testID="pipe-start"><Text style={s.btnTxt}>{tr("Start the interviews")}</Text></TouchableOpacity>}
           {rounds.map(r => (
             <View key={r.interview_id} style={s.round} testID={`round-${r.seq}`}>
@@ -120,25 +135,28 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
                 <Text style={[s.pill, r.status === 'active' && { color: ROSE }]}>{ST[r.status]}</Text></View>
               {r.schedule?.at && <Text style={s.note}>{when(r.schedule.at)} · {String(r.schedule.mode).replace('_', ' ')}{r.schedule.place ? ` · ${r.schedule.place}` : ''}</Text>}
               {r.evaluation && (<View style={s.ev}>
-                <Text style={[s.v, { fontWeight: '800', color: REC_COLOR[r.evaluation.recommendation] }]}>{r.evaluation.recommendation.toUpperCase()} · {r.evaluation.total_percent}% · {r.evaluation.by_name}</Text>
+                <Text style={[s.v, { fontWeight: '800', color: REC_COLOR[r.evaluation.recommendation] }]}>{r.evaluation.recommendation.toUpperCase()} · {r.evaluation.rating || `${r.evaluation.total_percent}%`} · {r.evaluation.by_name}</Text>
+                {!!r.evaluation.ratings && <Text style={s.note}>{Object.entries(r.evaluation.ratings).map(([k, v]: any) => `${CRIT_SHORT[k] || k}: ${RATE_WORD[v] || v}`).join(' · ')}</Text>}
                 <Text style={s.note}>{r.evaluation.comments}</Text></View>)}
-              {r.level === 'department_head' && (
-                <Text style={s.note} testID={`round-interviewer-${r.seq}`}>{tr('Interviewer')}: {r.assigned_name ? `${r.assigned_name}${r.assigned_department ? ` (${r.assigned_department})` : ''}` : tr("the head of the job's department")}</Text>)}
-              {r.level === 'department_head' && ['pending', 'active'].includes(r.status) && (
-                <TouchableOpacity onPress={() => setPick(pick === r.interview_id ? '' : r.interview_id)} testID={`pick-${r.seq}`}><Text style={s.link}>{tr('Choose the department head')}</Text></TouchableOpacity>)}
-              {pick === r.interview_id && (
+              {['hr', 'department_head'].includes(r.level) && (
+                <Text style={s.note} testID={`round-interviewer-${r.seq}`}>{tr('Interviewer')}: {r.assigned_name ? `${r.assigned_name}${r.assigned_department ? ` (${r.assigned_department})` : ''}`
+                  : tr(r.level === 'hr' ? 'any HR Manager or recruiter' : "the head of the job's department")}</Text>)}
+              {['hr', 'department_head'].includes(r.level) && ['pending', 'active'].includes(r.status) && (
+                <TouchableOpacity onPress={() => setPick(pick === r.interview_id ? '' : r.interview_id)} testID={`pick-${r.seq}`}>
+                  <Text style={s.link}>{tr(r.level === 'hr' ? 'Choose who takes the HR interview' : 'Choose the department head')}</Text></TouchableOpacity>)}
+              {pick === r.interview_id && (() => { const list = r.level === 'hr' ? hrPeople : heads; return (
                 <View style={s.form} testID="pick-list">
-                  {heads === null ? <Text style={s.note}>…</Text> : !heads.length ? <Text style={s.note}>{tr('No department has a head yet. Set the heads in the Departments master.')}</Text> : (
+                  {list === null ? <Text style={s.note}>…</Text> : !list.length ? <Text style={s.note}>{tr(r.level === 'hr' ? 'Nobody has the HR Manager role or the Recruiter HR role yet.' : 'No department has a head yet. Set the heads in the Departments master.')}</Text> : (
                     <View style={s.chips}>
-                      {heads.map(hd => (
+                      {list.map(hd => (
                         <TouchableOpacity key={hd.employee_id} style={[s.chip, r.assigned_to === hd.employee_id && s.chipOn, busy && s.dim]} disabled={busy} testID={`pick-${hd.employee_id}`}
                           onPress={() => run(async () => { await hiringApi.setInterviewer(r.interview_id, hd.employee_id); setPick(''); })}>
                           <Text style={[s.chipTxt, r.assigned_to === hd.employee_id && { color: '#fff' }]}>{hd.name} · {hd.department}</Text>
                         </TouchableOpacity>))}
                     </View>)}
                   {!!r.assigned_to && <TouchableOpacity disabled={busy} onPress={() => run(async () => { await hiringApi.setInterviewer(r.interview_id, null); setPick(''); })} testID="pick-clear">
-                    <Text style={s.link}>{tr("Back to the head of the job's department")}</Text></TouchableOpacity>}
-                </View>)}
+                    <Text style={s.link}>{tr(r.level === 'hr' ? 'Back to any HR Manager or recruiter' : "Back to the head of the job's department")}</Text></TouchableOpacity>}
+                </View>); })()}
               {['pending', 'active'].includes(r.status) && <TouchableOpacity onPress={() => {
                 const o = r.schedule || {};
                 setSch(sch?.interview_id === r.interview_id ? null : { interview_id: r.interview_id, at: o.at ? o.at.slice(0, 16).replace('T', ' ') : `${iso(2)} 10:00`, mode: o.mode || 'in_person', place: o.place || '',
