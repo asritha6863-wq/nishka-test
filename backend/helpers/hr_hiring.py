@@ -52,7 +52,9 @@ def queue_mail(to: str, subject: str, body_html: str):
     async def _go():
         try:
             from routes.email_service import send_email
-            await send_email([to], subject, f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:560px'>{body_html}<p style='color:#888;font-size:12px'>Nishka Jewellery HR</p></div>")
+            res = await send_email([to], subject, f"<div style='font-family:Arial,Helvetica,sans-serif;max-width:560px'>{body_html}<p style='color:#888;font-size:12px'>Nishka Jewellery HR</p></div>")
+            if not (res or {}).get("success"):          # not configured / blocked / refused: say so in the server log
+                logger.warning("[hr] candidate e-mail to %s not sent (%s): %s", to, subject, (res or {}).get("error") or (res or {}).get("reason"))
         except Exception as e:  # noqa: BLE001
             logger.warning("[hr] candidate e-mail to %s failed: %s", to, e)
     t = asyncio.get_event_loop().create_task(_go())
