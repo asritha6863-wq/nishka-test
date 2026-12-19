@@ -24,6 +24,7 @@ from database import db
 from helpers import object_storage
 from helpers.hr_access import clean_text, has_cap, is_admin, is_hr_manager, link_to, load_actor, notify, now_iso, today_uae, users_with
 from helpers.hr_bank import ensure_bank_indexes, public_view
+from helpers.org import ACTIVE_FILTER
 from helpers.hr_hiring import (CRITERIA, EMPLOYEE_KINDS, LEVEL_LABEL, RECOMMENDATIONS, activate_next, build_rounds, interviewers_for, kind_error, may_conduct, new_token,
                                next_employee_code, offer_letter_pdf, queue_mail)
 from routes.hr_portal import MIME, read_upload
@@ -254,7 +255,7 @@ async def start_interviews(cid: str, request: Request):
 async def _tell_interviewers(rnd: Optional[dict], c: dict, j: dict):
     if not rnd:
         return
-    people = await interviewers_for(rnd["level"], j)
+    people = await interviewers_for(rnd["level"], j, rnd)
     await notify([p["employee_id"] for p in people], "Interview: it is your turn", f"{c['full_name']} · {j['job_code']} {j['title']}: {rnd['label']}.", ref_type="hr_interview",
                  ref_id=rnd["interview_id"], path=f"/hr/interviews/{rnd['interview_id']}", email=True)
 
@@ -274,8 +275,12 @@ class ScheduleIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     at: str                                   # ISO date-time, Dubai time if no offset
     mode: str = "in_person"                  # in_person | video | phone
-    place: str = ""
-    note: Optional[str] = None
+    place: str = ""                          # address, or the video link / phone number
+    note: Optional[str] = None               # for the interviewers (the candidate does not see it)
+    map_url: Optional[str] = None            # Google Maps link of the place (candidate sees it)
+    contact_name: Optional[str] = None       # whom the candidate asks for on arrival
+    contact_phone: Optional[str] = None
+    directions: Optional[str] = None         # for the candidate: floor, parking, what to bring
 
 
 @router.put("/interviews/{iid}/schedule")
@@ -297,14 +302,20 @@ async def schedule(iid: str, body: ScheduleIn, request: Request):
         at = at.replace(tzinfo=timezone(timedelta(hours=4)))
     if at < datetime.now(timezone.utc):
         _bad("The interview time cannot be in the past.")
-    sch = {"at": at.isoformat(), "mode": body.mode, "place": clean_text(body.place, 200), "note": clean_text(body.note, 300), "by": u["employee_id"], "set_at": now_iso()}
+    map_url = (body.map_url or "").strip()[:500]
+    if map_url and not re.match(r"^https?://", map_url, re.I):
+        _bad("The map link must start with http:// or https://")
+    sch = {"at": at.isoformat(), "mode": body.mode, "place": clean_text(body.place, 200), "note": clean_text(body.note, 300), "by": u["employee_id"], "set_at": now_iso(),
+           # shown to the candidate when they open the interview on their candidate page
+           "map_url": map_url, "contact_name": clean_text(body.contact_name, 80), "contact_phone": re.sub(r"[^\d+ ]", "", body.contact_phone or "")[:20],
+           "directions": clean_text(body.directions, 500)}
     await db.hr_interviews.update_one({"interview_id": iid}, {"$set": {"schedule": sch}})
     c = await _cand(r["candidate_id"])
     j = await _job(r["job_id"])
     when = at.astimezone(timezone(timedelta(hours=4))).strftime("%A %d %B %Y at %H:%M (Dubai time)")
     queue_mail(c["email"], f"Interview: {j['title']}", f"<p>Hi {c['full_name'].split()[0]},</p><p>Your <b>{r['label']}</b> for <b>{j['title']}</b> is on <b>{when}</b>.</p>"
                                                       f"<p>{'Place' if body.mode == 'in_person' else 'Link / number'}: {sch['place'] or 'we will confirm'}</p><p>You can also see this on your candidate page.</p>")
-    people = await interviewers_for(r["level"], j)
+    people = await interviewers_for(r["level"], j, r)
     await notify([p["employee_id"] for p in people], "Interview time set", f"{c['full_name']} · {r['label']} · {when}", ref_type="hr_interview", ref_id=iid, path=f"/hr/interviews/{iid}", email=False)
     return {"interview_id": iid, "schedule": sch}
 
@@ -366,13 +377,68 @@ async def _my_round(u: dict, iid: str, *, need_turn: bool):
         _bad("Interview not found.", 404)
     j = await db.hr_jobs.find_one({"job_id": r["job_id"]}, {"_id": 0})
     hr_side = is_admin(u) or is_hr_manager(u) or has_cap(u, "recruiter")
-    mine = bool(j) and await may_conduct(u, r["level"], j)
+    mine = bool(j) and await may_conduct(u, r["level"], j, r)
     done_by_me = r["status"] == "done" and (r.get("evaluation") or {}).get("by") == u["employee_id"]
     if not (hr_side or (mine and (r["status"] == "active" or done_by_me))):
         _bad("Interview not found.", 404)                      # not their turn: they are not told the candidate exists
     if need_turn and not (mine and r["status"] == "active"):
         _bad("It is not your turn for this interview." if hr_side else "Interview not found.", 409 if hr_side else 404)
     return r, j
+
+
+# --------------------------------------------------------------------------- HR chooses the Department Head of a round
+@router.get("/interviewers/department-heads")
+async def department_heads(request: Request):
+    """Every department that has an active head (Departments master), for HR to pick who interviews."""
+    await _hr(request)
+    out = []
+    async for m in db.masters.find({"master_type": "department"}, {"_id": 0, "value": 1, "label": 1, "metadata": 1}):
+        hid = ((m.get("metadata") or {}).get("hod_id") or "").strip()
+        if not hid:
+            continue
+        p = await db.users.find_one({"employee_id": hid, **ACTIVE_FILTER}, {"_id": 0, "employee_id": 1, "name": 1})
+        if p:
+            out.append({"employee_id": p["employee_id"], "name": p.get("name") or p["employee_id"], "department": m.get("label") or m.get("value")})
+    out.sort(key=lambda x: (x["department"] or "", x["name"]))
+    return {"items": out}
+
+
+class InterviewerIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    employee_id: Optional[str] = None        # empty = back to the head of the job's own department
+
+
+@router.put("/interviews/{iid}/interviewer")
+async def set_interviewer(iid: str, body: InterviewerIn, request: Request):
+    """HR assigns the Department Head round to a chosen department head (or clears it). Only for a round that has not been done."""
+    u = await _hr(request)
+    r = await db.hr_interviews.find_one({"interview_id": iid}, {"_id": 0})
+    if not r:
+        _bad("Interview not found.", 404)
+    if r["level"] != "department_head":
+        _bad("Only the Department Head round can be given to another person.", 409)
+    if r["status"] not in ("pending", "active"):
+        _bad("This interview is already finished.", 409)
+    eid = (body.employee_id or "").strip()
+    if eid:
+        heads = {x["employee_id"]: x for x in (await department_heads(request))["items"]}
+        if eid not in heads:
+            _bad("Choose a department head from the list.")
+        upd = {"$set": {"assigned_to": eid, "assigned_name": heads[eid]["name"], "assigned_department": heads[eid]["department"], "assigned_by": u["employee_id"], "assigned_at": now_iso()}}
+    else:
+        upd = {"$unset": {"assigned_to": "", "assigned_name": "", "assigned_department": ""}, "$set": {"assigned_by": u["employee_id"], "assigned_at": now_iso()}}
+    row = await db.hr_interviews.find_one_and_update({"interview_id": iid, "status": {"$in": ["pending", "active"]}}, upd, return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not row:
+        _bad("This interview has just changed. Refresh the page.", 409)
+    c = await _cand(r["candidate_id"])
+    j = await _job(r["job_id"])
+    who = row.get("assigned_name") or "the head of " + (j.get("department") or "the department")
+    await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, "interviewer_assigned", f"{r['label']}: {who}")}})
+    if row["status"] == "active":   # it is their turn now: tell the person who will interview
+        people = await interviewers_for(row["level"], j, row)
+        await notify([p["employee_id"] for p in people], "Interview: it is your turn", f"{c['full_name']} · {j['job_code']} {j['title']}: {row['label']}.", ref_type="hr_interview",
+                     ref_id=iid, path=f"/hr/interviews/{iid}", email=False)
+    return {"interview": row}
 
 
 @router.get("/my-interviews")
@@ -383,7 +449,7 @@ async def my_interviews(request: Request):
         if r["status"] == "done" and (r.get("evaluation") or {}).get("by") != u["employee_id"]:
             continue
         j = await db.hr_jobs.find_one({"job_id": r["job_id"]}, {"_id": 0, "department": 1, "title": 1, "job_code": 1})
-        if not j or not await may_conduct(u, r["level"], j):
+        if not j or not await may_conduct(u, r["level"], j, r):
             continue
         c = await db.hr_candidates.find_one({"candidate_id": r["candidate_id"]}, {"_id": 0, "full_name": 1})
         out.append({"interview_id": r["interview_id"], "candidate_id": r["candidate_id"], "label": r["label"], "level": r["level"], "status": r["status"], "schedule": r.get("schedule"), "candidate_name": (c or {}).get("full_name"),
@@ -404,7 +470,7 @@ async def interview_detail(iid: str, request: Request):
             "candidate": {"full_name": c["full_name"], "email": c["email"], "phone": app.get("phone"), "nationality": app.get("nationality"), "current_location": app.get("current_location"),
                           "current_employer": app.get("current_employer"), "notice_period": app.get("notice_period"), "expected_salary": app.get("expected_salary"),
                           "languages": app.get("languages") or [], "cv_score": (c.get("score") or {}).get("total"), "cv_excerpt": (c.get("cv_text") or "")[:2500]},
-            "criteria": list(CRITERIA), "can_submit": r["status"] == "active" and await may_conduct(u, r["level"], j)}
+            "criteria": list(CRITERIA), "can_submit": r["status"] == "active" and await may_conduct(u, r["level"], j, r)}
     if hr_side:
         view["all_rounds"] = await _rounds(c["candidate_id"])
     return view

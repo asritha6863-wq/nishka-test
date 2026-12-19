@@ -92,6 +92,8 @@ export const hiringApi = {
   startInterviews: (id: string) => api.post(`/hr/candidates/${id}/interviews/start`).then(r => r.data),
   rounds: (id: string) => api.get(`/hr/candidates/${id}/interviews`).then(r => r.data.rounds as any[]),
   schedule: (iid: string, body: any) => api.put(`/hr/interviews/${iid}/schedule`, body).then(r => r.data),
+  departmentHeads: () => api.get('/hr/interviewers/department-heads').then(r => r.data.items as { employee_id: string; name: string; department: string }[]),
+  setInterviewer: (iid: string, employee_id: string | null) => api.put(`/hr/interviews/${iid}/interviewer`, { employee_id }).then(r => r.data),
   decide: (iid: string, action: string, note: string) => api.post(`/hr/interviews/${iid}/decide`, { action, note }).then(r => r.data),
   myInterviews: () => api.get('/hr/my-interviews').then(r => r.data),
   interview: (iid: string) => api.get(`/hr/interviews/${iid}`).then(r => r.data),

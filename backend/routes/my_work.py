@@ -45,9 +45,9 @@ async def _tasks(u):
 async def _interviews(u):
     from routes.hr_hiring import may_conduct
     n = 0
-    async for r in db.hr_interviews.find({"status": "active"}, {"_id": 0, "level": 1, "job_id": 1}):
+    async for r in db.hr_interviews.find({"status": "active"}, {"_id": 0, "level": 1, "job_id": 1, "assigned_to": 1}):
         j = await db.hr_jobs.find_one({"job_id": r["job_id"]}, {"_id": 0, "department": 1, "title": 1, "job_code": 1})
-        if j and await may_conduct(u, r["level"], j):
+        if j and await may_conduct(u, r["level"], j, r):
             n += 1
     return [{"key": "interviews", "label": "Interviews waiting for you", "count": n, "path": "/hr/interviews", "icon": "chatbubbles-outline", "tone": "warn"}] if n else []
 

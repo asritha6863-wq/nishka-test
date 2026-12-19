@@ -63,8 +63,10 @@ def queue_mail(to: str, subject: str, body_html: str):
 
 
 # --------------------------------------------------------------------------- interview rounds
-async def interviewers_for(level: str, job: dict) -> List[dict]:
-    """The people who may conduct a round at this level."""
+async def interviewers_for(level: str, job: dict, rnd: Optional[dict] = None) -> List[dict]:
+    """The people who may conduct a round at this level. A round HR assigned to one person (assigned_to) is theirs only."""
+    if rnd and rnd.get("assigned_to"):
+        return await db.users.find({"employee_id": rnd["assigned_to"], **ACTIVE_FILTER}, {"_id": 0, "password": 0}).to_list(1)
     if level == "hr":
         return (await users_with(role="hr")) + (await users_with(cap="recruiter"))
     if level == "department_head":
@@ -77,7 +79,9 @@ async def interviewers_for(level: str, job: dict) -> List[dict]:
     return []
 
 
-async def may_conduct(u: dict, level: str, job: dict) -> bool:
+async def may_conduct(u: dict, level: str, job: dict, rnd: Optional[dict] = None) -> bool:
+    if rnd and rnd.get("assigned_to"):                 # HR chose the interviewer for this round
+        return u["employee_id"] == rnd["assigned_to"]
     if level == "hr":
         return is_admin(u) or is_hr_manager(u) or has_cap(u, "recruiter")
     if level == "department_head":
@@ -116,9 +120,9 @@ async def activate_next(cand_id: str) -> Optional[dict]:
 
 async def waiting_interviews_for(u: dict) -> int:
     n = 0
-    async for r in db.hr_interviews.find({"status": "active"}, {"_id": 0, "level": 1, "job_id": 1}):
+    async for r in db.hr_interviews.find({"status": "active"}, {"_id": 0, "level": 1, "job_id": 1, "assigned_to": 1}):
         job = await db.hr_jobs.find_one({"job_id": r["job_id"]}, {"_id": 0, "department": 1})
-        if job and await may_conduct(u, r["level"], job):
+        if job and await may_conduct(u, r["level"], job, r):
             n += 1
     return n
 

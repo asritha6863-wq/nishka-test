@@ -29,6 +29,9 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState('');
   const [sch, setSch] = useState<any>(null);       // round being scheduled
+  const [pick, setPick] = useState('');            // Department Head round whose interviewer HR is choosing
+  const [heads, setHeads] = useState<{ employee_id: string; name: string; department: string }[] | null>(null);
+  useEffect(() => { if (pick && heads === null) hiringApi.departmentHeads().then(setHeads).catch((e) => { setHeads([]); setErr(errText(e)); }); }, [pick, heads]);
   const [dec, setDec] = useState<any>(null);       // round awaiting a decision
   const [note, setNote] = useState('');
   const [redo, setRedo] = useState('');            // document HR is asking to upload again
@@ -119,13 +122,41 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
               {r.evaluation && (<View style={s.ev}>
                 <Text style={[s.v, { fontWeight: '800', color: REC_COLOR[r.evaluation.recommendation] }]}>{r.evaluation.recommendation.toUpperCase()} · {r.evaluation.total_percent}% · {r.evaluation.by_name}</Text>
                 <Text style={s.note}>{r.evaluation.comments}</Text></View>)}
-              {['pending', 'active'].includes(r.status) && <TouchableOpacity onPress={() => { setSch(sch?.interview_id === r.interview_id ? null : { interview_id: r.interview_id, at: `${iso(2)} 10:00`, mode: 'in_person', place: '' }); }} testID={`sched-${r.seq}`}><Text style={s.link}>{r.schedule?.at ? 'Change the time' : 'Set the time'}</Text></TouchableOpacity>}
+              {r.level === 'department_head' && (
+                <Text style={s.note} testID={`round-interviewer-${r.seq}`}>{tr('Interviewer')}: {r.assigned_name ? `${r.assigned_name}${r.assigned_department ? ` (${r.assigned_department})` : ''}` : tr("the head of the job's department")}</Text>)}
+              {r.level === 'department_head' && ['pending', 'active'].includes(r.status) && (
+                <TouchableOpacity onPress={() => setPick(pick === r.interview_id ? '' : r.interview_id)} testID={`pick-${r.seq}`}><Text style={s.link}>{tr('Choose the department head')}</Text></TouchableOpacity>)}
+              {pick === r.interview_id && (
+                <View style={s.form} testID="pick-list">
+                  {heads === null ? <Text style={s.note}>…</Text> : !heads.length ? <Text style={s.note}>{tr('No department has a head yet. Set the heads in the Departments master.')}</Text> : (
+                    <View style={s.chips}>
+                      {heads.map(hd => (
+                        <TouchableOpacity key={hd.employee_id} style={[s.chip, r.assigned_to === hd.employee_id && s.chipOn, busy && s.dim]} disabled={busy} testID={`pick-${hd.employee_id}`}
+                          onPress={() => run(async () => { await hiringApi.setInterviewer(r.interview_id, hd.employee_id); setPick(''); })}>
+                          <Text style={[s.chipTxt, r.assigned_to === hd.employee_id && { color: '#fff' }]}>{hd.name} · {hd.department}</Text>
+                        </TouchableOpacity>))}
+                    </View>)}
+                  {!!r.assigned_to && <TouchableOpacity disabled={busy} onPress={() => run(async () => { await hiringApi.setInterviewer(r.interview_id, null); setPick(''); })} testID="pick-clear">
+                    <Text style={s.link}>{tr("Back to the head of the job's department")}</Text></TouchableOpacity>}
+                </View>)}
+              {['pending', 'active'].includes(r.status) && <TouchableOpacity onPress={() => {
+                const o = r.schedule || {};
+                setSch(sch?.interview_id === r.interview_id ? null : { interview_id: r.interview_id, at: o.at ? o.at.slice(0, 16).replace('T', ' ') : `${iso(2)} 10:00`, mode: o.mode || 'in_person', place: o.place || '',
+                  map_url: o.map_url || '', contact_name: o.contact_name || '', contact_phone: o.contact_phone || '', directions: o.directions || '' });
+              }} testID={`sched-${r.seq}`}><Text style={s.link}>{r.schedule?.at ? 'Change the time' : 'Set the time'}</Text></TouchableOpacity>}
               {sch?.interview_id === r.interview_id && (
                 <View style={s.form}>
                   <TextInput style={s.in} value={sch.at} onChangeText={t => setSch({ ...sch, at: t })} placeholder={tr("YYYY-MM-DD HH:MM (Dubai time)")} testID="sched-at" />
                   <View style={s.chips}>{['in_person', 'video', 'phone'].map(m => <TouchableOpacity key={m} style={[s.chip, sch.mode === m && s.chipOn]} onPress={() => setSch({ ...sch, mode: m })}><Text style={[s.chipTxt, sch.mode === m && { color: '#fff' }]}>{m.replace('_', ' ')}</Text></TouchableOpacity>)}</View>
-                  <TextInput style={s.in} value={sch.place} onChangeText={t => setSch({ ...sch, place: t })} placeholder={tr("Place or video link")} />
-                  <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="sched-save" onPress={async () => { const ok = await run(() => hiringApi.schedule(sch.interview_id, { at: sch.at, mode: sch.mode, place: sch.place })); if (ok) setSch(null); }}><Text style={s.btnTxt}>{tr("Save and tell the candidate")}</Text></TouchableOpacity>
+                  <TextInput style={s.in} value={sch.place} onChangeText={t => setSch({ ...sch, place: t })} placeholder={tr(sch.mode === 'in_person' ? 'Address, e.g. Nishka Jewellery Head Office, Al Karama, Dubai' : 'Video link or phone number')} testID="sched-place" />
+                  {sch.mode === 'in_person' && <TextInput style={s.in} value={sch.map_url} onChangeText={t => setSch({ ...sch, map_url: t })} placeholder={tr('Google Maps link (optional)')} autoCapitalize="none" testID="sched-map" />}
+                  <View style={s.chips}>
+                    <TextInput style={[s.in, s.flex]} value={sch.contact_name} onChangeText={t => setSch({ ...sch, contact_name: t })} placeholder={tr('Ask for (name)')} testID="sched-contact" />
+                    <TextInput style={[s.in, s.flex]} value={sch.contact_phone} onChangeText={t => setSch({ ...sch, contact_phone: t })} placeholder={tr('Contact phone')} keyboardType="phone-pad" testID="sched-phone" />
+                  </View>
+                  <TextInput style={s.in} value={sch.directions} onChangeText={t => setSch({ ...sch, directions: t })} placeholder={tr('For the candidate: floor, parking, what to bring')} testID="sched-directions" />
+                  <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="sched-save" onPress={async () => { const ok = await run(() => hiringApi.schedule(sch.interview_id, { at: sch.at, mode: sch.mode, place: sch.place,
+                    map_url: sch.map_url, contact_name: sch.contact_name, contact_phone: sch.contact_phone, directions: sch.directions })); if (ok) setSch(null); }}><Text style={s.btnTxt}>{tr("Save and tell the candidate")}</Text></TouchableOpacity>
                 </View>)}
               {r.decision_needed && (
                 <View style={s.form}>
