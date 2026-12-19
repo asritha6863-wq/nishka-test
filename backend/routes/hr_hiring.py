@@ -536,6 +536,13 @@ async def interview_detail(iid: str, request: Request):
             "criteria": list(CRITERIA), "rating_labels": RATING_LABEL, "can_submit": r["status"] == "active" and await may_conduct(u, r["level"], j, r)}
     if hr_side:
         view["all_rounds"] = await _rounds(c["candidate_id"])
+    # the reviews of the rounds before this one (e.g. HR's review for the Department Head), so the next interviewer builds on them.
+    # Later rounds stay hidden; only finished rounds with an evaluation are shown.
+    earlier = await db.hr_interviews.find({"candidate_id": c["candidate_id"], "seq": {"$lt": r["seq"]}, "status": "done", "evaluation": {"$ne": None}},
+                                          {"_id": 0, "seq": 1, "label": 1, "level": 1, "schedule": 1, "evaluation": 1}).sort("seq", 1).to_list(10)
+    view["earlier_reviews"] = [{"seq": x["seq"], "label": x["label"], "level": x["level"], "at": (x.get("schedule") or {}).get("at"),
+                                **{k: x["evaluation"].get(k) for k in ("ratings", "marks", "rating", "total_percent", "recommendation", "comments", "by_name")},
+                                "submitted_at": x["evaluation"].get("at")} for x in earlier]
     return view
 
 
