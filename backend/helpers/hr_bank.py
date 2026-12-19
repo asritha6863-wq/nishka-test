@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import uuid
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
 from database import db
 from helpers import object_storage
@@ -23,14 +23,30 @@ STAGES = ("applied", "shortlisted", "invited", "interviewing", "offered", "joine
 CONTENT_TYPES = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 
 
+# "name @ gmail . com", "name [at] gmail [dot] com": how a PDF sometimes splits or hides an address
+_SPACED_EMAIL = re.compile(r"([A-Za-z0-9._%+\-']+)\s*@\s*([A-Za-z0-9\-]+(?:\s*\.\s*[A-Za-z0-9\-]+)+)")
+_IGNORED_MAIL = ("noreply", "no-reply", "info@", "example@", "email@", "name@", "yourname@", "your.email@")
+
+
+def find_emails(text: str) -> List[str]:
+    """Every address in the CV text, best first: the order they appear, without repeats or placeholders."""
+    t = re.sub(r"\s*[\[(]\s*at\s*[\])]\s*", "@", text or "", flags=re.I)
+    t = re.sub(r"\s*[\[(]\s*dot\s*[\])]\s*", ".", t, flags=re.I)
+    found: List[str] = []
+    for m in _SPACED_EMAIL.finditer(t):
+        if re.search(r"[A-Za-z0-9]\s+[.\-_]\s+$", t[max(0, m.start() - 8):m.start()]):
+            continue                                      # the local part is split by spaces ("asha . nair @ ..."): the part we see is not the whole address
+        domain = re.sub(r"\s+", "", m.group(2))
+        e = (m.group(1) + "@" + domain).lower().strip(".")
+        if EMAIL_IN_TEXT.fullmatch(e) and not e.startswith(_IGNORED_MAIL) and e not in found:
+            found.append(e)
+    return found
+
+
 def guess_identity(text: str, filename: str = "") -> Tuple[str, str]:
     """(full_name, email) read from the CV text; either may be '' when the CV does not say."""
-    email = ""
-    for m in EMAIL_IN_TEXT.finditer(text or ""):
-        e = m.group(0).lower().strip(".")
-        if not e.startswith(("noreply", "no-reply", "info@", "example@")):
-            email = e
-            break
+    emails = find_emails(text)
+    email = emails[0] if emails else ""
     name = ""
     for line in (text or "").splitlines()[:12]:
         t = re.sub(r"\s+", " ", line).strip()
@@ -49,12 +65,18 @@ def guess_identity(text: str, filename: str = "") -> Tuple[str, str]:
     return name, email
 
 
-async def store_cv(data: bytes, filename: str) -> dict:
-    """Checks the content, reads the text, saves the file. Raises ValueError with a message HR can read."""
+async def read_cv(data: bytes) -> Tuple[str, str]:
+    """(kind, text) of an uploaded CV without saving it. Raises ValueError with a message HR can read."""
     kind = sniff(data)
     if not kind:
         raise ValueError("Not a PDF or DOCX file.")
-    text = await asyncio.to_thread(extract_text, data, kind)
+    return kind, await asyncio.to_thread(extract_text, data, kind)
+
+
+async def store_cv(data: bytes, filename: str, pre: Optional[Tuple[str, str]] = None) -> dict:
+    """Checks the content, reads the text, saves the file. Raises ValueError with a message HR can read.
+    `pre` is the (kind, text) from read_cv, so a CV that is read first is not read twice."""
+    kind, text = pre if pre else await read_cv(data)
     cid = uuid.uuid4().hex[:12]
     path = f"{object_storage.APP_NAME}/hr/cv/{cid}.{kind}"
     stored = await asyncio.to_thread(object_storage.put_object, path, data, CONTENT_TYPES[kind])

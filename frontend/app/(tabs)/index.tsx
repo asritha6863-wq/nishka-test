@@ -126,7 +126,7 @@ export default function Home() {
   }, [work]);
   const tileBadge = (key: string) => (workByGroup[key] || 0) + badge(key);
   const { width: winW } = useWindowDimensions();
-  const wide = winW >= 1000;
+  const wide = winW >= 800;
   const byKey = (k: string) => a.groups.find((g) => g.group.key === k);
   const reports = a.modules.find((m) => m.key === 'reports');
   const nav: NavLink[] = [
