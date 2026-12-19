@@ -14,7 +14,7 @@ import { useT } from '../../i18n';
 
 export const SIDEBAR_WIDTH = 264;
 export const SIDEBAR_RAIL = 68;          // folded: icons only
-export const SIDEBAR_MIN_WIDTH = 1100;
+export const SIDEBAR_MIN_WIDTH = 1000;   // a 1024 px laptop / browser window gets the menu
 
 /** Folded or open, shared with the root layout so the page beside it gets the right width. */
 export const useSidebar = create<{ folded: boolean; toggle: () => void }>((set) => ({
