@@ -69,7 +69,7 @@ def public_status(c: dict) -> dict:
         elif c.get("application_submitted_at"):
             code, label, msg = "details_submitted", "Details submitted", "Thank you. HR is checking your details and documents."
         else:
-            code, label, msg = "invited", "Invited", "Please open the private link we e-mailed you and complete your details and documents."
+            code, label, msg = "invited", "Invited", "HR has invited you to the next step. Fill in My details, upload your documents on this page, then send them."
     elif st == "interviewing":
         if c.get("interview_complete"):
             code, label, msg = "interviews_done", "Interviews completed", "Your interviews are done. HR will contact you about the next step."
