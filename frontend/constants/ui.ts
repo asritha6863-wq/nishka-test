@@ -1,16 +1,18 @@
-/** The tile look (Home, module pages): dark plum header, white tiles with gold line icons, warm off-white page. */
+/** The tile look (Home, module pages): pink gradient header, white tiles with a line icon on a pink square, soft pink page. */
 export const UI = {
-  header: '#4A1226',        // dark plum header
+  header: '#EF3E7E',        // pink header (solid colour; TopBar draws it as a gradient to headerEnd)
+  headerEnd: '#F76FA0',
   headerText: '#FFFFFF',
-  headerSub: 'rgba(255,255,255,0.78)',
+  headerSub: 'rgba(255,255,255,0.85)',
   pillBorder: 'rgba(255,255,255,0.55)',
-  page: '#F6F1F0',          // page background
+  page: '#FDF3F6',          // page background
   tile: '#FFFFFF',
-  tileBorder: '#EADCDC',
-  gold: '#A8823A',          // tile icons
-  ink: '#3A0F1C',           // tile labels, titles
-  muted: '#7A6A70',
-  accent: '#B83A5E',        // badges, primary buttons
+  tileBorder: '#F6DDE5',
+  iconBox: '#FDE6EE',       // the square behind a tile icon
+  gold: '#C9703F',          // tile icons
+  ink: '#3B2A30',           // tile labels, titles
+  muted: '#9A8A90',
+  accent: '#EF3E7E',        // badges, primary buttons
   maxWidth: 760,            // content column on wide screens
   wideWidth: 1240,          // wide Home: tiles + right-hand column
   pageWidth: 1100,          // screens inside a module: header and content column on wide screens
