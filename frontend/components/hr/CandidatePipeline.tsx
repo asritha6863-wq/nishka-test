@@ -137,6 +137,7 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
               {r.evaluation && (<View style={s.ev}>
                 <Text style={[s.v, { fontWeight: '800', color: REC_COLOR[r.evaluation.recommendation] }]}>{r.evaluation.recommendation.toUpperCase()} · {r.evaluation.rating || `${r.evaluation.total_percent}%`} · {r.evaluation.by_name}</Text>
                 {!!r.evaluation.ratings && <Text style={s.note}>{Object.entries(r.evaluation.ratings).map(([k, v]: any) => `${CRIT_SHORT[k] || k}: ${RATE_WORD[v] || v}`).join(' · ')}</Text>}
+                {!!r.evaluation.chairman && <Text style={[s.note, { fontWeight: '700' }]} testID={`round-chair-${r.seq}`}>{tr('Chairman interview suggested')}: {tr(r.evaluation.chairman === 'needed' ? 'Needed' : 'Not needed')}</Text>}
                 <Text style={s.note}>{r.evaluation.comments}</Text></View>)}
               {['hr', 'department_head'].includes(r.level) && (
                 <Text style={s.note} testID={`round-interviewer-${r.seq}`}>{tr('Interviewer')}: {r.assigned_name ? `${r.assigned_name}${r.assigned_department ? ` (${r.assigned_department})` : ''}`
@@ -187,6 +188,19 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
                 </View>)}
             </View>
           ))}
+          {st === 'interviewing' && rounds.length > 0 && (() => {
+            const ch = rounds.find(x => x.level === 'chairman');
+            const live = !!ch && ['pending', 'active'].includes(ch.status);
+            if (ch?.status === 'done') return null;
+            return (
+              <View style={[s.chips, { marginTop: 10 }]} testID="chair-hr">
+                {live
+                  ? <TouchableOpacity style={[s.chip, busy && s.dim]} disabled={busy} testID="chair-skip" onPress={() => run(() => hiringApi.chairmanRound(c.candidate_id, 'skip', 'Skipped by HR'))}>
+                      <Text style={s.chipTxt}>{tr('Skip the Chairman interview')}</Text></TouchableOpacity>
+                  : <TouchableOpacity style={[s.chip, busy && s.dim]} disabled={busy} testID="chair-add" onPress={() => run(() => hiringApi.chairmanRound(c.candidate_id, 'add', 'Added by HR'))}>
+                      <Text style={s.chipTxt}>{tr('Add a Chairman interview')}</Text></TouchableOpacity>}
+              </View>);
+          })()}
           {c.interview_complete && <Text style={[s.note, { color: '#2E7D32', fontWeight: '700', marginTop: 8 }]}>{tr("Every round is done.")}</Text>}
         </Card>
       )}
