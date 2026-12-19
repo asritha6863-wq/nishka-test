@@ -11,7 +11,7 @@ import Colors from '../constants/Colors';
 import { formatDateTimeDDMMYYYY } from '../utils/dateFormat';
 import { SessionGuard } from '../components/SessionGuard';
 import { usePageFrame } from '../components/ui/pageFrame';
-import { AppSidebar, SIDEBAR_WIDTH, sidebarShown } from '../components/ui/AppSidebar';
+import { AppSidebar, SIDEBAR_RAIL, SIDEBAR_WIDTH, sidebarShown, useSidebar } from '../components/ui/AppSidebar';
 import UI from '../constants/ui';
 import { ViewAsBanner } from '../components/ViewAsBanner';
 import { syncPush, listenPushTaps } from '../services/push';
@@ -98,7 +98,8 @@ function RootLayoutInner() {
   const pathNow = usePathname();
   // the left menu: wide web only, someone signed in, never on the public pages (sign-in, careers, apply, candidate page, e-sign, activation)
   const sidebar = sidebarShown(winW, !!user, pathNow);
-  const framed = Platform.OS === 'web' && winW - (sidebar ? SIDEBAR_WIDTH : 0) >= 1200 && !frame.full;   // wide web: inner screens in a centred column
+  const sideFolded = useSidebar((s) => s.folded);
+  const framed = Platform.OS === 'web' && winW - (sidebar ? (sideFolded ? SIDEBAR_RAIL : SIDEBAR_WIDTH) : 0) >= 1200 && !frame.full;   // wide web: inner screens in a centred column
   // pt.150 — screenshot protection state
   const [ssEnabled, setSsEnabled] = useState(false);          // off unless the server turns it on (SCREENSHOT_PROTECTION=1)
   const [wmOn, setWmOn] = useState(false);
