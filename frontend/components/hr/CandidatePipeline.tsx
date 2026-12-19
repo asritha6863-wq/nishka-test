@@ -22,6 +22,52 @@ const DOC_STATE: Record<string, { label: string; color: string; bg: string }> = 
   pending: { label: 'To check', color: '#8a6100', bg: '#FFF4DC' }, approved: { label: 'Approved', color: '#2E7D32', bg: '#E8F5E9' }, reupload: { label: 'New upload asked', color: '#C62828', bg: '#FDECEA' },
 };
 
+const STEP_LABEL: Record<string, string> = { chairman: 'Chairman interview', md: 'MD interview', department_head: 'Another department head interview', offer: 'No more interviews: go to the offer' };
+
+/** The interviewer passed the candidate on and suggested the next step: HR confirms it as suggested, or chooses another step / person. */
+function NextStepPanel({ r, busy, run }: { r: any; busy: boolean; run: (fn: () => Promise<any>) => Promise<any>; candidateId?: string }) {
+  const ev = r.evaluation;
+  const [change, setChange] = useState(false);
+  const [step, setStep] = useState<string>(ev.next_step);
+  const [person, setPerson] = useState<string>(ev.next_person || '');
+  const [opts, setOpts] = useState<any>(null);
+  useEffect(() => { if (change && !opts) hiringApi.nextStepOptions(r.interview_id).then(setOpts).catch(() => setOpts({ department_head: [], chairman: [], md: [] })); }, [change, opts, r.interview_id]);
+  const people: any[] = !opts || step === 'offer' ? [] : opts[step] || [];
+  const send = (st: string, p?: string) => run(() => hiringApi.confirmNextStep(r.interview_id, st, p || null));
+  return (
+    <View style={[s.form, { borderColor: ROSE }]} testID={`next-step-panel-${r.seq}`}>
+      <Text style={[s.v, { fontWeight: '800' }]}>{tr('Next step suggested by')} {ev.by_name}</Text>
+      <Text style={[s.note, { color: INK, fontWeight: '700' }]}>{tr(STEP_LABEL[ev.next_step] || ev.next_step)}{ev.next_person_name ? ` · ${ev.next_person_name}` : ''}</Text>
+      {!change ? (
+        <View style={s.chips}>
+          <TouchableOpacity style={[s.btn, s.flex, busy && s.dim]} disabled={busy} testID="next-step-accept" onPress={() => send(ev.next_step, ev.next_person)}>
+            <Text style={s.btnTxt}>{tr(ev.next_step === 'offer' ? 'Confirm: go to the offer' : 'Confirm and assign')}</Text></TouchableOpacity>
+          <TouchableOpacity style={[s.ghost, { marginTop: 10 }]} onPress={() => setChange(true)} testID="next-step-change"><Text style={s.ghostTxt}>{tr('Choose something else')}</Text></TouchableOpacity>
+        </View>
+      ) : (<>
+        <View style={s.chips}>
+          {Object.keys(STEP_LABEL).map(k => (
+            <TouchableOpacity key={k} style={[s.chip, step === k && s.chipOn]} onPress={() => { setStep(k); setPerson(''); }} testID={`hr-step-${k}`}>
+              <Text style={[s.chipTxt, step === k && { color: '#fff' }]}>{tr(STEP_LABEL[k])}</Text></TouchableOpacity>))}
+        </View>
+        {step !== 'offer' && (opts === null ? <Text style={s.note}>…</Text> : (
+          <View style={s.chips}>
+            {people.map(p => (
+              <TouchableOpacity key={p.employee_id} style={[s.chip, person === p.employee_id && s.chipOn]} onPress={() => setPerson(person === p.employee_id ? '' : p.employee_id)} testID={`hr-step-person-${p.employee_id}`}>
+                <Text style={[s.chipTxt, person === p.employee_id && { color: '#fff' }]}>{p.name}{p.department ? ` · ${p.department}` : ''}</Text></TouchableOpacity>))}
+            {!people.length && <Text style={s.note}>{tr('Nobody has this role yet.')}</Text>}
+          </View>))}
+        <View style={s.chips}>
+          <TouchableOpacity style={[s.btn, s.flex, (busy || (step === 'department_head' && !person)) && s.dim]} disabled={busy || (step === 'department_head' && !person)} testID="next-step-save"
+            onPress={() => send(step, person)}><Text style={s.btnTxt}>{tr(step === 'offer' ? 'Go to the offer' : 'Assign this step')}</Text></TouchableOpacity>
+          <TouchableOpacity style={[s.ghost, { marginTop: 10 }]} onPress={() => setChange(false)}><Text style={s.ghostTxt}>{tr('Back')}</Text></TouchableOpacity>
+        </View>
+      </>)}
+      <Text style={s.note}>{tr('After you confirm, set the time of the next interview with "Set the time".')}</Text>
+    </View>
+  );
+}
+
 /** Everything after "shortlisted": invitation, the candidate's form and documents, interviews, offer, joining. */
 export function CandidatePipeline({ c, reload }: { c: any; reload: () => void }) {
   const access = useHrAccess();
@@ -177,7 +223,9 @@ export function CandidatePipeline({ c, reload }: { c: any; reload: () => void })
                   <TouchableOpacity style={[s.btn, busy && s.dim]} disabled={busy} testID="sched-save" onPress={async () => { const ok = await run(() => hiringApi.schedule(sch.interview_id, { at: sch.at, mode: sch.mode, place: sch.place,
                     map_url: sch.map_url, contact_name: sch.contact_name, contact_phone: sch.contact_phone, directions: sch.directions })); if (ok) setSch(null); }}><Text style={s.btnTxt}>{tr("Save and tell the candidate")}</Text></TouchableOpacity>
                 </View>)}
-              {r.decision_needed && (
+              {r.decision_needed && r.evaluation?.recommendation === 'proceed' && !!r.evaluation?.next_step && (
+                <NextStepPanel r={r} busy={busy} run={run} candidateId={c.candidate_id} />)}
+              {r.decision_needed && !(r.evaluation?.recommendation === 'proceed' && r.evaluation?.next_step) && (
                 <View style={s.form}>
                   <Text style={[s.note, { color: '#F57C00', fontWeight: '700' }]}>{tr("The interviewer said")} {r.evaluation?.recommendation?.toUpperCase()}. HR decides.</Text>
                   <TextInput style={s.in} value={note} onChangeText={setNote} placeholder={tr("Note (required)")} testID="dec-note" />

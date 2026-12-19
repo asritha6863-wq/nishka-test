@@ -94,6 +94,8 @@ export const hiringApi = {
   schedule: (iid: string, body: any) => api.put(`/hr/interviews/${iid}/schedule`, body).then(r => r.data),
   departmentHeads: () => api.get('/hr/interviewers/department-heads').then(r => r.data.items as { employee_id: string; name: string; department: string }[]),
   hrStaff: () => api.get('/hr/interviewers/hr-staff').then(r => r.data.items as { employee_id: string; name: string; department: string }[]),
+  nextStepOptions: (iid: string) => api.get(`/hr/interviews/${iid}/next-step-options`).then(r => r.data as { steps: { key: string; label: string }[]; department_head: any[]; chairman: any[]; md: any[] }),
+  confirmNextStep: (iid: string, step: string, person?: string | null, note?: string) => api.post(`/hr/interviews/${iid}/next-step`, { step, person: person || null, note }).then(r => r.data),
   chairmanRound: (id: string, action: 'add' | 'skip', note?: string) => api.post(`/hr/candidates/${id}/chairman-round`, { action, note }).then(r => r.data),
   interviewRanking: (jobId: string) => api.get(`/hr/jobs/${jobId}/interview-ranking`).then(r => r.data as { items: any[]; total: number }),
   setInterviewer: (iid: string, employee_id: string | null) => api.put(`/hr/interviews/${iid}/interviewer`, { employee_id }).then(r => r.data),
