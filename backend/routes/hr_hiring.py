@@ -22,10 +22,10 @@ from pymongo.errors import DuplicateKeyError
 
 from database import db
 from helpers import object_storage
-from helpers.hr_access import clean_text, has_cap, is_admin, is_hr_manager, link_to, load_actor, notify, now_iso, today_uae, users_with
+from helpers.hr_access import clean_text, has_cap, is_admin, is_hr_manager, link_to, load_actor, notify, now_iso, role_of, today_uae, users_with
 from helpers.hr_bank import ensure_bank_indexes, public_view
 from helpers.org import ACTIVE_FILTER
-from helpers.hr_hiring import (CRITERIA, EMPLOYEE_KINDS, LEVEL_LABEL, RECOMMENDATIONS, activate_next, build_rounds, interviewers_for, kind_error, may_conduct, new_token,
+from helpers.hr_hiring import (CRITERIA, EMPLOYEE_KINDS, LEVEL_LABEL, RATING_LABEL, RECOMMENDATIONS, rating_label, activate_next, build_rounds, interviewers_for, kind_error, may_conduct, new_token,
                                next_employee_code, offer_letter_pdf, queue_mail)
 from routes.hr_portal import MIME, read_upload
 from helpers.hr_candidate_status import OFFER_TAKEN, DOC_LABEL, current_docs, doc_state, documents_pending, mail_documents, mail_status
@@ -403,27 +403,65 @@ async def department_heads(request: Request):
     return {"items": out}
 
 
+@router.get("/interviewers/hr-staff")
+async def hr_staff(request: Request):
+    """HR Managers and recruiters, for HR to pick who takes the HR interview."""
+    await _hr(request)
+    seen, out = set(), []
+    for p in await users_with(role="hr") + await users_with(cap="recruiter"):
+        if p["employee_id"] in seen:
+            continue
+        seen.add(p["employee_id"])
+        out.append({"employee_id": p["employee_id"], "name": p.get("name") or p["employee_id"], "department": "HR Manager" if role_of(p) == "hr" else "Recruiter"})
+    out.sort(key=lambda x: x["name"])
+    return {"items": out}
+
+
+@router.get("/jobs/{job_id}/interview-ranking")
+async def interview_ranking(job_id: str, request: Request):
+    """Candidates of one job in order of their interview results so far (average of the finished rounds)."""
+    await _hr(request)
+    await _job(job_id)
+    by: dict = {}
+    async for r in db.hr_interviews.find({"job_id": job_id, "status": "done", "evaluation": {"$ne": None}}, {"_id": 0, "candidate_id": 1, "label": 1, "evaluation": 1}):
+        by.setdefault(r["candidate_id"], []).append(r)
+    rows = []
+    for cid, rs in by.items():
+        c = await db.hr_candidates.find_one({"candidate_id": cid}, {"_id": 0, "full_name": 1, "stage": 1})
+        if not c or c.get("stage") == "withdrawn":
+            continue
+        pct = round(sum(x["evaluation"]["total_percent"] for x in rs) / len(rs), 1)
+        rows.append({"candidate_id": cid, "full_name": c["full_name"], "stage": c.get("stage"), "rounds_done": len(rs), "average_percent": pct,
+                     "rating": rating_label(pct / 20), "rounds": [{"label": x["label"], "rating": x["evaluation"].get("rating") or rating_label(x["evaluation"]["total_percent"] / 20),
+                                                                  "recommendation": x["evaluation"]["recommendation"]} for x in rs]})
+    rows.sort(key=lambda x: (-x["average_percent"], -x["rounds_done"], x["full_name"]))
+    for i, x in enumerate(rows, 1):
+        x["rank"] = i
+    return {"items": rows, "total": len(rows)}
+
+
 class InterviewerIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    employee_id: Optional[str] = None        # empty = back to the head of the job's own department
+    employee_id: Optional[str] = None        # empty = back to the normal rule (HR staff / the head of the job's own department)
 
 
 @router.put("/interviews/{iid}/interviewer")
 async def set_interviewer(iid: str, body: InterviewerIn, request: Request):
-    """HR assigns the Department Head round to a chosen department head (or clears it). Only for a round that has not been done."""
+    """HR gives a round to one person: the HR round to an HR Manager / recruiter, the Department Head round to a department head
+    (or clears it, back to the normal rule). Only for a round that has not been done."""
     u = await _hr(request)
     r = await db.hr_interviews.find_one({"interview_id": iid}, {"_id": 0})
     if not r:
         _bad("Interview not found.", 404)
-    if r["level"] != "department_head":
-        _bad("Only the Department Head round can be given to another person.", 409)
+    if r["level"] not in ("hr", "department_head"):
+        _bad("Only the HR and Department Head rounds can be given to a chosen person.", 409)
     if r["status"] not in ("pending", "active"):
         _bad("This interview is already finished.", 409)
     eid = (body.employee_id or "").strip()
     if eid:
-        heads = {x["employee_id"]: x for x in (await department_heads(request))["items"]}
+        heads = {x["employee_id"]: x for x in (await (hr_staff(request) if r["level"] == "hr" else department_heads(request)))["items"]}
         if eid not in heads:
-            _bad("Choose a department head from the list.")
+            _bad("Choose a person from the list.")
         upd = {"$set": {"assigned_to": eid, "assigned_name": heads[eid]["name"], "assigned_department": heads[eid]["department"], "assigned_by": u["employee_id"], "assigned_at": now_iso()}}
     else:
         upd = {"$unset": {"assigned_to": "", "assigned_name": "", "assigned_department": ""}, "$set": {"assigned_by": u["employee_id"], "assigned_at": now_iso()}}
@@ -432,7 +470,7 @@ async def set_interviewer(iid: str, body: InterviewerIn, request: Request):
         _bad("This interview has just changed. Refresh the page.", 409)
     c = await _cand(r["candidate_id"])
     j = await _job(r["job_id"])
-    who = row.get("assigned_name") or "the head of " + (j.get("department") or "the department")
+    who = row.get("assigned_name") or ("HR staff" if row["level"] == "hr" else "the head of " + (j.get("department") or "the department"))
     await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, "interviewer_assigned", f"{r['label']}: {who}")}})
     if row["status"] == "active":   # it is their turn now: tell the person who will interview
         people = await interviewers_for(row["level"], j, row)
@@ -470,7 +508,7 @@ async def interview_detail(iid: str, request: Request):
             "candidate": {"full_name": c["full_name"], "email": c["email"], "phone": app.get("phone"), "nationality": app.get("nationality"), "current_location": app.get("current_location"),
                           "current_employer": app.get("current_employer"), "notice_period": app.get("notice_period"), "expected_salary": app.get("expected_salary"),
                           "languages": app.get("languages") or [], "cv_score": (c.get("score") or {}).get("total"), "cv_excerpt": (c.get("cv_text") or "")[:2500]},
-            "criteria": list(CRITERIA), "can_submit": r["status"] == "active" and await may_conduct(u, r["level"], j, r)}
+            "criteria": list(CRITERIA), "rating_labels": RATING_LABEL, "can_submit": r["status"] == "active" and await may_conduct(u, r["level"], j, r)}
     if hr_side:
         view["all_rounds"] = await _rounds(c["candidate_id"])
     return view
@@ -491,11 +529,14 @@ async def interview_cv(iid: str, request: Request):
 
 
 class EvalIn(BaseModel):
+    """ratings = {criterion: 1..5} (Poor .. Excellent), the way HR and department heads rate now.
+    The four 0-10 mark fields are still accepted from older screens."""
     model_config = ConfigDict(extra="forbid")
-    communication: float = Field(ge=0, le=10)
-    knowledge: float = Field(ge=0, le=10)
-    experience: float = Field(ge=0, le=10)
-    attitude: float = Field(ge=0, le=10)
+    ratings: Optional[dict] = None
+    communication: Optional[float] = Field(default=None, ge=0, le=10)
+    knowledge: Optional[float] = Field(default=None, ge=0, le=10)
+    experience: Optional[float] = Field(default=None, ge=0, le=10)
+    attitude: Optional[float] = Field(default=None, ge=0, le=10)
     recommendation: str
     comments: str
 
@@ -510,9 +551,24 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
     comments = clean_text(body.comments, 3000)
     if len(comments) < 5:
         _bad("Write your comments (at least 5 characters).")
-    marks = {k: getattr(body, k) for k in CRITERIA}
-    total = round(sum(marks.values()) / (10 * len(CRITERIA)) * 100, 1)
-    ev = {"marks": marks, "total_percent": total, "recommendation": body.recommendation, "comments": comments, "by": u["employee_id"], "by_name": u.get("name"), "at": now_iso()}
+    if body.ratings is not None:
+        ratings = {}
+        for k in CRITERIA:
+            v = body.ratings.get(k)
+            if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= 5:
+                _bad(f"Rate {k.replace('_', ' ')} from Poor (1) to Excellent (5).")
+            ratings[k] = v
+        avg = round(sum(ratings.values()) / len(CRITERIA), 2)
+        total = round(sum(ratings.values()) / (5 * len(CRITERIA)) * 100, 1)
+        marks = {k: v * 2 for k, v in ratings.items()}                 # the same numbers on the old 0-10 scale (reports read marks)
+        extra = {"ratings": ratings, "scale": 5, "rating_avg": avg, "rating": rating_label(avg)}
+    else:
+        if any(getattr(body, k) is None for k in CRITERIA):
+            _bad("Rate every point before you send.")
+        marks = {k: getattr(body, k) for k in CRITERIA}
+        total = round(sum(marks.values()) / (10 * len(CRITERIA)) * 100, 1)
+        extra = {"rating": rating_label(total / 20)}
+    ev = {"marks": marks, "total_percent": total, **extra, "recommendation": body.recommendation, "comments": comments, "by": u["employee_id"], "by_name": u.get("name"), "at": now_iso()}
     stop = body.recommendation != "proceed"
     row = await db.hr_interviews.find_one_and_update({"interview_id": iid, "status": "active"}, {"$set": {"status": "done", "evaluation": ev, "decision_needed": stop}},
                                                      return_document=ReturnDocument.AFTER, projection={"_id": 0})
@@ -521,7 +577,7 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
     c = await _cand(r["candidate_id"])
     await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, f"interview:{r['level']}:{body.recommendation}", f"{total}%")}})
     if stop:
-        await notify(await _staff_ids(), "Interview needs your decision", f"{c['full_name']} · {r['label']}: the interviewer says {body.recommendation.upper()} ({total}%). Decide whether to continue.",
+        await notify(await _staff_ids(), "Interview needs your decision", f"{c['full_name']} · {r['label']}: the interviewer says {body.recommendation.upper()}, rated {ev['rating']}. Decide whether to continue.",
                      ref_type="hr_interview", ref_id=iid, path=f"/hr/candidates/{c['candidate_id']}", email=True)
         return {"interview": row, "next": None, "needs_hr_decision": True}
     nxt = await activate_next(c["candidate_id"])
@@ -529,6 +585,11 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
         await _tell_interviewers(nxt, c, j)
     else:
         await _finish_if_done(c, j)
+    # the round's result goes back to HR (and to the HR person who assigned it), so HR can plan the next step / the next candidate
+    nxt_txt = f" Next: {nxt['label']}." if nxt else " Every interview round is done."
+    await notify(list(dict.fromkeys(await _staff_ids() + [x for x in [r.get("assigned_by")] if x and x != u["employee_id"]])),
+                 "Interview finished", f"{c['full_name']} · {r['label']} by {u.get('name') or u['employee_id']}: PROCEED, rated {ev['rating']}.{nxt_txt}",
+                 ref_type="hr_interview", ref_id=iid, path=f"/hr/candidates/{c['candidate_id']}", email=False)
     return {"interview": row, "next": nxt["interview_id"] if nxt else None, "needs_hr_decision": False}
 
 

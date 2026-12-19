@@ -19,7 +19,13 @@ logger = logging.getLogger(__name__)
 
 LEVEL_ORDER = ["hr", "department_head", "md", "chairman"]
 LEVEL_LABEL = {"hr": "HR preliminary interview", "department_head": "Department Head interview", "md": "Managing Director interview", "chairman": "Chairman interview"}
-CRITERIA = ("communication", "knowledge", "experience", "attitude")          # each marked 0 to 10
+CRITERIA = ("communication", "knowledge", "experience", "attitude")          # each rated 1 to 5 (older evaluations: marked 0 to 10)
+RATING_LABEL = {1: "Poor", 2: "Fair", 3: "Good", 4: "Very good", 5: "Excellent"}
+
+
+def rating_label(avg: float) -> str:
+    """The word for an average rating (1 to 5), e.g. 3.6 -> 'Very good'."""
+    return RATING_LABEL[min(5, max(1, int(avg + 0.5)))]
 RECOMMENDATIONS = ("proceed", "hold", "reject")
 _SECRET = (os.environ.get("JWT_SECRET") or "dev").encode()
 _BG: set = set()

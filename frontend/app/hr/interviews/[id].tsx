@@ -10,13 +10,15 @@ import { tr } from '../../../i18n';
 
 const CRIT: Record<string, string> = { communication: 'Communication', knowledge: 'Role knowledge', experience: 'Experience', attitude: 'Attitude and fit' };
 const REC = [['proceed', 'Proceed to the next step', '#2E7D32'], ['hold', 'Hold: HR to decide', '#F57C00'], ['reject', 'Reject', '#C62828']] as const;
+const RATE: Record<number, string> = { 1: 'Poor', 2: 'Fair', 3: 'Good', 4: 'Very good', 5: 'Excellent' };
+const RATE_COLOR: Record<number, string> = { 1: '#C62828', 2: '#EF6C00', 3: '#9E9D24', 4: '#43A047', 5: '#1B5E20' };
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
 
-/** One interview: the candidate's profile and CV, then marks (0 to 10 each), a recommendation and comments. */
+/** One interview: the candidate's profile and CV, then a rating per point (Poor to Excellent), a recommendation and comments. */
 export default function InterviewPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [d, setD] = useState<any>(null);
-  const [marks, setMarks] = useState<Record<string, string>>({ communication: '', knowledge: '', experience: '', attitude: '' });
+  const [ratings, setRatings] = useState<Record<string, number>>({});
   const [rec, setRec] = useState('');
   const [comments, setComments] = useState('');
   const [err, setErr] = useState('');
@@ -30,12 +32,9 @@ export default function InterviewPage() {
 
   const send = async () => {
     setErr('');
-    const body: any = { recommendation: rec, comments };
-    for (const k of d.criteria) {
-      const n = parseFloat(marks[k]);
-      if (isNaN(n) || n < 0 || n > 10) return setErr(`Give a mark from 0 to 10 for ${CRIT[k]}.`);
-      body[k] = n;
-    }
+    const missing = d.criteria.find((k: string) => !ratings[k]);
+    if (missing) return setErr(`Choose a rating for ${CRIT[missing]}.`);
+    const body: any = { recommendation: rec, comments, ratings: Object.fromEntries(d.criteria.map((k: string) => [k, ratings[k]])) };
     if (!rec) return setErr('Choose your recommendation.');
     if (comments.trim().length < 5) return setErr('Write your comments (at least 5 characters).');
     setBusy(true);
@@ -62,8 +61,10 @@ export default function InterviewPage() {
         {ev ? (
           <Card style={{ marginTop: 12 }} >
             <Text style={s.cap}>{tr("YOUR EVALUATION")}</Text>
-            <Text style={s.big}>{ev.total_percent}%</Text>
-            {Object.entries(ev.marks).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{v} / 10</Text></View>)}
+            <Text style={s.big}>{ev.rating || `${ev.total_percent}%`}</Text>
+            {ev.ratings
+              ? Object.entries(ev.ratings).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{RATE[v] || v}</Text></View>)
+              : Object.entries(ev.marks).map(([k, v]: any) => <View key={k} style={s.kv}><Text style={s.k}>{CRIT[k]}</Text><Text style={s.v}>{v} / 10</Text></View>)}
             <View style={s.kv}><Text style={s.k}>{tr("Recommendation")}</Text><Text style={[s.v, { fontWeight: '800' }]}>{ev.recommendation.toUpperCase()}</Text></View>
             <Text style={s.mono}>{ev.comments}</Text>
             {(sent?.needs_hr_decision || iv.decision_needed) && <Text style={tr(s.hint)}>{tr("HR will decide whether to continue.")}</Text>}
@@ -71,10 +72,19 @@ export default function InterviewPage() {
           </Card>
         ) : d.can_submit ? (
           <Card style={{ marginTop: 12 }}>
-            <Text style={s.cap}>{tr("YOUR MARKS (0 TO 10)")}</Text>
+            <Text style={s.cap}>{tr("YOUR RATING")}</Text>
+            <Text style={s.note}>{tr("Choose one rating for each point: Poor, Fair, Good, Very good or Excellent.")}</Text>
             {d.criteria.map((k: string) => (
-              <View key={k} style={s.markRow}><Text style={s.markLbl}>{CRIT[k]}</Text>
-                <TextInput style={s.markIn} keyboardType="decimal-pad" value={marks[k]} onChangeText={t => setMarks({ ...marks, [k]: t.replace(/[^0-9.]/g, '') })} testID={`mark-${k}`} /></View>
+              <View key={k} style={s.rateRow}>
+                <Text style={s.markLbl}>{CRIT[k]}</Text>
+                <View style={s.rateBtns}>
+                  {[1, 2, 3, 4, 5].map(n => (
+                    <TouchableOpacity key={n} style={[s.rateBtn, ratings[k] === n && { backgroundColor: RATE_COLOR[n], borderColor: RATE_COLOR[n] }]}
+                      onPress={() => setRatings({ ...ratings, [k]: n })} testID={`rate-${k}-${n}`} accessibilityRole="radio" accessibilityState={{ selected: ratings[k] === n }}>
+                      <Text style={[s.rateTxt, ratings[k] === n && { color: '#fff' }]}>{tr(RATE[n])}</Text>
+                    </TouchableOpacity>))}
+                </View>
+              </View>
             ))}
             <Text style={[s.cap, { marginTop: 14 }]}>{tr("RECOMMENDATION")}</Text>
             <View style={{ gap: 8, marginTop: 6 }}>
@@ -98,7 +108,9 @@ const s = StyleSheet.create({
   page: { padding: 20, paddingBottom: 100, maxWidth: 760, width: '100%', alignSelf: 'center' }, head: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
   h1: { fontSize: 22, fontWeight: '800', color: INK }, cap: { fontSize: 11.5, fontWeight: '800', color: INK, letterSpacing: 0.8 }, note: { fontSize: 12, color: MUTED, marginTop: 3 }, val: { color: INK, fontSize: 15, marginTop: 6 },
   kv: { flexDirection: 'row', gap: 10, paddingVertical: 4 }, k: { width: 130, color: MUTED, fontSize: 13 }, v: { flex: 1, color: INK, fontSize: 14 }, mono: { color: INK, fontSize: 12, lineHeight: 18, marginTop: 6 },
-  markRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }, markLbl: { color: INK, fontSize: 15 },
+  markRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }, markLbl: { color: INK, fontSize: 15, fontWeight: '600' },
+  rateRow: { marginTop: 12, gap: 6 }, rateBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  rateBtn: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7, minWidth: 64, alignItems: 'center' }, rateTxt: { color: INK, fontSize: 13, fontWeight: '700' },
   markIn: { width: 80, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 9, textAlign: 'center', fontSize: 16, color: INK },
   rec: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 10, padding: 12 }, recTxt: { color: INK, fontWeight: '700' },
   area: { minHeight: 100, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 10, textAlignVertical: 'top', fontSize: 15, color: INK, marginTop: 6 },
