@@ -12,7 +12,7 @@ from typing import List, Optional, Tuple
 from database import db
 from helpers import object_storage
 from helpers.hr_access import now_iso, users_with, notify
-from helpers.hr_cv_score import extract_text, score_cv, sniff
+from helpers.hr_cv_score import extract_text, score_cv, sniff, clean_cv_text
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ def public_view(c: dict, with_text: bool = False) -> dict:
     if isinstance(out.get("cv"), dict):
         out["cv"] = {k: v for k, v in out["cv"].items() if k != "path"}
     if with_text:
-        out["cv_excerpt"] = (c.get("cv_text") or "")[:1500]
+        out["cv_excerpt"] = clean_cv_text(c.get("cv_text") or "")[:1500]
     return out
 
 # --------------------------------------------------------------------------- matching a new job against the bank

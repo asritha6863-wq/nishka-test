@@ -32,6 +32,15 @@ def sniff(data: bytes) -> Optional[str]:
     return None
 
 
+_CID = re.compile(r"\(cid:\d+\)")
+
+
+def clean_cv_text(text: str) -> str:
+    """PDF text as people read it: '(cid:127)' and similar marks (bullets and symbols the PDF font does not name) become a bullet."""
+    t = _CID.sub("•", text or "")
+    return re.sub(r"•\s*•+", "•", t)
+
+
 def extract_text(data: bytes, kind: str) -> str:
     try:
         if kind == "pdf":
@@ -40,7 +49,7 @@ def extract_text(data: bytes, kind: str) -> str:
             with pdfplumber.open(io.BytesIO(data)) as pdf:
                 for page in pdf.pages[:25]:
                     out.append(page.extract_text() or "")
-            return "\n".join(out)[:TEXT_LIMIT]
+            return clean_cv_text("\n".join(out))[:TEXT_LIMIT]
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             if sum(i.file_size for i in z.infolist()) > 60 * 1024 * 1024:          # zip bomb guard
                 raise CvError("This file could not be read. Upload a normal PDF or DOCX.")

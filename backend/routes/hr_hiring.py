@@ -24,6 +24,7 @@ from database import db
 from helpers import object_storage
 from helpers.hr_access import clean_text, has_cap, is_admin, is_hr_manager, link_to, load_actor, notify, now_iso, role_of, today_uae, users_with
 from helpers.hr_bank import ensure_bank_indexes, public_view
+from helpers.hr_cv_score import clean_cv_text
 from helpers.org import ACTIVE_FILTER
 from helpers.hr_hiring import (CRITERIA, EMPLOYEE_KINDS, LEVEL_LABEL, RATING_LABEL, RECOMMENDATIONS, rating_label, activate_next, build_rounds, interviewers_for, kind_error, may_conduct, new_token,
                                next_employee_code, offer_letter_pdf, queue_mail)
@@ -695,7 +696,7 @@ async def interview_detail(iid: str, request: Request):
             "job": {k: j.get(k) for k in ("job_code", "title", "department")},
             "candidate": {"full_name": c["full_name"], "email": c["email"], "phone": app.get("phone"), "nationality": app.get("nationality"), "current_location": app.get("current_location"),
                           "current_employer": app.get("current_employer"), "notice_period": app.get("notice_period"), "expected_salary": app.get("expected_salary"),
-                          "languages": app.get("languages") or [], "cv_score": (c.get("score") or {}).get("total"), "cv_excerpt": (c.get("cv_text") or "")[:2500]},
+                          "languages": app.get("languages") or [], "cv_score": (c.get("score") or {}).get("total"), "cv_excerpt": clean_cv_text(c.get("cv_text") or "")[:2500]},
             "criteria": list(CRITERIA), "rating_labels": RATING_LABEL, "can_submit": r["status"] == "active" and await may_conduct(u, r["level"], j, r)}
     if hr_side:
         view["all_rounds"] = await _rounds(c["candidate_id"])
