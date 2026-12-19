@@ -533,6 +533,7 @@ class EvalIn(BaseModel):
     The four 0-10 mark fields are still accepted from older screens."""
     model_config = ConfigDict(extra="forbid")
     ratings: Optional[dict] = None
+    next_interviewer: Optional[str] = None   # HR round + proceed: the department head who takes the next (Department Head) round
     communication: Optional[float] = Field(default=None, ge=0, le=10)
     knowledge: Optional[float] = Field(default=None, ge=0, le=10)
     experience: Optional[float] = Field(default=None, ge=0, le=10)
@@ -551,6 +552,18 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
     comments = clean_text(body.comments, 3000)
     if len(comments) < 5:
         _bad("Write your comments (at least 5 characters).")
+    # HR round passed on: the HR interviewer may choose the department head for the next round in the same step (checked before anything is saved)
+    pick, nxt_round = None, None
+    if (body.next_interviewer or "").strip():
+        if body.recommendation != "proceed":
+            _bad("Choose the next interviewer only when the candidate proceeds.")
+        nxt_round = await db.hr_interviews.find_one({"candidate_id": r["candidate_id"], "seq": {"$gt": r["seq"]}, "status": "pending"}, {"_id": 0}, sort=[("seq", 1)])
+        if not nxt_round or nxt_round["level"] != "department_head":
+            _bad("The next round is not a Department Head interview.", 409)
+        heads = {x["employee_id"]: x for x in (await department_heads(request))["items"]}
+        pick = heads.get(body.next_interviewer.strip())
+        if not pick:
+            _bad("Choose a department head from the list.")
     if body.ratings is not None:
         ratings = {}
         for k in CRITERIA:
@@ -580,6 +593,11 @@ async def submit_evaluation(iid: str, body: EvalIn, request: Request):
         await notify(await _staff_ids(), "Interview needs your decision", f"{c['full_name']} · {r['label']}: the interviewer says {body.recommendation.upper()}, rated {ev['rating']}. Decide whether to continue.",
                      ref_type="hr_interview", ref_id=iid, path=f"/hr/candidates/{c['candidate_id']}", email=True)
         return {"interview": row, "next": None, "needs_hr_decision": True}
+    if pick and nxt_round:   # give the next round to the chosen department head before it opens, so only they are told
+        await db.hr_interviews.update_one({"interview_id": nxt_round["interview_id"], "status": "pending"},
+                                          {"$set": {"assigned_to": pick["employee_id"], "assigned_name": pick["name"], "assigned_department": pick["department"],
+                                                    "assigned_by": u["employee_id"], "assigned_at": now_iso()}})
+        await db.hr_candidates.update_one({"candidate_id": c["candidate_id"]}, {"$push": {"history": _hist(u, "interviewer_assigned", f"{nxt_round['label']}: {pick['name']}")}})
     nxt = await activate_next(c["candidate_id"])
     if nxt:
         await _tell_interviewers(nxt, c, j)

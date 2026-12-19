@@ -19,6 +19,8 @@ export default function InterviewPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [d, setD] = useState<any>(null);
   const [ratings, setRatings] = useState<Record<string, number>>({});
+  const [heads, setHeads] = useState<{ employee_id: string; name: string; department: string }[] | null>(null);
+  const [nextHead, setNextHead] = useState('');          // '' = the head of the job's own department
   const [rec, setRec] = useState('');
   const [comments, setComments] = useState('');
   const [err, setErr] = useState('');
@@ -26,6 +28,12 @@ export default function InterviewPage() {
   const [sent, setSent] = useState<any>(null);
   const load = useCallback(async () => { try { setErr(''); setD(await hiringApi.interview(String(id))); } catch (e) { setErr(errText(e)); } }, [id]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  // HR round, candidate proceeds, next round is the Department Head one: HR chooses who takes it before sending
+  const nextRound = d?.interview?.level === 'hr' ? (d.all_rounds || []).find((x: any) => x.seq > d.interview.seq && x.status === 'pending') : null;
+  const askHead = !!nextRound && nextRound.level === 'department_head' && rec === 'proceed' && !d?.interview?.evaluation;
+  React.useEffect(() => { if (askHead && heads === null) hiringApi.departmentHeads().then(setHeads).catch(() => setHeads([])); }, [askHead, heads]);
+  React.useEffect(() => { if (nextRound?.assigned_to && !nextHead) setNextHead(nextRound.assigned_to); }, [nextRound?.assigned_to]);
 
   if (!d) return <HrShell><View style={{ padding: 20 }}><BackButton />{err ? <Text style={s.err}>{err}</Text> : <ActivityIndicator color={ROSE} style={{ marginTop: 40 }} />}</View></HrShell>;
   const c = d.candidate, iv = d.interview, ev = iv.evaluation;
@@ -35,6 +43,7 @@ export default function InterviewPage() {
     const missing = d.criteria.find((k: string) => !ratings[k]);
     if (missing) return setErr(`Choose a rating for ${CRIT[missing]}.`);
     const body: any = { recommendation: rec, comments, ratings: Object.fromEntries(d.criteria.map((k: string) => [k, ratings[k]])) };
+    if (askHead && nextHead) body.next_interviewer = nextHead;
     if (!rec) return setErr('Choose your recommendation.');
     if (comments.trim().length < 5) return setErr('Write your comments (at least 5 characters).');
     setBusy(true);
@@ -93,6 +102,19 @@ export default function InterviewPage() {
                   <Text style={[s.recTxt, rec === k && { color: '#fff' }]}>{tr(l)}</Text></TouchableOpacity>
               ))}
             </View>
+            {askHead && (
+              <View testID="next-head">
+                <Text style={[s.cap, { marginTop: 14 }]}>{tr("WHO TAKES THE DEPARTMENT HEAD INTERVIEW?")}</Text>
+                <Text style={s.note}>{tr("The person you choose is told it is their turn as soon as you send.")}</Text>
+                <View style={s.rateBtns}>
+                  <TouchableOpacity style={[s.rateBtn, !nextHead && s.headOn]} onPress={() => setNextHead('')} testID="next-head-default">
+                    <Text style={[s.rateTxt, !nextHead && { color: '#fff' }]}>{tr("Head of")} {d.job.department}</Text></TouchableOpacity>
+                  {(heads || []).map(h => (
+                    <TouchableOpacity key={h.employee_id} style={[s.rateBtn, nextHead === h.employee_id && s.headOn]} onPress={() => setNextHead(h.employee_id)} testID={`next-head-${h.employee_id}`}>
+                      <Text style={[s.rateTxt, nextHead === h.employee_id && { color: '#fff' }]}>{h.name} · {h.department}</Text></TouchableOpacity>))}
+                </View>
+                {heads === null && <ActivityIndicator color={ROSE} style={{ marginTop: 6 }} />}
+              </View>)}
             <Text style={[s.cap, { marginTop: 14 }]}>{tr("COMMENTS")}</Text>
             <TextInput style={s.area} multiline value={comments} onChangeText={setComments} placeholder={tr("What did you see and hear?")} testID="int-comments" />
             <TouchableOpacity style={[s.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={send} testID="int-submit"><Text style={s.btnTxt}>{busy ? 'Sending…' : 'Submit evaluation'}</Text></TouchableOpacity>
@@ -111,6 +133,7 @@ const s = StyleSheet.create({
   markRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }, markLbl: { color: INK, fontSize: 15, fontWeight: '600' },
   rateRow: { marginTop: 12, gap: 6 }, rateBtns: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   rateBtn: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 7, minWidth: 64, alignItems: 'center' }, rateTxt: { color: INK, fontSize: 13, fontWeight: '700' },
+  headOn: { backgroundColor: ROSE, borderColor: ROSE },
   markIn: { width: 80, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 9, textAlign: 'center', fontSize: 16, color: INK },
   rec: { borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 10, padding: 12 }, recTxt: { color: INK, fontWeight: '700' },
   area: { minHeight: 100, borderWidth: 1, borderColor: '#e6dcdf', borderRadius: 8, padding: 10, textAlignVertical: 'top', fontSize: 15, color: INK, marginTop: 6 },
